@@ -12,11 +12,14 @@ pub enum Cmd {
     Stop(u64),
     Language(Option<String>),
     Cancel,
+    Flush,
     File { path: PathBuf, forced: Option<String>, mixed: bool },
 }
 
 #[derive(Default)]
 pub struct Shared {
+    /// The accurate pass is running (the panel shimmers).
+    pub polishing: bool,
     pub words: Vec<(String, Kind, bool)>,
     pub lang: String,
     pub result: Option<(u64, String)>,
@@ -84,6 +87,13 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         text = join(&words);
                     }
                     shared.lock().unwrap().result = Some((id, text));
+                }
+                Cmd::Flush => {
+                    if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
+                        d.flush(e)?;
+                        shared.lock().unwrap().words = d.words();
+                    }
+                    shared.lock().unwrap().polishing = false;
                 }
                 Cmd::Cancel => dictation = None,
                 Cmd::Language(forced) => {

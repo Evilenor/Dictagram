@@ -43,6 +43,7 @@ const WM_TRAY: u32 = WM_APP + 2;
 const WM_SHOW: u32 = WM_APP + 3;
 const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
+const WM_CTRL: u32 = WM_APP + 4;
 
 /// Work that runs a message loop of its own, so it happens outside the borrow of the app.
 enum After {
@@ -72,6 +73,13 @@ struct App {
     scroll: f32,
     full: f32,
     capturing: bool,
+    /// Right Ctrl held since (hold to talk).
+    down: Option<Instant>,
+    /// One short tap happened, waiting for the second.
+    tap: bool,
+    /// Hands-free: stays open until the next press.
+    latched: bool,
+    born: Instant,
     loading: Arc<Mutex<HashMap<&'static str, u32>>>,
     status: String,
     s: f32,
@@ -107,7 +115,7 @@ impl App {
     }
 
     fn register(&mut self) {
-        sys::hook_right_ctrl(self.main, TOGGLE);
+        sys::hook_right_ctrl(self.main, WM_CTRL as i32);
         unsafe {
             UnregisterHotKey(self.main, TOGGLE);
             if RegisterHotKey(self.main, TOGGLE, self.cfg.mods | MOD_NOREPEAT, self.cfg.vk) == 0 {
@@ -137,6 +145,8 @@ impl App {
             Err(e) => self.message = e,
         }
         (self.visible, self.finishing, self.since, self.spoken) = (true, false, Instant::now(), Duration::ZERO);
+        (self.latched, self.tap, self.down, self.born) = (true, false, None, Instant::now());
+        self.shared.lock().unwrap().polishing = false;
         unsafe {
             self.target = GetForegroundWindow();
             let mut info: MONITORINFO = std::mem::zeroed();
@@ -148,6 +158,40 @@ impl App {
             SetTimer(self.main, 1, 16, None);
             self.paint();
             ShowWindow(self.main, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    /// Hold Right Ctrl to talk; tap twice (or with Shift) for hands-free.
+    fn ctrl(&mut self, what: usize) {
+        match what {
+            0 => {
+                if let Some(t) = self.down.take() {
+                    if t.elapsed() >= Duration::from_millis(350) {
+                        self.finish();
+                    } else {
+                        self.tap = true;
+                        unsafe { SetTimer(self.main, 3, 400, None) };
+                    }
+                }
+            }
+            2 => {
+                if self.down.take().is_some() {
+                    self.cancel();
+                }
+            }
+            _ if !self.visible => {
+                self.start();
+                if what == 1 {
+                    (self.latched, self.down) = (false, Some(Instant::now()));
+                }
+            }
+            _ if self.tap => {
+                (self.tap, self.latched) = (false, true);
+                unsafe { KillTimer(self.main, 3) };
+            }
+            _ if what == 3 && !self.latched => (self.down, self.latched) = (None, true),
+            _ if self.latched => self.finish(),
+            _ => {}
         }
     }
 
@@ -174,7 +218,9 @@ impl App {
 
     fn hide(&mut self) {
         (self.visible, self.finishing, self.mic) = (false, false, None);
+        (self.down, self.tap) = (None, false);
         unsafe {
+            KillTimer(self.main, 3);
             KillTimer(self.main, 1);
             KillTimer(self.main, 2);
             UnregisterHotKey(self.main, ESCAPE);
@@ -196,11 +242,16 @@ impl App {
             level: f32::from_bits(audio::LEVEL.load(Ordering::Relaxed)),
             paused: is_paused,
             finishing: self.finishing,
+            polishing: self.shared.lock().unwrap().polishing,
+            clock: self.since.elapsed().as_secs_f32(),
             message: self.message.clone(),
         };
         let (pix, hits) = overlay::draw(&mut self.painter, &view, self.s);
         self.hits = hits;
-        canvas::present(self.main, &pix, self.centre - pix.width() as i32 / 2, self.bottom - pix.height() as i32);
+        // slides up into place when it opens
+        let left = 1.0 - (self.born.elapsed().as_secs_f32() / 0.22).min(1.0);
+        let drop = (left * left * left * 28.0 * self.s) as i32;
+        canvas::present(self.main, &pix, self.centre - pix.width() as i32 / 2, self.bottom - pix.height() as i32 + drop);
     }
 
     fn cycle_language(&mut self) {
@@ -232,6 +283,9 @@ impl App {
                     let was = m.paused.fetch_xor(true, Ordering::Relaxed);
                     if !was {
                         self.spoken += self.since.elapsed();
+                        // paused: give everything heard so far the accurate pass
+                        self.shared.lock().unwrap().polishing = true;
+                        let _ = self.tx.send(Cmd::Flush);
                     }
                     self.since = Instant::now();
                 }
@@ -532,12 +586,21 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             None
         }),
+        WM_CTRL => with(|a| {
+            a.ctrl(wp);
+            None
+        }),
         WM_ENGINE => with(|a| {
             a.update();
             None
         }),
         WM_TIMER => with(|a| {
-            if wp == 2 {
+            if wp == 3 {
+                unsafe { KillTimer(a.main, 3) };
+                if a.tap {
+                    a.cancel(); // a single short tap: nothing was meant
+                }
+            } else if wp == 2 {
                 a.hide();
             } else if a.visible {
                 a.paint();
@@ -623,8 +686,11 @@ fn render(dir: &std::path::Path) {
     words.extend([word("speech", Kind::Final), word("recognition", Kind::Final)]);
     words.push(word("\u{635}\u{62D}\u{628}\u{62A}", Kind::Open));
     words.push(word("\u{6A9}\u{646}\u{645}", Kind::Tail));
-    let view = overlay::View { language: "Persian".into(), words, ms: 14_100, level: 0.5, paused: false, finishing: false, message: String::new() };
+    let mut view = overlay::View { language: "Persian".into(), words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new() };
     let _ = overlay::draw(&mut p, &view, 1.5).0.save_png(dir.join("panel.png"));
+    view.polishing = true;
+    view.paused = true;
+    let _ = overlay::draw(&mut p, &view, 1.5).0.save_png(dir.join("panel-busy.png"));
     let row = |names: &str, state| settings::PackRow { pack: 0, names: names.into(), mb: 30, state };
     let model = settings::Model {
         shortcut: "Ctrl + Shift + Space".into(), language: "Automatic".into(), mixed: true, paste: true, enter: false, autostart: false,
@@ -709,7 +775,7 @@ fn main() {
             main, page, painter: Painter::new(), cfg: Config::load(), shared, tx, mic: None,
             visible: false, finishing: false, session: 0, since: Instant::now(), spoken: Duration::ZERO,
             message: String::new(), target: null_mut(), centre: 0, bottom: 0, hits: Vec::new(), page_hits: Vec::new(),
-            scroll: 0.0, full: 0.0, capturing: false, loading: Default::default(), status: String::new(), s,
+            scroll: 0.0, full: 0.0, capturing: false, down: None, tap: false, latched: false, born: Instant::now(), loading: Default::default(), status: String::new(), s,
         };
         app.register();
         if installed().is_empty() {

@@ -159,7 +159,6 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::Relaxed};
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static ID: AtomicI32 = AtomicI32::new(0);
 static HELD: AtomicBool = AtomicBool::new(false);
-static ALONE: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -167,18 +166,19 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
         let key = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
         let down = wp as u32 == WM_KEYDOWN || wp as u32 == WM_SYSKEYDOWN;
         if key.flags & LLKHF_INJECTED == 0 {
-            if key.vkCode != 0xA3 {
-                ALONE.store(false, Relaxed);
-            } else if down {
-                if !HELD.swap(true, Relaxed) {
-                    ALONE.store(true, Relaxed);
+            // 1 press, 0 release, 2 used as a normal Ctrl, 3 with Shift (hands-free)
+            let send = |what: usize| unsafe { PostMessageW(TARGET.load(Relaxed) as HWND, ID.load(Relaxed) as u32, what, 0) };
+            if key.vkCode == 0xA3 {
+                if down {
+                    if !HELD.swap(true, Relaxed) {
+                        let shift = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) } < 0;
+                        send(if shift { 3 } else { 1 });
+                    }
+                } else if HELD.swap(false, Relaxed) {
+                    send(0);
                 }
-            } else {
-                HELD.store(false, Relaxed);
-                if ALONE.swap(false, Relaxed) {
-                    let to = TARGET.load(Relaxed) as HWND;
-                    unsafe { PostMessageW(to, WM_HOTKEY, ID.load(Relaxed) as usize, 0) };
-                }
+            } else if down && HELD.load(Relaxed) {
+                send(if matches!(key.vkCode, 0xA0 | 0xA1) { 3 } else { 2 });
             }
         }
     }

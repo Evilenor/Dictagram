@@ -18,7 +18,15 @@ pub struct View {
     pub level: f32,
     pub paused: bool,
     pub finishing: bool,
+    pub polishing: bool,
+    /// Seconds since the last state change; drives the animations.
+    pub clock: f32,
     pub message: String,
+}
+
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> Rgba {
+    let m = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t.clamp(0.0, 1.0)) as u8;
+    [m(0), m(1), m(2), 255]
 }
 
 const WHITE: Rgba = [255, 255, 255, 255];
@@ -47,8 +55,13 @@ fn cog(pix: &mut Pixmap, x: f32, y: f32, r: f32, tooth: f32, c: Rgba) {
 /// Draws the panel at scale `s` and returns it with the places that can be clicked.
 pub fn draw(p: &mut Painter, v: &View, s: f32) -> (Pixmap, Vec<(Area, Hit)>) {
     let k = |x: f32| x * s;
+    // while the accurate pass runs, a band of light sweeps over the words
+    let busy = v.polishing || v.finishing;
+    let sweep = (v.clock * 1.1).fract() * (v.words.len() as f32 + 8.0) - 4.0;
     let mut spans: Vec<(String, Rgba)> = v.words.iter().enumerate().map(|(i, (word, kind, join))| {
-        let colour = if matches!(kind, Kind::Tail) { [96, 175, 246, 255] } else { WHITE };
+        let colour = if busy {
+            mix([132, 146, 178], [205, 240, 255], 1.0 - (i as f32 - sweep).abs() / 4.0)
+        } else if matches!(kind, Kind::Tail) { [96, 175, 246, 255] } else { WHITE };
         let space = if i > 0 && !join { " " } else { "" };
         (format!("{space}{word}"), colour)
     }).collect();
@@ -108,12 +121,15 @@ pub fn draw(p: &mut Painter, v: &View, s: f32) -> (Pixmap, Vec<(Area, Hit)>) {
 
     // live text in its glowing frame
     let frame = [k(8.0), box_y, k(304.0), box_h];
+    // the frame breathes blue to violet while the text is being checked
+    let pulse = if busy { (v.clock * 4.0).sin() * 0.5 + 0.5 } else { 0.0 };
+    let glow = mix([40, 130, 215], [155, 90, 235], pulse);
     for i in (1..=8).rev() {
         let g = k(i as f32);
-        outline(&mut pix, [frame[0] - g, box_y - g, frame[2] + 2.0 * g, box_h + 2.0 * g], k(19.0) + g, [40, 130, 215, (40 / i) as u8], k(1.6));
+        outline(&mut pix, [frame[0] - g, box_y - g, frame[2] + 2.0 * g, box_h + 2.0 * g], k(19.0) + g, [glow[0], glow[1], glow[2], (40 / i) as u8], k(1.6));
     }
     fill(&mut pix, frame, k(19.0), [18, 23, 42, 244]);
-    outline(&mut pix, frame, k(19.0), [48, 128, 182, 255], k(1.3));
+    outline(&mut pix, frame, k(19.0), mix([48, 128, 182], [160, 115, 230], pulse), k(1.3));
     let view_h = box_h - k(18.0);
     let y = if text.height > view_h { box_y + k(9.0) - (text.height - view_h) } else { box_y + (box_h - text.height) / 2.0 };
     p.put(&mut pix, &mut text, k(25.0), y, box_y + k(4.0), box_y + box_h - k(4.0));

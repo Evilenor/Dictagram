@@ -314,6 +314,18 @@ impl Dictation {
         self.restart(e, &lang)
     }
 
+    /// Pause: everything heard so far gets the accurate pass, then listening starts afresh.
+    pub fn flush(&mut self, e: &mut Engine) -> Result<(), String> {
+        if self.audio.is_empty() {
+            return Ok(());
+        }
+        let head = std::mem::take(&mut self.audio);
+        self.take(e, &head)?;
+        (self.checked_at, self.step, self.prev_ms, self.answered_ms, self.sure) = (0, 0, 0, 0, false);
+        let lang = self.lang.clone();
+        self.restart(e, &lang)
+    }
+
     fn take(&mut self, e: &mut Engine, head: &[f32]) -> Result<(), String> {
         let (lang, mut words) = e.sentence(head, &self.lang, self.forced)?;
         for w in &mut words {
