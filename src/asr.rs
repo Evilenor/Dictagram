@@ -158,6 +158,7 @@ impl Engine {
         let phrases: Vec<&str> = self.phrases.iter().map(String::as_str).collect();
         t.set_context_phrases(&phrases, DEFAULT_CONTEXT_SCORE);
         t.push(audio);
+        t.push(&[0.0; RATE * 2 / 5]); // silence, so the last word is not cut off
         t.finish();
         Ok(t.flatten().collect())
     }

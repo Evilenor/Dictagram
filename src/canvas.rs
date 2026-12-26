@@ -218,6 +218,7 @@ pub fn blit(dc: HDC, pix: &Pixmap) {
 /// Text in this colour takes its place but is not painted (the blinking caret, off).
 pub const BLANK: Rgba = [1, 2, 3, 255];
 
+#[allow(dead_code)]
 pub fn stroke_polygon(pix: &mut Pixmap, points: &[(f32, f32)], c: Rgba, width: f32) {
     let mut p = PathBuilder::new();
     for (i, &(x, y)) in points.iter().enumerate() {
@@ -416,4 +417,18 @@ pub fn glass(pix: &mut Pixmap, behind: Option<(&Backdrop, f32, f32)>, a: Area, r
             over(&mut data[i..i + 4], c, cover * solid);
         }
     }
+}
+
+/// A Telegram icon mask, tinted, `size` wide and centred on (x, y).
+pub fn stamp(pix: &mut Pixmap, png: &[u8], x: f32, y: f32, size: f32, c: Rgba) {
+    let Ok(mut i) = Pixmap::decode_png(png) else { return };
+    for p in i.pixels_mut() {
+        let a = p.alpha();
+        let m = |v: u8| (v as u16 * a as u16 / 255) as u8;
+        if let Some(q) = tiny_skia::PremultipliedColorU8::from_rgba(m(c[0]), m(c[1]), m(c[2]), a) { *p = q; }
+    }
+    let k = size / i.width().max(i.height()) as f32;
+    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+    let at = tiny_skia::Transform::from_row(k, 0.0, 0.0, k, x - i.width() as f32 * k / 2.0, y - i.height() as f32 * k / 2.0);
+    pix.draw_pixmap(0, 0, i.as_ref(), &paint, at, None);
 }

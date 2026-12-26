@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
+static TAIL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -175,6 +176,7 @@ impl App {
 
     /// Starts listening, also while the previous dictation is still being written.
     fn start(&mut self) {
+        drop(TAIL.lock()); // the previous sentence is queued first
         if self.visible && !self.finishing {
             return;
         }
@@ -298,14 +300,16 @@ impl App {
             self.spoken += self.since.elapsed();
         }
         self.since = Instant::now();
-        self.mic = None; // joins the microphone thread, so all audio is queued before Stop
-        self.finishing = true;
+                self.finishing = true;
         self.pending.insert(self.utterance, self.target);
-        let _ = self.tx.send(Cmd::Stop(self.utterance));
+        let (mic, tx, id) = (self.mic.take(), self.tx.clone(), self.utterance);
+        // off the UI thread: the microphone hears the last syllable before it closes
+        std::thread::spawn(move || { let _tail = TAIL.lock(); drop(mic); let _ = tx.send(Cmd::Stop(id)); });
         self.paint();
     }
 
     fn cancel(&mut self) {
+        if let Some(m) = &self.mic { m.paused.store(true, Ordering::Relaxed); }
         self.mic = None;
         self.pending.remove(&self.utterance);
         let _ = self.tx.send(Cmd::Cancel);

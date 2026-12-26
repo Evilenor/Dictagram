@@ -1,5 +1,7 @@
 //! The dictation panel, measured from Telegram's (dp), in liquid glass.
-use std::f32::consts::TAU;
+
+use std::sync::Mutex;
+use std::time::Instant;
 
 use cosmic_text::Align;
 use tiny_skia::Pixmap;
@@ -57,25 +59,27 @@ fn placed<'a>(behind: Behind<'a>, w: u32, h: u32) -> Option<(&'a Backdrop, f32, 
     behind.map(|(b, centre, bottom)| (b, (centre - w as i32 / 2) as f32, (bottom - h as i32) as f32))
 }
 
-fn cog(pix: &mut Pixmap, x: f32, y: f32, r: f32, tooth: f32, width: f32) {
-    let points: Vec<(f32, f32)> = (0..32).map(|i| {
-        let a = (i as f32 - 0.5) / 32.0 * TAU;
-        let d = if i % 4 < 2 { r } else { r - tooth };
-        (x + d * a.cos(), y + d * a.sin())
-    }).collect();
-    stroke_polygon(pix, &points, WHITE, width);
-}
-
 /// Draws the panel at scale `s` and returns it with the places that can be clicked.
 pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(Area, Hit)>) {
     let k = |x: f32| x * s;
     // while the accurate pass runs, a band of light sweeps over the words
     let busy = v.polishing || v.finishing;
-    let sweep = (v.clock * 1.1).fract() * (v.words.len() as f32 + 8.0) - 4.0;
+    // Telegram's arrival colour and blue-violet shimmer, widened to a soft rainbow
+    const HUES: [[u8; 3]; 5] = [[91, 139, 255], [162, 124, 255], [255, 122, 200], [255, 184, 107], [94, 214, 196]];
+    static BORN: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+    let mut born = BORN.lock().unwrap_or_else(|e| e.into_inner());
+    if v.words.is_empty() { born.clear(); }
     let mut spans: Vec<(String, Rgba)> = v.words.iter().enumerate().map(|(i, (word, kind, join))| {
-        let colour = if busy {
-            mix([124, 132, 150], [235, 242, 255], 1.0 - (i as f32 - sweep).abs() / 4.0)
-        } else if matches!(kind, Kind::Tail) { [219, 212, 196, 184] } else { WHITE };
+        if born.len() <= i { born.push((word.clone(), Instant::now())); }
+        else if born[i].0 != *word { born[i] = (word.clone(), Instant::now()); }
+        let age = born[i].1.elapsed().as_secs_f32();
+        let settle = (age / 1.5).min(1.0);
+        let mut colour = mix(HUES[i % 5], [250, 245, 235], settle * settle);
+        if busy {
+            let f = (i as f32 * 0.35 - v.clock * 5.0).rem_euclid(5.0);
+            colour = mix(HUES[f as usize % 5], HUES[(f as usize + 1) % 5], f.fract());
+        } else if matches!(kind, Kind::Tail) { colour[3] = 170; }
+        colour[3] = (colour[3] as f32 * (0.35 + 0.65 * (age / 0.32).min(1.0))) as u8;
         let space = if i > 0 && !join { " " } else { "" };
         (format!("{space}{word}"), colour)
     }).collect();
@@ -101,8 +105,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
     // gear
     let gx = k(25.0);
     glass(&mut pix, seen, [gx - k(17.0), cy - k(17.0), k(34.0), k(34.0)], k(17.0), &PILL, s);
-    cog(&mut pix, gx, cy, k(9.6), k(2.4), k(1.5));
-    ring(&mut pix, gx, cy, k(3.0), WHITE, k(1.5));
+    stamp(&mut pix, include_bytes!("../assets/telegram/settings.png"), gx, cy, k(22.0), WHITE);
     hits.push(([gx - k(17.0), cy - k(17.0), k(34.0), k(34.0)], Hit::Gear));
 
     // language pill: globe, name, chevron; a new language rolls in from below
@@ -115,9 +118,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
     let pill = [k(49.0), k(6.0), label_w + k(62.0), k(34.0)];
     glass(&mut pix, seen, pill, k(17.0), &PILL, s);
     let ix = pill[0] + k(19.0);
-    ring(&mut pix, ix, cy, k(8.0), WHITE, k(1.5));
-    line(&mut pix, (ix - k(8.0), cy), (ix + k(8.0), cy), WHITE, k(1.3));
-    outline(&mut pix, [ix - k(3.6), cy - k(8.0), k(7.2), k(16.0)], k(3.6), WHITE, k(1.3));
+    stamp(&mut pix, include_bytes!("../assets/telegram/globe.png"), ix, cy, k(20.0), WHITE);
     let (clip_top, clip_bottom) = (pill[1] + k(3.0), pill[1] + pill[3] - k(3.0));
     let label_y = cy - new.height / 2.0;
     p.put(&mut pix, &mut new, pill[0] + k(33.0), label_y + k(20.0) * (1.0 - ease), clip_top, clip_bottom);
@@ -155,13 +156,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
             line(&mut pix, (c - k(6.0), cy), (c - k(2.0), cy + k(4.0)), green, k(2.0));
             line(&mut pix, (c - k(2.0), cy + k(4.0)), (c + k(6.0), cy - k(4.0)), green, k(2.0));
         } else {
-            // the front sheet, and the two edges of the one behind that show
-            outline(&mut pix, [c - k(7.0), cy - k(3.0), k(10.0), k(11.0)], k(2.5), WHITE, k(1.4));
-            line(&mut pix, (c - k(3.0), cy - k(5.0)), (c - k(1.0), cy - k(7.0)), WHITE, k(1.4));
-            line(&mut pix, (c - k(1.0), cy - k(7.0)), (c + k(5.0), cy - k(7.0)), WHITE, k(1.4));
-            line(&mut pix, (c + k(5.0), cy - k(7.0)), (c + k(7.0), cy - k(5.0)), WHITE, k(1.4));
-            line(&mut pix, (c + k(7.0), cy - k(5.0)), (c + k(7.0), cy + k(2.0)), WHITE, k(1.4));
-            line(&mut pix, (c + k(7.0), cy + k(2.0)), (c + k(5.0), cy + k(4.0)), WHITE, k(1.4));
+            stamp(&mut pix, include_bytes!("../assets/telegram/copy.png"), c, cy, k(20.0), WHITE);
         }
         hits.push((area, Hit::Copy));
     }
@@ -209,10 +204,11 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
         }
     }
     disc(&mut pix, bx, mid, k(35.0), BLUE);
-    let (x, y) = (bx + k(1.0), mid);
-    polygon(&mut pix, &[(x - k(10.0), y - k(11.0)), (x + k(14.0), y), (x - k(10.0), y + k(11.0)), (x - k(7.0), y + k(2.0)), (x + k(3.0), y), (x - k(7.0), y - k(2.0))], [17, 17, 20, 255]);
+    stamp(&mut pix, include_bytes!("../assets/telegram/send.png"), bx + k(2.0), mid, k(30.0), [17, 17, 20, 255]);
     hits.push(([bx - k(35.0), mid - k(35.0), k(70.0), k(70.0)], Hit::Send));
 
+    let open = (0.2 + v.age / 0.18).min(1.0); // the panel fades in
+    if open < 1.0 { for b in pix.data_mut() { *b = (*b as f32 * open) as u8; } }
     (pix, hits)
 }
 

@@ -56,8 +56,9 @@ pub fn start(tx: Sender<Cmd>) -> Result<Mic, String> {
         waveInStart(wave);
         let _ = ready_tx.send(Ok(()));
         let mut next = 0;
+        let mut since = None;
         loop {
-            let ending = stopping.load(Ordering::SeqCst);
+            let ending = stopping.load(Ordering::SeqCst) && (pausing.load(Ordering::Relaxed) || since.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() >= 350);
             if ending {
                 waveInReset(wave); // hands back every buffer, with what it holds
             }
