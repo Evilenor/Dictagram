@@ -145,3 +145,42 @@ pub fn set_autostart(on: bool) {
         }
     }
 }
+
+/// A tap of Right Ctrl alone (not part of a combination) acts as the hotkey `id`.
+pub fn hook_right_ctrl(hwnd: HWND, id: i32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    ID.store(id, Relaxed);
+    if TARGET.swap(hwnd as isize, Relaxed) == 0 {
+        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(right_ctrl), std::ptr::null_mut(), 0) };
+    }
+}
+
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::Relaxed};
+static TARGET: AtomicIsize = AtomicIsize::new(0);
+static ID: AtomicI32 = AtomicI32::new(0);
+static HELD: AtomicBool = AtomicBool::new(false);
+static ALONE: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    if code >= 0 {
+        let key = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
+        let down = wp as u32 == WM_KEYDOWN || wp as u32 == WM_SYSKEYDOWN;
+        if key.flags & LLKHF_INJECTED == 0 {
+            if key.vkCode != 0xA3 {
+                ALONE.store(false, Relaxed);
+            } else if down {
+                if !HELD.swap(true, Relaxed) {
+                    ALONE.store(true, Relaxed);
+                }
+            } else {
+                HELD.store(false, Relaxed);
+                if ALONE.swap(false, Relaxed) {
+                    let to = TARGET.load(Relaxed) as HWND;
+                    unsafe { PostMessageW(to, WM_HOTKEY, ID.load(Relaxed) as usize, 0) };
+                }
+            }
+        }
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
+}

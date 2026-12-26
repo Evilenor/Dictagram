@@ -107,6 +107,7 @@ impl App {
     }
 
     fn register(&mut self) {
+        sys::hook_right_ctrl(self.main, TOGGLE);
         unsafe {
             UnregisterHotKey(self.main, TOGGLE);
             if RegisterHotKey(self.main, TOGGLE, self.cfg.mods | MOD_NOREPEAT, self.cfg.vk) == 0 {
@@ -321,7 +322,7 @@ impl App {
             })
             .collect();
         settings::Model {
-            shortcut: if self.capturing { "Press keys…".into() } else { self.cfg.shortcut_name() },
+            shortcut: if self.capturing { "Press keys…".into() } else { format!("Right Ctrl / {}", self.cfg.shortcut_name()) },
             language: if self.cfg.lang.is_empty() { "Automatic".into() } else { language_name(&self.cfg.lang).to_string() },
             mixed: self.cfg.mixed,
             paste: self.cfg.paste,
@@ -633,10 +634,27 @@ fn render(dir: &std::path::Path) {
     let _ = settings::draw(&mut p, &model, 750, 1500, 1.5, 0.0).0.save_png(dir.join("settings.png"));
 }
 
+/// `--download en-fa` fetches a language without opening a window.
+fn fetch_pack(name: &str) -> Result<(), String> {
+    let file = format!("{name}.tzf");
+    let pack = *download::PACKS.iter().find(|p| p.0 == file).ok_or("unknown language pack")?;
+    let dir = models_dir();
+    download::BASE.iter().chain([&pack]).try_for_each(|&f| download::fetch(&dir, f, &|_| {}))
+}
+
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|a| a == "--render") {
-        return render(args.next().unwrap_or_else(|| ".".into()).as_ref());
+    match args.next().as_ref().and_then(|a| a.to_str()) {
+        Some("--render") => return render(args.next().unwrap_or_else(|| ".".into()).as_ref()),
+        Some("--download") => {
+            let name = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
+            if let Err(e) = fetch_pack(&name) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        _ => {}
     }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
