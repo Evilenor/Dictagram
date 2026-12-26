@@ -411,8 +411,19 @@ impl App {
             }
         }
         let paste = self.cfg.paste && sys::accepts_text();
+        let window = unsafe { GetForegroundWindow() };
+        // a sentence that follows the last one gets a space, so the two don't stick together
+        let spaced;
+        let text = if paste && sys::follows_on(window) && text.starts_with(char::is_alphanumeric) {
+            spaced = format!(" {text}");
+            spaced.as_str()
+        } else {
+            text
+        };
         if !sys::deliver(self.main, text, paste, self.cfg.enter && paste) {
             self.balloon("The clipboard is busy, the text was not copied.");
+        } else if paste && !self.cfg.enter {
+            sys::pasted(window);
         } else if !paste {
             const NOTE: &str = "Copied. Press Ctrl + V to paste it.";
             if self.visible { self.balloon(NOTE) } else { self.toast(NOTE) }

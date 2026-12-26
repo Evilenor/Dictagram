@@ -57,6 +57,12 @@ pub fn render(dir: &Path) {
         let (pix, _) = overlay::draw(p, view, 1.5, Some((&back, centre, bottom)));
         save(dir, name, &desk, &pix, centre - pix.width() as i32 / 2, bottom - pix.height() as i32);
     };
+    for i in 0..56 {
+        view.level = (i as f32 * 0.7).sin().abs() * (i as f32 * 0.17).cos().abs();
+        overlay::draw(&mut p, &view, 1.5, None);
+        std::thread::sleep(std::time::Duration::from_millis(46));
+    }
+    view.level = 0.5;
     panel("panel.png", &view, &mut p);
     let bench = |v: &overlay::View, p: &mut Painter| {
         let t = std::time::Instant::now();

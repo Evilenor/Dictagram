@@ -3,7 +3,6 @@
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
-use cosmic_text::Align;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 use dictagram::asr::Kind;
@@ -56,9 +55,9 @@ const NOTE: Glass = Glass { tint: [29, 29, 31], body: 0.95, shadow: 0.2 };
 
 struct Word { text: String, born: Instant, pops: bool, sparked: bool, draft: bool, settled: Option<Instant> }
 
-struct Motion { words: Vec<Word>, send: Option<Instant>, height: f32, level: f32, last: Instant }
+struct Motion { words: Vec<Word>, send: Option<Instant>, height: f32, level: f32, last: Instant, trail: Vec<f32>, stepped: Instant }
 
-static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), send: None, height: 0.0, level: 0.0, last: Instant::now() }));
+static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), send: None, height: 0.0, level: 0.0, last: Instant::now(), trail: Vec::new(), stepped: Instant::now() }));
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn ease_out(t: f32) -> f32 {
@@ -196,14 +195,37 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     slab(&mut pix, field, k(22.0), FIELD, false, s);
     glow::draw(&mut pix, field, k(22.0), s, t, level, busy);
 
-    // bottom bar: the red dot, the time, Cancel
+    // bottom bar: cancel, the red dot, the time, then the voice as a trail of dots
     slab(&mut pix, [left, mid - k(22.0), k(392.0), k(44.0)], k(22.0), BAR, true, s);
+    let cx = left + k(23.0);
+    disc(&mut pix, cx, mid, k(15.0), [255, 255, 255, 20]);
+    for side in [-1.0f32, 1.0] {
+        line(&mut pix, (cx - k(4.5), mid - k(4.5) * side), (cx + k(4.5), mid + k(4.5) * side), GREY, k(1.8));
+    }
+    hits.push(([cx - k(18.0), mid - k(18.0), k(36.0), k(36.0)], Hit::Cancel));
     let pulse = if v.paused { 1.0 } else { 0.62 + 0.38 * (t * 3.6).cos() };
-    disc(&mut pix, left + k(26.0), mid, k(5.0), [229, 78, 70, (255.0 * pulse) as u8]);
+    disc(&mut pix, left + k(52.0), mid, k(4.5), [229, 78, 70, (255.0 * pulse) as u8]);
     let timer = format!("{}:{:02},{}", v.ms / 60_000, v.ms / 1000 % 60, v.ms / 100 % 10);
-    p.text(&mut pix, &timer, left + k(46.0), mid - k(12.0), k(90.0), k(16.0), WHITE, true, None);
-    p.text(&mut pix, "Cancel", left + k(148.0), mid - k(12.0), k(100.0), k(16.0), ACCENT, true, Some(Align::Center));
-    hits.push(([left + k(158.0), mid - k(20.0), k(80.0), k(40.0)], Hit::Cancel));
+    p.text(&mut pix, &timer, left + k(64.0), mid - k(12.0), k(70.0), k(16.0), WHITE, true, None);
+
+    // Dictator's dot scope: the newest sound enters on the right and drifts left
+    const DOTS: usize = 54;
+    if v.age < 0.05 { m.trail.clear(); }
+    if !v.paused && !busy && now.duration_since(m.stepped).as_secs_f32() >= 0.045 {
+        m.stepped = now;
+        m.trail.push(v.level.clamp(0.0, 1.0).sqrt());
+        if m.trail.len() > DOTS { m.trail.remove(0); }
+    }
+    for i in 0..DOTS {
+        let heard = (i + m.trail.len()).checked_sub(DOTS).map_or(0.0, |j| m.trail[j]);
+        let n = i as f32 / (DOTS - 1) as f32;
+        let hue = if n < 0.5 { blend([84, 214, 236, 255], ACCENT, n * 2.0) } else { blend(ACCENT, [162, 124, 255, 255], n * 2.0 - 1.0) };
+        for j in -4i32..=4 {
+            let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
+            let c = if lit { [hue[0], hue[1], hue[2], (90.0 + 165.0 * n) as u8] } else { [255, 255, 255, 14] };
+            disc(&mut pix, left + k(134.0 + 3.45 * i as f32), mid + k(3.2 * j as f32), k(1.15), c);
+        }
+    }
 
     // the words, with a few sparks where each one starts to form
     let (text_x, text_y) = (left + k(17.0), box_y + box_h - k(11.0) - text.height);
@@ -317,16 +339,19 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     }
     hits.push((pause, Hit::Pause));
 
-    // the big send button, its two halos breathing with the voice
+    // the finish button keeps its size; only the light round it follows the voice
     let bx = left + k(374.0);
-    let r = k(41.0 + 9.0 * level);
-    for (extra, reach, alpha, speed) in [(14.0, 8.0, 46, 2.3f32), (8.0, 6.0, 92, -3.1)] {
-        let (wx, wy) = ((t * speed).cos() * k(2.5) * level, (t * speed).sin() * k(2.5) * level);
-        disc(&mut pix, bx + wx, mid + wy, r + k(extra + reach * level), [34, 153, 240, alpha]);
+    for (reach, alpha) in [(13.0, 34), (7.0, 70)] {
+        disc(&mut pix, bx, mid, k(35.0 + reach * level), [34, 153, 240, alpha]);
     }
-    disc(&mut pix, bx, mid, r, [34, 153, 240, 255]);
-    plane(&mut pix, bx - k(1.0), mid + k(0.5), k(29.0), WHITE);
-    hits.push(([bx - k(41.0), mid - k(41.0), k(82.0), k(82.0)], Hit::Send));
+    disc(&mut pix, bx, mid, k(32.0), [34, 153, 240, 255]);
+    let (a, b, c) = ((bx - k(11.0), mid + k(0.5)), (bx - k(3.5), mid + k(8.0)), (bx + k(11.5), mid - k(7.5)));
+    line(&mut pix, a, b, WHITE, k(3.6));
+    line(&mut pix, b, c, WHITE, k(3.6));
+    for (x, y) in [a, b, c] {
+        disc(&mut pix, x, y, k(1.8), WHITE);
+    }
+    hits.push(([bx - k(36.0), mid - k(36.0), k(72.0), k(72.0)], Hit::Send));
 
     let open = (0.2 + v.age / 0.18).min(1.0); // the panel fades in
     if open < 1.0 { for b in pix.data_mut() { *b = (*b as f32 * open) as u8; } }

@@ -164,12 +164,49 @@ static TARGET: AtomicIsize = AtomicIsize::new(0);
 static ID: AtomicI32 = AtomicI32::new(0);
 static HELD: AtomicBool = AtomicBool::new(false);
 
+static TOUCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static PASTED: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// True when the last paste went into `window` and nothing was typed or clicked since.
+pub fn follows_on(window: HWND) -> bool {
+    !TOUCHED.load(Relaxed) && PASTED.load(Relaxed) == window as isize
+}
+
+pub fn pasted(window: HWND) {
+    PASTED.store(window as isize, Relaxed);
+    TOUCHED.store(false, Relaxed);
+}
+
+/// Clicks elsewhere may move the caret. A thread of its own keeps the mouse from waiting on drawing.
+fn watch_clicks() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    std::thread::spawn(|| unsafe {
+        SetWindowsHookExW(WH_MOUSE_LL, Some(clicked), null_mut(), 0);
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {}
+    });
+}
+
+unsafe extern "system" fn clicked(code: i32, wp: usize, lp: isize) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    if code >= 0 && matches!(wp as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        let at = unsafe { &*(lp as *const MSLLHOOKSTRUCT) }.pt;
+        let mut owner = 0u32;
+        unsafe { GetWindowThreadProcessId(WindowFromPoint(at), &mut owner) };
+        if owner != std::process::id() {
+            TOUCHED.store(true, Relaxed);
+        }
+    }
+    unsafe { CallNextHookEx(null_mut(), code, wp, lp) }
+}
+
 /// Right Ctrl is the talk key: its presses and releases are posted to `hwnd` as message `id`.
 pub fn hook_right_ctrl(hwnd: HWND, id: i32) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     ID.store(id, Relaxed);
     if TARGET.swap(hwnd as isize, Relaxed) == 0 {
         unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(right_ctrl), null_mut(), 0) };
+        watch_clicks();
     }
 }
 
@@ -181,6 +218,12 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
         if key.flags & LLKHF_INJECTED == 0 {
             // 1 press, 0 release, 2 used as a normal Ctrl, 3 with Shift (hands-free)
             let send = |what: usize| unsafe { PostMessageW(TARGET.load(Relaxed) as HWND, ID.load(Relaxed) as u32, what, 0) };
+            // a real key (not a modifier, not the Ctrl+Shift+Space shortcut) ends the run of pastes
+            let modifier = matches!(key.vkCode, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
+            let shortcut = key.vkCode == 0x20 && unsafe { GetAsyncKeyState(0x11) < 0 && GetAsyncKeyState(0x10) < 0 };
+            if down && !modifier && !shortcut {
+                TOUCHED.store(true, Relaxed);
+            }
             if key.vkCode == 0xA3 {
                 if down {
                     if !HELD.swap(true, Relaxed) {
