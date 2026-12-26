@@ -1,9 +1,9 @@
 //! File transcription on its own thread and engine: it never blocks dictation and steps aside while you speak.
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dictagram::asr::{Engine, Kind, join};
 use dictagram::{export, models_dir, transcribe_file};
@@ -21,7 +21,7 @@ pub struct Job { pub path: PathBuf, pub progress: f32, pub text: String, pub sta
 
 pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool }
 
-fn plain(words: &[(String, Kind, bool)]) -> String {
+pub fn plain(words: &[(String, Kind, bool)]) -> String {
     let mut s = String::new();
     for (t, _, joined) in words {
         if !s.is_empty() && !joined && !s.ends_with('\n') && !t.starts_with('\n') {
@@ -36,7 +36,17 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
     let (tx, rx) = channel::<Request>();
     std::thread::spawn(move || {
         let mut engine: Option<Engine> = None;
-        for r in rx {
+        loop {
+            let r = match rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(r) => r,
+                Err(RecvTimeoutError::Timeout) => {
+                    if engine.take().is_some() {
+                    crate::sys::trim_memory(); // give the model memory back
+                }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
             STOP.store(false, SeqCst);
             let set = |f: &dyn Fn(&mut Job)| {
                 if let Some(j) = shared.lock().unwrap().job.as_mut() {
@@ -51,20 +61,16 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                     engine = Some(Engine::open(models_dir())?);
                 }
                 let e = engine.as_mut().ok_or("engine")?;
-                (e.mixed, e.phrases) = (r.mixed, crate::sys::phrases());
-                let mut last = Instant::now();
-                let (_, words) = transcribe_file(e, &r.path, r.forced.as_deref(), &mut |p, d| {
+                (e.mixed, e.phrases, e.only) = (r.mixed, crate::sys::phrases(), crate::sys::languages());
+                let (_, words) = transcribe_file(e, &r.path, r.forced.as_deref(), &mut |p, words| {
+                    let text = join(words);
                     if DICTATING.load(SeqCst) {
-                        set(&|j| j.state = JobState::Waiting);
+                        set(&|j| (j.progress, j.state, j.text) = (p, JobState::Waiting, text.clone()));
                         while DICTATING.load(SeqCst) && !STOP.load(SeqCst) {
                             std::thread::sleep(Duration::from_millis(40));
                         }
                     }
-                    if last.elapsed() > Duration::from_millis(150) {
-                        last = Instant::now();
-                        let text = plain(&d.words());
-                        set(&|j| (j.progress, j.state, j.text) = (p, JobState::Running, text.clone()));
-                    }
+                    set(&|j| (j.progress, j.state, j.text) = (p, JobState::Running, text.clone()));
                     !STOP.load(SeqCst)
                 })?;
                 export(&r.path, &words)?;
@@ -97,6 +103,8 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
             if matches!(get(), Some((JobState::Done | JobState::Failed | JobState::Stopped, ..))) { break; }
         }
     };
+    let mb = || crate::sys::private_mb();
+    let before = mb();
     DICTATING.store(true, SeqCst);
     send();
     wait(3000);
@@ -104,6 +112,9 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
     DICTATING.store(false, SeqCst);
     finish();
     log += &format!("after release: {:?}\n", get());
+    let loaded = mb();
+    wait(14_000);
+    log += &format!("memory MB: start {before}, models loaded {loaded}, after idle {}\n", mb());
     DICTATING.store(true, SeqCst);
     send();
     wait(1500);

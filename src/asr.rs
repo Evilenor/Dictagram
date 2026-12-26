@@ -3,6 +3,7 @@
 //! re-listens to the stretches the first language could not write (mixed Persian + English).
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Instant;
 
 use tinyasr::{DEFAULT_BEAM, DEFAULT_CONTEXT_SCORE, Event, Models, Options, Session, Transcription, Word, lid};
@@ -14,7 +15,7 @@ const SWITCH: f32 = 0.8;
 /// A hole this long (s) between two words may be speech the first ear could not write.
 const HOLE: f32 = 0.7;
 
-const NAMES: &str = "am:Amharic ar:Arabic as:Assamese az:Azerbaijani ba:Bashkir be:Belarusian bg:Bulgarian bn:Bengali \
+const NAMES: &str = "af:Afrikaans am:Amharic ar:Arabic as:Assamese az:Azerbaijani ba:Bashkir be:Belarusian bg:Bulgarian bn:Bengali \
 bs:Bosnian cs:Czech da:Danish de:German el:Greek en:English es:Spanish et:Estonian fa:Persian fi:Finnish fr:French \
 gu:Gujarati he:Hebrew hi:Hindi hr:Croatian hu:Hungarian hy:Armenian id:Indonesian is:Icelandic it:Italian ja:Japanese \
 ka:Georgian kk:Kazakh km:Khmer kn:Kannada ko:Korean ku:Kurdish ky:Kyrgyz lo:Lao lt:Lithuanian lv:Latvian mk:Macedonian \
@@ -24,6 +25,13 @@ th:Thai tk:Turkmen tr:Turkish tt:Tatar uk:Ukrainian ur:Urdu uz:Uzbek vi:Vietname
 
 pub fn language_name(code: &str) -> &str {
     NAMES.split_whitespace().find_map(|p| p.split_once(':').filter(|(c, _)| *c == code).map(|x| x.1)).unwrap_or(code)
+}
+
+/// Each language in its own words, for people who look for it that way.
+const NATIVE: &str = "af:Afrikaans|am:አማርኛ|ar:العربية|as:অসমীয়া|az:Azərbaycanca|ba:Башҡортса|be:Беларуская|bg:Български|bn:বাংলা|bs:Bosanski|cs:Čeština|da:Dansk|de:Deutsch|el:Ελληνικά|en:English|es:Español|et:Eesti|fa:فارسی|fi:Suomi|fr:Français|gu:ગુજરાતી|he:עברית|hi:हिन्दी|hr:Hrvatski|hu:Magyar|hy:Հայերեն|id:Bahasa Indonesia|is:Íslenska|it:Italiano|ja:日本語|ka:ქართული|kk:Қазақша|km:ខ្មែរ|kn:ಕನ್ನಡ|ko:한국어|ku:Kurdî|ky:Кыргызча|lo:ລາວ|lt:Lietuvių|lv:Latviešu|mk:Македонски|ml:മലയാളം|mn:Монгол|mr:मराठी|ms:Bahasa Melayu|my:မြန်မာ|nl:Nederlands|no:Norsk|or:ଓଡ଼ିଆ|pa:ਪੰਜਾਬੀ|pl:Polski|pt:Português|ro:Română|ru:Русский|si:සිංහල|sk:Slovenčina|sl:Slovenščina|sq:Shqip|sr:Српски|sv:Svenska|ta:தமிழ்|te:తెలుగు|tg:Тоҷикӣ|th:ไทย|tk:Türkmençe|tr:Türkçe|tt:Татарча|uk:Українська|ur:اردو|uz:Oʻzbekcha|vi:Tiếng Việt|yue:粵語|zh:中文";
+
+pub fn native_name(code: &str) -> &str {
+    NATIVE.split('|').find_map(|p| p.split_once(':').filter(|(c, _)| *c == code).map(|x| x.1)).unwrap_or(code)
 }
 
 fn min_confidence(speech_ms: usize) -> f32 {
@@ -50,12 +58,16 @@ pub fn join<'a>(words: impl IntoIterator<Item = &'a Word>) -> String {
 pub struct Engine {
     dir: PathBuf,
     lid: lid::Model,
-    loaded: HashMap<PathBuf, &'static Models>,
+    loaded: HashMap<PathBuf, Rc<Models>>,
+    /// Languages automatic detection may answer with; empty means every installed one.
+    pub only: Vec<String>,
     threads: usize,
     /// Your own names and jargon: the decoder is biased toward them.
     pub phrases: Vec<String>,
     /// Second ear for mixed speech.
     pub mixed: bool,
+    /// Long text is split into paragraphs.
+    paragraphs: bool,
     /// The last language that was not English: the second ear when a sentence is detected as English.
     home: String,
 }
@@ -68,7 +80,14 @@ impl Engine {
         lid.set_vad(&vad).map_err(|e| format!("silero_vad.onnx: {e}"))?;
         let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 6));
         lid.set_threads(threads);
-        Ok(Engine { dir, lid, loaded: HashMap::new(), threads, phrases: Vec::new(), mixed: true, home: "fa".into() })
+        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), mixed: true, paragraphs: true, home: "fa".into() })
+    }
+
+    pub fn set_paragraphs(&mut self, on: bool) {
+        if self.paragraphs != on {
+            self.paragraphs = on;
+            self.loaded.clear(); // a running dictation keeps its own hold on the old one
+        }
     }
 
     fn packs(&self) -> Vec<(String, PathBuf)> {
@@ -102,20 +121,20 @@ impl Engine {
             .map(|x| x.1.clone())
     }
 
-    fn models(&mut self, lang: &str) -> Result<&'static Models, String> {
+    fn models(&mut self, lang: &str) -> Result<Rc<Models>, String> {
         let path = self.pack(lang).ok_or_else(|| format!("No model for {}", language_name(lang)))?;
         if let Some(m) = self.loaded.get(&path) {
-            return Ok(m);
+            return Ok(m.clone());
         }
         let mut m = Models::load_file(&path, self.dir.join("silero_vad.onnx")).map_err(|e| format!("{}: {e}", path.display()))?;
         m.set_threads(self.threads);
         // optional: splits long text into paragraphs, as Telegram does
         let para = self.dir.join("tinypar.tpar");
-        if para.exists() {
+        if self.paragraphs && para.exists() {
             let _ = m.set_para_file(Some(&para));
         }
-        let m: &'static Models = Box::leak(Box::new(m)); // at most one per pack, kept for the program's life
-        self.loaded.insert(path, m);
+        let m = Rc::new(m); // freed with the engine, once it has been idle
+        self.loaded.insert(path, m.clone());
         Ok(m)
     }
 
@@ -124,7 +143,10 @@ impl Engine {
     }
 
     fn detect(&self, audio: &[f32]) -> Option<(String, f32)> {
-        let all = self.langs();
+        let mut all = self.langs();
+        if !self.only.is_empty() {
+            all.retain(|l| self.only.contains(l));
+        }
         let c: Vec<&str> = all.iter().map(String::as_str).collect();
         self.lid.detect(&audio[..audio.len().min(RATE * 60)], &c)
     }
@@ -132,12 +154,49 @@ impl Engine {
     /// The most accurate pass in one language: full context, beam search.
     fn words(&mut self, audio: &[f32], lang: &str) -> Result<Vec<Word>, String> {
         let m = self.models(lang)?;
-        let mut t = Transcription::new(m, lang, DEFAULT_BEAM)?;
+        let mut t = Transcription::new(&m, lang, DEFAULT_BEAM)?;
         let phrases: Vec<&str> = self.phrases.iter().map(String::as_str).collect();
         t.set_context_phrases(&phrases, DEFAULT_CONTEXT_SCORE);
         t.push(audio);
         t.finish();
         Ok(t.flatten().collect())
+    }
+
+    /// A first guess at the language of a whole recording, for its sentences to start from.
+    pub fn guess(&self, audio: &[f32]) -> Result<String, String> {
+        if let Some((lang, _)) = self.detect(audio) {
+            return Ok(lang);
+        }
+        if self.pack(&self.home).is_some() {
+            return Ok(self.home.clone());
+        }
+        self.langs().first().cloned().ok_or_else(|| "No language model installed".into())
+    }
+
+    /// Where to cut a recording: at its pauses, into stretches short enough for one accurate pass.
+    pub fn segments(&self, audio: &[f32]) -> Vec<(usize, usize)> {
+        const LONGEST: usize = RATE * 20;
+        let ranges = self.lid.speech_ranges(audio).unwrap_or_else(|| vec![(0, audio.len())]);
+        let mut joined: Vec<(usize, usize)> = Vec::new();
+        for (s, e) in ranges {
+            match joined.last_mut() {
+                // a breath inside a sentence, or a few words too short to judge on their own
+                Some(last) if e - last.0 <= LONGEST && (s.saturating_sub(last.1) < RATE * 6 / 10 || (last.1 - last.0 < RATE * 3 && s.saturating_sub(last.1) < RATE * 3 / 2)) => last.1 = e,
+                _ => joined.push((s, e)),
+            }
+        }
+        // no pause for too long: cut where it is quietest
+        let energy = |i: usize| audio[i..i + RATE / 10].iter().map(|x| x * x).sum::<f32>();
+        let mut out = Vec::new();
+        for (mut s, e) in joined {
+            while e - s > LONGEST {
+                let cut = (s + LONGEST * 3 / 4..s + LONGEST - RATE / 10).step_by(RATE / 100).min_by(|&a, &b| energy(a).total_cmp(&energy(b))).unwrap_or(s + LONGEST);
+                out.push((s, cut));
+                s = cut;
+            }
+            out.push((s, e));
+        }
+        out
     }
 
     /// One finished sentence: decides its language, writes it, then fills the holes with the second ear.
@@ -211,6 +270,8 @@ pub struct Dictation {
     /// Seconds of audio already made final.
     offset: f32,
     session: Option<Session<'static>>,
+    /// Keeps the session's model alive; declared after `session` so it is dropped after it.
+    model: Option<Rc<Models>>,
     pub lang: String,
     forced: bool,
     sure: bool,
@@ -233,7 +294,7 @@ impl Dictation {
             None => e.langs().first().cloned().ok_or("No language model installed")?,
         };
         let mut d = Dictation {
-            audio: Vec::new(), offset: 0.0, session: None, lang: String::new(), forced: forced.is_some(), sure: false,
+            audio: Vec::new(), offset: 0.0, session: None, model: None, lang: String::new(), forced: forced.is_some(), sure: false,
             done: Vec::new(), committed: Vec::new(), open: Vec::new(), tail: Vec::new(),
             checked_at: 0, step: 0, prev_ms: 0, answered_ms: 0,
         };
@@ -245,7 +306,9 @@ impl Dictation {
         let m = e.models(lang)?;
         let t0 = Instant::now();
         let opt = Options { clock: Some(Box::new(move || t0.elapsed().as_secs_f64())), ..Options::default() };
-        let mut s = Session::new(m, lang, opt)?;
+        // SAFETY: `self.model` holds the Rc for as long as `self.session` borrows from it
+        let held: &'static Models = unsafe { &*Rc::as_ptr(&m) };
+        let mut s = Session::new(held, lang, opt)?;
         let phrases: Vec<&str> = e.phrases.iter().map(String::as_str).collect();
         s.set_context_phrases(&phrases, DEFAULT_CONTEXT_SCORE);
         self.lang = lang.to_string();
@@ -254,6 +317,7 @@ impl Dictation {
         self.tail.clear();
         let replay = s.push(&self.audio);
         self.session = Some(s);
+        self.model = Some(m);
         self.apply(replay);
         Ok(())
     }
@@ -365,6 +429,11 @@ impl Dictation {
             }
         }
         Ok(())
+    }
+
+    /// The language was recognised from this sentence, not just carried over.
+    pub fn sure(&self) -> bool {
+        self.sure || self.forced
     }
 
     pub fn words(&self) -> Vec<(String, Kind, bool)> {

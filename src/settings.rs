@@ -10,13 +10,25 @@ pub enum Tab { Dictation, Files, Languages }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Item {
-    Tab(Tab), Shortcut, Language, Mixed, Paste, Enter, Autostart, Words,
-    File, Stop, Copy, Folder, Close, Download(usize), Remove(usize),
+    Tab(Tab), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
+    File, Stop, Copy, Folder, Close, Auto, Select(&'static str), Download(usize), Remove(usize),
 }
 
 pub enum State { Missing, Loading(u32), Installed }
 
-pub struct PackRow { pub pack: usize, pub names: String, pub mb: u32, pub state: State }
+pub struct Lang {
+    pub code: &'static str,
+    pub pack: usize,
+    pub name: &'static str,
+    pub native: &'static str,
+    pub mb: u32,
+    /// Other languages that come in the same download.
+    pub with: String,
+    pub state: State,
+    /// There is a keyboard for it on this PC.
+    pub suggested: bool,
+    pub selected: bool,
+}
 
 pub struct Model {
     pub tab: Tab,
@@ -24,28 +36,51 @@ pub struct Model {
     pub shortcut: String,
     pub language: String,
     pub mixed: bool,
+    pub paragraphs: bool,
     pub paste: bool,
     pub enter: bool,
     pub autostart: bool,
-    pub packs: Vec<PackRow>,
+    pub languages: Vec<Lang>,
+    pub query: String,
     pub status: String,
+    pub hover: Option<Item>,
+    /// The switch that is moving, and how far it got (0..1).
+    pub flip: Option<(Item, f32)>,
+    /// How far a newly shown page has slid in (0..1).
+    pub entered: f32,
 }
 
-const WHITE: Rgba = [242, 243, 247, 255];
-const GREY: Rgba = [140, 146, 160, 255];
-const BLUE: Rgba = [52, 156, 245, 255];
-const GREEN: Rgba = [52, 199, 89, 255];
-const RED: Rgba = [255, 105, 97, 255];
-const PURPLE: Rgba = [155, 110, 240, 255];
-const CARD: Rgba = [30, 33, 41, 255];
-const EDGE: Rgba = [255, 255, 255, 18];
+const WHITE: Rgba = [255,255,255,255];
+const GREY: Rgba = [125,125,125,255];
+const BLUE: Rgba = [34,154,240,255];
+const LINK: Rgba = [104,176,226,255];
+const GREEN: Rgba = [76,190,110,255];
+const RED: Rgba = [232,115,122,255];
+const PURPLE: Rgba = [160,130,230,255];
+const CARD: Rgba = [24,24,24,255];
+const EDGE: Rgba = [255,255,255,18];
+const LIGHT: Rgba = [255,255,255,14];
 
-enum Right { Switch(bool), Value(String, Rgba), Nothing }
+enum Right { Switch(bool), Value(String), Nothing, Pill(&'static str), Chosen, Progress(u32) }
 
-struct Row { label: String, note: String, right: Right, item: Option<Item> }
+struct Row {
+    label: String,
+    note: String,
+    right: Right,
+    item: Option<Item>,
+    /// The pack that a "Remove" shown under the pointer deletes.
+    remove: Option<usize>,
+}
 
 fn row(label: &str, note: &str, right: Right, item: Item) -> Row {
-    Row { label: label.into(), note: note.into(), right, item: Some(item) }
+    Row { label: label.into(), note: note.into(), right, item: Some(item), remove: None }
+}
+
+#[derive(Clone, Copy)]
+enum Icon { Mic, Page, Globe, Lock }
+
+fn ease(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
 }
 
 struct Page<'a> {
@@ -56,65 +91,210 @@ struct Page<'a> {
     x: f32,
     y: f32,
     w: f32,
+    hover: Option<Item>,
+    flip: Option<(Item, f32)>,
 }
 
 impl Page<'_> {
+    #[allow(clippy::too_many_arguments)]
     fn text(&mut self, t: &str, x: f32, y: f32, w: f32, size: f32, c: Rgba, bold: bool, align: Option<Align>) -> f32 {
         let s = self.s;
         self.p.text(&mut self.pix, t, x, y, w, size * s, c, bold, align).1
     }
 
-    /// A glass surface: soft body, hairline edge.
     fn card(&mut self, a: Area, r: f32) {
         fill(&mut self.pix, a, r * self.s, CARD);
-        outline(&mut self.pix, a, r * self.s, EDGE, self.s);
+    }
+
+    /// Telegram's own icon masks, tinted.
+    fn icon(&mut self, kind: Icon, x: f32, y: f32, c: Rgba) {
+        let png: &[u8] = match kind {
+            Icon::Mic => include_bytes!("../assets/telegram/mic.png"),
+            Icon::Page => include_bytes!("../assets/telegram/file.png"),
+            Icon::Globe => include_bytes!("../assets/telegram/globe.png"),
+            Icon::Lock => include_bytes!("../assets/telegram/lock.png"),
+        };
+        let Ok(mut i) = Pixmap::decode_png(png) else { return };
+        for p in i.pixels_mut() {
+            let a = p.alpha();
+            let m = |v: u8| (v as u16 * a as u16 / 255) as u8;
+            if let Some(q) = tiny_skia::PremultipliedColorU8::from_rgba(m(c[0]), m(c[1]), m(c[2]), a) { *p = q; }
+        }
+        let k = 24.0 * self.s / i.width().max(i.height()) as f32;
+        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+        let at = tiny_skia::Transform::from_row(k, 0.0, 0.0, k, x + 2.0 * self.s, y + 2.0 * self.s);
+        self.pix.draw_pixmap(0, 0, i.as_ref(), &paint, at, None);
+    }
+
+    /// The three things to know, as Telegram opens its own transcription page.
+    fn intro(&mut self) {
+        let (s, x, w) = (self.s, self.x, self.w);
+        let y = self.y;
+        self.card([x, y, w, 162.0 * s], 16.0);
+        let lines = [
+            (Icon::Mic, GREY, "Dictation", "Speak, and it is typed where your cursor is."),
+            (Icon::Page, GREY, "Subtitles", "Audio files become text, .srt and timed lyrics."),
+            (Icon::Lock, GREY, "100% private", "Everything is processed on this PC."),
+        ];
+        for (i, (icon, colour, title, note)) in lines.into_iter().enumerate() {
+            let top = y + (12.0 + 48.0 * i as f32) * s;
+            self.icon(icon, x + 16.0 * s, top + 6.0 * s, colour);
+            self.text(title, x + 58.0 * s, top + 1.0 * s, w - 74.0 * s, 14.0, WHITE, true, None);
+            self.text(note, x + 58.0 * s, top + 21.0 * s, w - 74.0 * s, 12.0, GREY, false, None);
+        }
+        self.y += 174.0 * s;
     }
 
     fn title(&mut self, t: &str) {
         let (s, x, y, w) = (self.s, self.x, self.y, self.w);
-        self.text(t, x + 16.0 * s, y + 8.0 * s, w, 12.5, GREY, true, None);
-        self.y += 32.0 * s;
+        self.text(t, x + 16.0 * s, y + 8.0 * s, w, 14.0, LINK, true, None);
+        self.y += 34.0 * s;
+    }
+
+    fn switch(&mut self, x: f32, y: f32, on: bool, item: Option<Item>) {
+        let s = self.s;
+        let t = match self.flip { Some((i, t)) if Some(i) == item => ease(t), _ => 1.0 };
+        let at = if on { t } else { 1.0 - t };
+        let blend = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * at) as u8;
+        let c = [blend(90, BLUE[0]), blend(90, BLUE[1]), blend(90, BLUE[2]), 255];
+        fill(&mut self.pix, [x + 2.0 * s, y + 4.0 * s, 38.0 * s, 16.0 * s], 8.0 * s, c);
+        let cx = x + (11.0 + 20.0 * at) * s;
+        disc(&mut self.pix, cx, y + 12.0 * s, 11.0 * s, c);
+        disc(&mut self.pix, cx, y + 12.0 * s, 9.0 * s, CARD);
     }
 
     fn group(&mut self, rows: Vec<Row>) {
         let (s, x, w) = (self.s, self.x, self.w);
-        let height = |r: &Row| if r.note.is_empty() { 48.0 * s } else { 60.0 * s };
+        let height = |r: &Row| if r.note.is_empty() { 48.0 * s } else { 58.0 * s };
         let total: f32 = rows.iter().map(height).sum();
         self.card([x, self.y, w, total], 16.0);
+        let screen = self.pix.height() as f32;
         for (i, r) in rows.iter().enumerate() {
             let (y, h) = (self.y, height(r));
+            self.y += h;
+            // only what is on screen is laid out: the language list is long
+            if y + h < 0.0 || y > screen {
+                continue;
+            }
+            let over = r.item.is_some() && (self.hover == r.item || r.remove.is_some_and(|p| self.hover == Some(Item::Remove(p))));
+            if over {
+                fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], 12.0 * s, LIGHT);
+            }
             if i > 0 {
                 line(&mut self.pix, (x + 16.0 * s, y), (x + w - 16.0 * s, y), EDGE, s);
             }
-            self.text(&r.label, x + 16.0 * s, y + if r.note.is_empty() { 13.0 * s } else { 9.0 * s }, w - 160.0 * s, 14.5, WHITE, false, None);
+            let top = if r.note.is_empty() { 13.0 } else { 8.0 };
+            self.text(&r.label, x + 16.0 * s, y + top * s, w - 190.0 * s, 14.5, WHITE, false, None);
             if !r.note.is_empty() {
-                self.text(&r.note, x + 16.0 * s, y + 32.0 * s, w - 90.0 * s, 12.0, GREY, false, None);
+                self.text(&r.note, x + 16.0 * s, y + 31.0 * s, w - 190.0 * s, 12.0, GREY, false, None);
             }
             match &r.right {
-                Right::Switch(on) => {
-                    let (sx, sy) = (x + w - 58.0 * s, y + h / 2.0 - 12.0 * s);
-                    fill(&mut self.pix, [sx, sy, 42.0 * s, 24.0 * s], 12.0 * s, if *on { GREEN } else { [78, 82, 94, 255] });
-                    disc(&mut self.pix, sx + if *on { 30.0 * s } else { 12.0 * s }, sy + 12.0 * s, 10.0 * s, [255, 255, 255, 255]);
+                Right::Switch(on) => self.switch(x + w - 58.0 * s, y + h / 2.0 - 12.0 * s, *on, r.item),
+                Right::Value(t) => {
+                    self.text(t, x + w - 276.0 * s, y + h / 2.0 - 10.0 * s, 260.0 * s, 13.5, LINK, true, Some(Align::Right));
                 }
-                Right::Value(t, c) => {
-                    self.text(t, x + w - 256.0 * s, y + h / 2.0 - 10.0 * s, 240.0 * s, 13.5, *c, true, Some(Align::Right));
+                Right::Pill(t) => {
+                    let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
+                    fill(&mut self.pix, a, 15.0 * s, if over { [76, 172, 255, 255] } else { BLUE });
+                    self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, [255, 255, 255, 255], true, Some(Align::Center));
+                }
+                Right::Chosen => {
+                    let (cx, cy) = (x + w - 32.0 * s, y + h / 2.0);
+                    line(&mut self.pix, (cx - 7.0 * s, cy), (cx - 2.0 * s, cy + 5.0 * s), LINK, 2.4 * s);
+                    line(&mut self.pix, (cx - 2.0 * s, cy + 5.0 * s), (cx + 8.0 * s, cy - 5.0 * s), LINK, 2.4 * s);
+                }
+                Right::Progress(pc) => {
+                    let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
+                    fill(&mut self.pix, a, 15.0 * s, [52, 156, 245, 45]);
+                    fill(&mut self.pix, [a[0], a[1], (a[2] * *pc as f32 / 100.0).max(30.0 * s), a[3]], 15.0 * s, [52, 156, 245, 150]);
+                    self.text(&format!("{pc}%"), a[0], a[1] + 5.0 * s, a[2], 13.0, [255, 255, 255, 255], true, Some(Align::Center));
                 }
                 Right::Nothing => {}
             }
-            if let Some(i) = r.item {
-                self.hits.push(([x, y, w, h], i));
+            if let Some(item) = r.item {
+                self.hits.push(([x, y, w, h], item));
             }
-            self.y += h;
+            if let Some(pack) = r.remove.filter(|_| over) {
+                let a = [x + w - 190.0 * s, y + h / 2.0 - 15.0 * s, 72.0 * s, 30.0 * s];
+                let colour = if self.hover == Some(Item::Remove(pack)) { RED } else { GREY };
+                self.text("Remove", a[0], a[1] + 5.0 * s, a[2], 13.0, colour, true, Some(Align::Center));
+                self.hits.push((a, Item::Remove(pack)));
+            }
         }
         self.y += 8.0 * s;
+    }
+
+    fn search(&mut self, query: &str) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        let a = [x, y, w, 38.0 * s];
+        fill(&mut self.pix, a, 19.0 * s, CARD);
+        outline(&mut self.pix, a, 19.0 * s, if query.is_empty() { EDGE } else { [52, 156, 245, 190] }, 1.2 * s);
+        ring(&mut self.pix, x + 21.0 * s, y + 18.0 * s, 6.0 * s, GREY, 1.6 * s);
+        line(&mut self.pix, (x + 25.5 * s, y + 22.5 * s), (x + 30.0 * s, y + 27.0 * s), GREY, 1.6 * s);
+        let (shown, colour) = if query.is_empty() { ("Type to search languages", GREY) } else { (query, WHITE) };
+        self.text(shown, x + 40.0 * s, y + 9.0 * s, w - 56.0 * s, 13.5, colour, false, None);
+        self.y += 50.0 * s;
+    }
+
+    fn languages(&mut self, m: &Model) {
+        self.search(&m.query);
+        let row_of = |l: &Lang| {
+            let mut note = if l.native == l.name { String::new() } else { format!("{}  \u{b7}  ", l.native) };
+            note += &match l.state {
+                State::Installed => "Downloaded".to_string(),
+                _ => format!("{} MB", l.mb),
+            };
+            if !l.with.is_empty() {
+                note += &format!("  \u{b7}  with {}", l.with);
+            }
+            let (right, item) = match l.state {
+                State::Missing => (Right::Pill("Download"), Some(Item::Download(l.pack))),
+                State::Loading(pc) => (Right::Progress(pc), None),
+                State::Installed if l.selected => (Right::Chosen, Some(Item::Select(l.code))),
+                State::Installed => (Right::Pill("Select"), Some(Item::Select(l.code))),
+            };
+            let remove = matches!(l.state, State::Installed).then_some(l.pack);
+            Row { label: l.name.to_string(), note, right, item, remove }
+        };
+        let query = m.query.to_lowercase();
+        if !query.is_empty() {
+            let found: Vec<Row> = m.languages.iter().filter(|l| l.name.to_lowercase().contains(&query) || l.native.to_lowercase().contains(&query) || l.code == query).map(row_of).collect();
+            if found.is_empty() {
+                self.title("No language by that name");
+            } else {
+                self.title("Results");
+                self.group(found);
+            }
+            return;
+        }
+        let installed: Vec<Row> = m.languages.iter().filter(|l| matches!(l.state, State::Installed)).map(row_of).collect();
+        if !installed.is_empty() {
+            self.title("Downloaded");
+            let auto = if m.languages.iter().any(|l| l.selected) { Right::Pill("Select") } else { Right::Chosen };
+            let mut rows = vec![row("Auto-Detect", "Picks among your downloaded languages, sentence by sentence", auto, Item::Auto)];
+            rows.extend(installed);
+            self.group(rows);
+        }
+        let mine: Vec<Row> = m.languages.iter().filter(|l| l.suggested && !matches!(l.state, State::Installed)).map(row_of).collect();
+        if !mine.is_empty() {
+            self.title("For your keyboards");
+            self.group(mine);
+        }
+        let mut others: Vec<&Lang> = m.languages.iter().filter(|l| !l.suggested && !matches!(l.state, State::Installed)).collect();
+        others.sort_by_key(|l| l.name);
+        if !others.is_empty() {
+            self.title("All languages");
+            self.group(others.into_iter().map(row_of).collect());
+        }
     }
 
     fn button(&mut self, x: f32, y: f32, label: &str, c: Rgba, item: Item) {
         let s = self.s;
         let a = [x, y, 118.0 * s, 34.0 * s];
-        fill(&mut self.pix, a, 17.0 * s, [c[0], c[1], c[2], 45]);
-        outline(&mut self.pix, a, 17.0 * s, [c[0], c[1], c[2], 110], s);
-        self.text(label, x, y + 7.0 * s, a[2], 13.5, c, true, Some(Align::Center));
+        let solid = if c == GREY { [44, 44, 46, 255] } else if c == LINK { BLUE } else { c };
+        fill(&mut self.pix, a, 17.0 * s, solid);
+        if self.hover == Some(item) { fill(&mut self.pix, a, 17.0 * s, [255, 255, 255, 28]); }
+        self.text(label, x, y + 7.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));
         self.hits.push((a, item));
     }
 
@@ -122,44 +302,30 @@ impl Page<'_> {
         let s = self.s;
         self.card([10.0 * s, 10.0 * s, 190.0 * s, h - 20.0 * s], 22.0);
         self.text("Dictagram", 28.0 * s, 28.0 * s, 160.0 * s, 19.0, WHITE, true, None);
-        for (i, (t, name, c)) in [(Tab::Dictation, "Dictation", BLUE), (Tab::Files, "Files", GREEN), (Tab::Languages, "Languages", PURPLE)].into_iter().enumerate() {
+        let entries = [(Tab::Dictation, "Dictation", Icon::Mic, BLUE), (Tab::Files, "Files", Icon::Page, GREEN), (Tab::Languages, "Languages", Icon::Globe, PURPLE)];
+        for (i, (t, name, icon, _)) in entries.into_iter().enumerate() {
             let a = [18.0 * s, (76.0 + 46.0 * i as f32) * s, 174.0 * s, 42.0 * s];
             if t == tab {
-                fill(&mut self.pix, a, 13.0 * s, [255, 255, 255, 30]);
-                outline(&mut self.pix, a, 13.0 * s, [255, 255, 255, 55], s);
+                fill(&mut self.pix, a, 21.0 * s, [34, 154, 240, 38]);
+            } else if self.hover == Some(Item::Tab(t)) {
+                fill(&mut self.pix, a, 21.0 * s, LIGHT);
             }
-            let (ix, iy, white) = (a[0] + 10.0 * s, a[1] + 8.0 * s, [255, 255, 255, 255]);
-            fill(&mut self.pix, [ix, iy, 26.0 * s, 26.0 * s], 7.0 * s, c);
-            let (cx, cy) = (ix + 13.0 * s, iy + 13.0 * s);
-            match t {
-                Tab::Dictation => {
-                    fill(&mut self.pix, [cx - 3.0 * s, cy - 8.0 * s, 6.0 * s, 11.0 * s], 3.0 * s, white);
-                    line(&mut self.pix, (cx - 6.0 * s, cy + 3.0 * s), (cx, cy + 6.0 * s), white, 1.5 * s);
-                    line(&mut self.pix, (cx, cy + 6.0 * s), (cx + 6.0 * s, cy + 3.0 * s), white, 1.5 * s);
-                    line(&mut self.pix, (cx, cy + 6.0 * s), (cx, cy + 9.0 * s), white, 1.5 * s);
-                }
-                Tab::Files => {
-                    outline(&mut self.pix, [cx - 6.0 * s, cy - 8.0 * s, 12.0 * s, 16.0 * s], 2.5 * s, white, 1.5 * s);
-                    line(&mut self.pix, (cx - 3.0 * s, cy - 1.0 * s), (cx + 3.0 * s, cy - 1.0 * s), white, 1.3 * s);
-                    line(&mut self.pix, (cx - 3.0 * s, cy + 3.0 * s), (cx + 3.0 * s, cy + 3.0 * s), white, 1.3 * s);
-                }
-                Tab::Languages => {
-                    ring(&mut self.pix, cx, cy, 8.0 * s, white, 1.5 * s);
-                    outline(&mut self.pix, [cx - 3.5 * s, cy - 8.0 * s, 7.0 * s, 16.0 * s], 3.5 * s, white, 1.2 * s);
-                    line(&mut self.pix, (cx - 8.0 * s, cy), (cx + 8.0 * s, cy), white, 1.2 * s);
-                }
-            }
-            self.text(name, a[0] + 46.0 * s, a[1] + 11.0 * s, 120.0 * s, 14.0, WHITE, t == tab, None);
+            self.icon(icon, a[0] + 9.0 * s, a[1] + 7.0 * s, if t == tab { LINK } else { GREY });
+            self.text(name, a[0] + 46.0 * s, a[1] + 11.0 * s, 120.0 * s, 14.0, if t == tab { LINK } else { WHITE }, t == tab, None);
             self.hits.push((a, Item::Tab(t)));
         }
-        self.text("Offline. Your voice never leaves this PC.\ntinyasr by Telegram, GPL-3.0. Not affiliated.", 26.0 * s, h - 100.0 * s, 165.0 * s, 10.5, GREY, false, None);
+        self.text("tinyasr by Telegram, GPL-3.0.\nNot affiliated with Telegram.", 26.0 * s, h - 66.0 * s, 170.0 * s, 10.5, GREY, false, None);
     }
 
     fn files(&mut self, job: &Option<Job>) {
         let (s, x, w) = (self.s, self.x, self.w);
         let y = self.y;
         self.card([x, y, w, 96.0 * s], 18.0);
-        outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [52, 156, 245, 90], 1.3 * s);
+        let over = self.hover == Some(Item::File);
+        if over {
+            fill(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [52, 156, 245, 26]);
+        }
+        outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [52, 156, 245, if over { 220 } else { 100 }], 1.3 * s);
         self.text("Drop an audio file here, or click to choose", x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
         self.text("Saves .txt, .srt and timed lyrics (.lrc) next to it", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
         self.hits.push(([x, y, w, 96.0 * s], Item::File));
@@ -167,7 +333,7 @@ impl Page<'_> {
         let Some(j) = job else { return };
         let active = matches!(j.state, JobState::Running | JobState::Waiting);
         let (status, c) = match j.state {
-            JobState::Running => (format!("Transcribing  {}%", (j.progress * 100.0) as u32), BLUE),
+            JobState::Running => (format!("Transcribing  {}%", (j.progress * 100.0) as u32), LINK),
             JobState::Waiting => ("Paused while you dictate".into(), PURPLE),
             JobState::Done => ("Done. Files saved next to the audio".into(), GREEN),
             JobState::Stopped => ("Stopped. Nothing was saved".into(), GREY),
@@ -185,8 +351,8 @@ impl Page<'_> {
         } else {
             self.button(x + 16.0 * s, y + 74.0 * s, "Close", GREY, Item::Close);
             if j.state == JobState::Done {
-                self.button(x + 142.0 * s, y + 74.0 * s, "Copy text", BLUE, Item::Copy);
-                self.button(x + 268.0 * s, y + 74.0 * s, "Open folder", BLUE, Item::Folder);
+                self.button(x + 142.0 * s, y + 74.0 * s, "Copy text", LINK, Item::Copy);
+                self.button(x + 268.0 * s, y + 74.0 * s, "Open folder", LINK, Item::Folder);
             }
         }
         self.y += 128.0 * s;
@@ -206,48 +372,49 @@ impl Page<'_> {
 }
 
 /// Draws the window; returns it with the clickable places and the full height of the page.
-pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32) -> (Pixmap, Vec<(Area, Item)>, f32) {
+pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, glass: bool) -> (Pixmap, Vec<(Area, Item)>, f32) {
     let mut pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
-    pix.fill(Color::from_rgba8(15, 17, 23, 255));
-    let mut g = Page { p, pix, hits: Vec::new(), s, x: 214.0 * s, y: -scroll, w: w as f32 - 228.0 * s };
+    // on acrylic the page is a tint, so the desktop shows through, blurred
+    let _ = glass;
+    pix.fill(Color::BLACK);
+    let slide = (1.0 - ease(m.entered)) * 14.0 * s;
+    let mut g = Page { p, pix, hits: Vec::new(), s, x: 214.0 * s, y: slide - scroll, w: w as f32 - 228.0 * s, hover: m.hover, flip: m.flip };
 
     let (x, y, cw) = (g.x, g.y, g.w);
     let heading = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Files", Tab::Languages => "Languages" };
     g.text(heading, x + 4.0 * s, y + 18.0 * s, cw, 26.0, WHITE, true, None);
     g.y += 68.0 * s;
     if !m.status.is_empty() {
-        g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None }]);
+        g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, remove: None }]);
     }
     match m.tab {
         Tab::Dictation => {
+            g.intro();
             g.title("Speaking");
             g.group(vec![
-                row("Shortcut", "Hold to talk, double-tap for hands-free", Right::Value(m.shortcut.clone(), BLUE), Item::Shortcut),
-                row("Spoken language", "Automatic picks it sentence by sentence", Right::Value(m.language.clone(), BLUE), Item::Language),
+                row("Shortcut", "Hold to talk, double-tap for hands-free", Right::Value(m.shortcut.clone()), Item::Shortcut),
+                row("Spoken language", "Automatic picks it sentence by sentence", Right::Value(m.language.clone()), Item::Language),
                 row("Mixed speech", "Catch English words inside other languages", Right::Switch(m.mixed), Item::Mixed),
+                row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
                 row("My words and names", "One per line; recognition leans toward them", Right::Nothing, Item::Words),
             ]);
             g.title("After you speak");
             g.group(vec![
-                row("Paste into the active app", "Where your cursor is", Right::Switch(m.paste), Item::Paste),
+                row("Paste into the active app", "Otherwise it is only copied", Right::Switch(m.paste), Item::Paste),
                 row("Press Enter after pasting", "Sends chat messages by itself", Right::Switch(m.enter), Item::Enter),
                 row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
             ]);
         }
         Tab::Files => g.files(&m.job),
-        Tab::Languages => {
-            let rows = m.packs.iter().map(|pack| {
-                let (right, item) = match pack.state {
-                    State::Missing => (Right::Value("Download".into(), BLUE), Some(Item::Download(pack.pack))),
-                    State::Loading(pc) => (Right::Value(format!("{pc}%"), WHITE), None),
-                    State::Installed => (Right::Value("Remove".into(), GREY), Some(Item::Remove(pack.pack))),
-                };
-                Row { label: pack.names.clone(), note: format!("{} MB", pack.mb), right, item }
-            }).collect();
-            g.group(rows);
-        }
+        Tab::Languages => g.languages(m),
     }
-    let full = g.y + scroll + 16.0 * s;
-    g.sidebar(m.tab, h as f32);
+    let full = g.y + scroll - slide + 16.0 * s;
+    let height = h as f32;
+    if full > height {
+        let bar = (height * height / full).max(30.0 * s);
+        let top = (height - bar - 8.0 * s) * (scroll / (full - height)).clamp(0.0, 1.0) + 4.0 * s;
+        fill(&mut g.pix, [w as f32 - 7.0 * s, top, 4.0 * s, bar], 2.0 * s, [255, 255, 255, 60]);
+    }
+    g.sidebar(m.tab, height);
     (g.pix, g.hits, full)
 }

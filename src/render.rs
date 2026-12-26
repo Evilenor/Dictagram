@@ -1,0 +1,100 @@
+//! `--render DIR` draws every surface into PNG files over a busy stand-in desktop: a visual check
+//! of the glass and the layout without opening a window.
+use std::path::Path;
+
+use tiny_skia::{Pixmap, PixmapPaint, Transform};
+
+use dictagram::asr::{Kind, language_name, native_name};
+
+use crate::canvas::{Backdrop, Painter};
+use crate::settings::{self, Lang, State, Tab};
+use crate::{jobs, overlay, popup};
+
+const W: usize = 1000;
+const H: usize = 640;
+
+/// Colour on the left, a white page with lines of text on the right: the hard case for glass.
+fn desktop() -> (Pixmap, Backdrop) {
+    let mut rgba = Pixmap::new(W as u32, H as u32).expect("desktop");
+    let mut bgra = vec![255u8; W * H * 4];
+    for y in 0..H {
+        for x in 0..W {
+            let (r, g, b) = if (540..960).contains(&x) && (30..610).contains(&y) {
+                if y % 26 < 9 && x % 88 < 68 { (44, 46, 56) } else { (250, 250, 252) }
+            } else {
+                ((x * 230 / W) as u8 + 20, (y * 180 / H) as u8, 215 - (x * 140 / W) as u8)
+            };
+            let i = (y * W + x) * 4;
+            rgba.data_mut()[i..i + 4].copy_from_slice(&[r, g, b, 255]);
+            bgra[i..i + 3].copy_from_slice(&[b, g, r]);
+        }
+    }
+    let back = Backdrop::new(0, 0, &bgra, W, H);
+    (rgba, back)
+}
+
+fn save(dir: &Path, name: &str, desk: &Pixmap, pix: &Pixmap, x: i32, y: i32) {
+    let mut stage = desk.clone();
+    stage.draw_pixmap(x, y, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    let _ = stage.save_png(dir.join(name));
+}
+
+pub fn render(dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let mut p = Painter::new();
+    let (desk, back) = desktop();
+    let (centre, bottom) = (500, 620);
+    let word = |t: &str, k: Kind| (t.to_string(), k, false);
+    let fa = "\u{633}\u{644}\u{627}\u{645} \u{627}\u{645}\u{631}\u{648}\u{632} \u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{645} \u{631}\u{627}\u{62C}\u{639} \u{628}\u{647}";
+    let mut words: Vec<_> = fa.split(' ').map(|w| word(w, Kind::Final)).collect();
+    words.extend([word("speech", Kind::Final), word("recognition", Kind::Final)]);
+    words.push(word("\u{635}\u{62D}\u{628}\u{62A}", Kind::Open));
+    words.push(word("\u{6A9}\u{646}\u{645}", Kind::Tail));
+    let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new() };
+    let panel = |name: &str, view: &overlay::View, p: &mut Painter| {
+        let (pix, _) = overlay::draw(p, view, 1.5, Some((&back, centre, bottom)));
+        save(dir, name, &desk, &pix, centre - pix.width() as i32 / 2, bottom - pix.height() as i32);
+    };
+    panel("panel.png", &view, &mut p);
+    view.swap = 0.45;
+    panel("panel-switching.png", &view, &mut p);
+    (view.swap, view.polishing, view.paused) = (1.0, true, true);
+    panel("panel-busy.png", &view, &mut p);
+    // other scripts, a long language name and the longest the box gets
+    (view.polishing, view.paused, view.language) = (false, false, "Azerbaijani".into());
+    let many = "\u{4f60}\u{597d}\u{4e16}\u{754c} \u{3053}\u{3093}\u{306b}\u{3061}\u{306f} \u{c548}\u{b155} \u{0e2a}\u{0e27}\u{0e31}\u{0e2a}\u{0e14}\u{0e35} \u{0928}\u{092e}\u{0938}\u{094d}\u{0924}\u{0947} S\u{0259}lam d\u{00fc}nya";
+    view.words = many.split(' ').cycle().take(90).map(|w| word(w, Kind::Final)).collect();
+    panel("panel-long.png", &view, &mut p);
+    view.words.clear();
+    (view.language, view.was) = ("Auto".into(), String::new());
+    panel("panel-empty.png", &view, &mut p);
+
+    let list = [popup::entry(100, "Auto-Detect", true), popup::entry(101, "Persian", false), popup::entry(102, "English", false), popup::entry(103, "Turkish", false), popup::entry(104, "Azerbaijani", false), popup::separator(), popup::entry(5, "Add languages\u{2026}", false)];
+    let menu = popup::draw(&mut p, &list, 2, 1.5, 620.0, Some(&back), |_, _| (380, 200));
+    save(dir, "menu.png", &desk, &menu.pix, menu.at.0, menu.at.1);
+    let long: Vec<_> = (0..40).map(|i| popup::entry(101 + i, &format!("Language number {}", i + 1), i == 3)).collect();
+    let menu = popup::draw(&mut p, &long, 7, 1.5, 620.0, Some(&back), |_, _| (10, 10));
+    save(dir, "menu-long.png", &desk, &menu.pix, menu.at.0, menu.at.1);
+    let toast = overlay::toast(&mut p, "Copied. Press Ctrl + V to paste it.", 1.5, Some((&back, centre, bottom)));
+    save(dir, "toast.png", &desk, &toast, centre - toast.width() as i32 / 2, bottom - toast.height() as i32);
+
+    let lang = |code: &'static str, state, selected, suggested| Lang { code, pack: 0, name: language_name(code), native: native_name(code), mb: 33, with: if code == "tr" { "Azerbaijani".into() } else { String::new() }, state, suggested, selected };
+    let mut model = settings::Model {
+        tab: Tab::Dictation, job: None,
+        shortcut: "Right Ctrl / Ctrl + Shift + Space".into(), language: "Automatic".into(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false,
+        languages: vec![
+            lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
+            lang("ar", State::Loading(42), false, true), lang("de", State::Missing, false, false), lang("zh", State::Missing, false, false),
+        ],
+        query: String::new(), status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
+    };
+    let page = |name: &str, model: &settings::Model, p: &mut Painter, scroll: f32| {
+        let _ = settings::draw(p, model, 1260, 990, 1.5, scroll, false).0.save_png(dir.join(name));
+    };
+    page("settings.png", &model, &mut p, 0.0);
+    model.tab = Tab::Languages;
+    page("languages.png", &model, &mut p, 0.0);
+    model.tab = Tab::Files;
+    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new() });
+    page("files.png", &model, &mut p, 0.0);
+}

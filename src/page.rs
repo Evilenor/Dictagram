@@ -1,0 +1,386 @@
+//! The settings window: what it shows and what a click, a key or a dropped file does in it.
+use std::cell::Cell;
+use std::ptr::{null, null_mut};
+use std::sync::Mutex;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP, ShellExecuteW};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+use dictagram::asr::{language_name, native_name};
+use dictagram::models_dir;
+
+use crate::canvas::{self, inside};
+use crate::settings::{self, Item, Lang, State, Tab};
+use crate::sys::{self, wide};
+use crate::{After, App, TOGGLE, WM_ENGINE, after, download, jobs, point, with};
+
+/// The window, hidden until asked for; also whether it got a glass backdrop, and its scale.
+pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
+    unsafe {
+        let dpi = GetDpiForSystem();
+        let s = dpi as f32 / 96.0;
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((660.0 * s) as i32);
+        let mut r = RECT { left: 0, top: 0, right: (840.0 * s) as i32, bottom: tall };
+        AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
+        let page = CreateWindowExW(0, class.as_ptr(), wide("Dictagram Settings").as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), instance, null());
+        let dark = 1i32;
+        DwmSetWindowAttribute(page, 20 as _, (&dark as *const i32).cast(), 4);
+        // acrylic behind the window (Windows 11); older Windows keeps a solid page
+        let backdrop = 3i32;
+        let glass = DwmSetWindowAttribute(page, 38 as _, (&backdrop as *const i32).cast(), 4) >= 0;
+        if glass {
+            let all = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+            DwmExtendFrameIntoClientArea(page, &all);
+        }
+        DragAcceptFiles(page, 1);
+        (page, glass, s)
+    }
+}
+
+impl App {
+    /// Every language the recogniser has, as the Languages page lists them.
+    fn languages(&self) -> Vec<Lang> {
+        let dir = models_dir();
+        let loading = self.loading.lock().unwrap();
+        let keys = sys::keyboard_languages();
+        let mut list = Vec::new();
+        for (pack, &(file, size, _)) in download::PACKS.iter().enumerate() {
+            let codes: Vec<&'static str> = file.trim_end_matches(".tzf").split('-').collect();
+            for &code in &codes {
+                // two languages come in two packs: list each once, from its own pack
+                if (code == "en" && !file.starts_with("en-ru")) || (code == "bn" && file != "bn.tzf") {
+                    continue;
+                }
+                let others: Vec<&str> = codes.iter().filter(|c| **c != code).map(|c| language_name(c)).collect();
+                list.push(Lang {
+                    code,
+                    pack,
+                    name: language_name(code),
+                    native: native_name(code),
+                    mb: (size + 500_000) / 1_000_000,
+                    with: match others.len() {
+                        0 => String::new(),
+                        1 | 2 => others.join(" and "),
+                        n => format!("{n} others"),
+                    },
+                    state: match loading.get(file) {
+                        Some(&p) => State::Loading(p),
+                        None if dir.join(file).exists() => State::Installed,
+                        None => State::Missing,
+                    },
+                    suggested: code == "en" || keys.contains(&code),
+                    selected: self.cfg.lang == code,
+                });
+            }
+        }
+        let rank = |l: &Lang| if l.code == "en" { 50 } else { keys.iter().position(|k| *k == l.code).unwrap_or(99) };
+        list.sort_by_key(|l| (rank(l), l.name));
+        list
+    }
+
+    fn model(&self) -> settings::Model {
+        settings::Model {
+            tab: self.tab,
+            job: self.shared.lock().unwrap().job.clone(),
+            shortcut: if self.capturing { "Press keys\u{2026}".into() } else { format!("Right Ctrl / {}", self.cfg.shortcut_name()) },
+            language: if self.cfg.lang.is_empty() { "Automatic".into() } else { language_name(&self.cfg.lang).to_string() },
+            mixed: self.cfg.mixed,
+            paragraphs: self.cfg.paragraphs,
+            paste: self.cfg.paste,
+            enter: self.cfg.enter,
+            autostart: self.cfg.autostart,
+            languages: if self.tab == Tab::Languages { self.languages() } else { Vec::new() },
+            query: self.query.clone(),
+            status: self.status.clone(),
+            hover: self.page_hover,
+            flip: self.flip.map(|(i, t)| (i, (t.elapsed().as_secs_f32() / 0.18).min(1.0))),
+            entered: (self.entered.elapsed().as_secs_f32() / 0.22).min(1.0),
+        }
+    }
+
+    fn client(&self) -> (i32, i32) {
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        unsafe { GetClientRect(self.page, &mut r) };
+        (r.right, r.bottom)
+    }
+
+    fn paint_page(&mut self, dc: HDC) {
+        let (w, h) = self.client();
+        let model = self.model();
+        let (pix, hits, full) = settings::draw(&mut self.painter, &model, w as u32, h as u32, self.s, self.scroll, self.glass);
+        (self.page_hits, self.full) = (hits, full);
+        canvas::blit(dc, &pix);
+    }
+
+    fn animate(&self) {
+        unsafe { SetTimer(self.page, 6, 15, None) };
+    }
+
+    fn wheel(&mut self, delta: i16) {
+        let limit = (self.full - self.client().1 as f32).max(0.0);
+        self.scroll = (self.scroll - delta as f32 / 120.0 * 70.0 * self.s).clamp(0.0, limit);
+        self.refresh();
+    }
+
+    fn hover_at(&mut self, at: Option<(f32, f32)>) {
+        let item = at.and_then(|(x, y)| self.page_hits.iter().rev().find(|h| inside(h.0, x, y)).map(|h| h.1));
+        if item != self.page_hover {
+            self.page_hover = item;
+            self.refresh();
+        }
+    }
+
+    /// Typing on the Languages page searches the list.
+    fn type_char(&mut self, code: u32) {
+        if self.tab != Tab::Languages || self.capturing {
+            return;
+        }
+        match code {
+            8 => {
+                self.query.pop();
+            }
+            27 => self.query.clear(),
+            _ => match char::from_u32(code) {
+                Some(c) if !c.is_control() && self.query.chars().count() < 24 => self.query.push(c),
+                _ => return,
+            },
+        }
+        self.scroll = 0.0;
+        self.refresh();
+    }
+
+    fn toggle(&mut self, item: Item) {
+        match item {
+            Item::Mixed => self.cfg.mixed = !self.cfg.mixed,
+            Item::Paragraphs => self.cfg.paragraphs = !self.cfg.paragraphs,
+            Item::Paste => self.cfg.paste = !self.cfg.paste,
+            Item::Enter => self.cfg.enter = !self.cfg.enter,
+            Item::Autostart => {
+                self.cfg.autostart = !self.cfg.autostart;
+                sys::set_autostart(self.cfg.autostart);
+            }
+            _ => return,
+        }
+        self.flip = Some((item, Instant::now()));
+        self.animate();
+    }
+
+    fn click_page(&mut self, x: f32, y: f32) -> Option<After> {
+        // later entries lie on top of earlier ones
+        let item = self.page_hits.iter().rev().find(|h| inside(h.0, x, y))?.1;
+        self.status.clear();
+        match item {
+            Item::Shortcut => {
+                self.capturing = true;
+                unsafe { UnregisterHotKey(self.main, TOGGLE) };
+            }
+            Item::Language => {
+                let mut at = POINT { x: 0, y: 0 };
+                unsafe { GetCursorPos(&mut at) };
+                self.open_menu(false, at.x, at.y);
+            }
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart => self.toggle(item),
+            Item::Tab(t) => {
+                (self.tab, self.scroll, self.entered) = (t, 0.0, Instant::now());
+                self.query.clear();
+                self.animate();
+            }
+            Item::Auto => self.set_language(String::new()),
+            Item::Select(code) => self.set_language(code.to_string()),
+            Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
+            Item::Close => self.shared.lock().unwrap().job = None,
+            Item::Copy => {
+                let text = self.shared.lock().unwrap().job.as_ref().map(|j| j.text.clone()).unwrap_or_default();
+                if sys::deliver(self.main, &text, false, false) {
+                    self.status = "Copied to the clipboard.".into();
+                }
+            }
+            Item::Folder => {
+                let dir = self.shared.lock().unwrap().job.as_ref().and_then(|j| j.path.parent().map(|p| wide(&p.to_string_lossy())));
+                if let Some(d) = dir {
+                    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), d.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+                }
+            }
+            Item::File => return Some(After::OpenFile),
+            Item::Words => {
+                let file = sys::data_dir().join("words.txt");
+                if !file.exists() {
+                    let _ = std::fs::write(&file, "");
+                }
+                let path = wide(&file.to_string_lossy());
+                unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), path.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+            }
+            Item::Download(i) => self.download(i),
+            Item::Remove(i) => {
+                let file = download::PACKS[i].0;
+                if let Err(e) = std::fs::remove_file(models_dir().join(file)) {
+                    self.status = format!("Could not remove {file}: {e}");
+                }
+                // a removed language cannot stay chosen
+                if file.trim_end_matches(".tzf").split('-').any(|c| c == self.cfg.lang) && !sys::installed().contains(&self.cfg.lang) {
+                    self.set_language(String::new());
+                }
+            }
+        }
+        self.cfg.save();
+        self.refresh();
+        None
+    }
+
+    fn download(&mut self, i: usize) {
+        let pack = download::PACKS[i];
+        if self.loading.lock().unwrap().insert(pack.0, 0).is_some() {
+            return;
+        }
+        let (loading, shared, hwnd) = (self.loading.clone(), self.shared.clone(), self.main as isize);
+        std::thread::spawn(move || {
+            static ONE: Mutex<()> = Mutex::new(());
+            let _turn = ONE.lock();
+            let post = || unsafe { PostMessageW(hwnd as HWND, WM_ENGINE, 0, 0) };
+            let dir = models_dir();
+            let last = Cell::new(u32::MAX);
+            let result = download::BASE.iter().chain([&pack]).try_for_each(|&file| {
+                download::fetch(&dir, file, &|pc| {
+                    if file.0 == pack.0 && last.replace(pc) != pc {
+                        loading.lock().unwrap().insert(pack.0, pc);
+                        post();
+                    }
+                })
+            });
+            loading.lock().unwrap().remove(pack.0);
+            if let Err(e) = result {
+                shared.lock().unwrap().error = format!("Download failed: {e}");
+            }
+            post();
+        });
+    }
+
+    /// A key pressed while the shortcut row is waiting.
+    fn capture(&mut self, vk: u16) {
+        if !self.capturing || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
+            return;
+        }
+        let down = |k: u16| unsafe { GetKeyState(k as i32) } < 0;
+        let mut mods = 0;
+        for (keys, bit) in [([VK_CONTROL, VK_CONTROL], MOD_CONTROL), ([VK_MENU, VK_MENU], MOD_ALT), ([VK_SHIFT, VK_SHIFT], MOD_SHIFT), ([VK_LWIN, VK_RWIN], MOD_WIN)] {
+            if keys.into_iter().any(down) {
+                mods |= bit;
+            }
+        }
+        if vk != VK_ESCAPE {
+            if mods == 0 && !(VK_F1..=VK_F24).contains(&vk) {
+                return;
+            }
+            (self.cfg.mods, self.cfg.vk) = (mods, vk as u32);
+            self.cfg.save();
+        }
+        self.capturing = false;
+        self.register();
+        self.refresh();
+    }
+}
+
+pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let next = match msg {
+        WM_PAINT => unsafe {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let dc = BeginPaint(hwnd, &mut ps);
+            with(|a| {
+                a.paint_page(dc);
+                None
+            });
+            EndPaint(hwnd, &ps);
+            None
+        },
+        WM_ERASEBKGND => return 1,
+        WM_DPICHANGED => {
+            let r = unsafe { &*(lp as *const RECT) };
+            with(|a| {
+                a.s = (wp & 0xffff) as f32 / 96.0;
+                None
+            });
+            unsafe { SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE) };
+            None
+        }
+        WM_MOUSEWHEEL => with(|a| {
+            a.wheel((wp >> 16) as u16 as i16);
+            None
+        }),
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            unsafe { TrackMouseEvent(&mut track) };
+            with(|a| {
+                a.hover_at(Some(point(lp)));
+                None
+            })
+        }
+        WM_MOUSELEAVE => with(|a| {
+            a.hover_at(None);
+            None
+        }),
+        WM_SETCURSOR if (lp & 0xffff) as u32 == HTCLIENT => {
+            let mut hand = false;
+            with(|a| {
+                hand = a.page_hover.is_some();
+                None
+            });
+            if !hand {
+                return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+            }
+            unsafe { SetCursor(LoadCursorW(null_mut(), IDC_HAND)) };
+            return 1;
+        }
+        WM_LBUTTONUP => with(|a| a.click_page(point(lp).0, point(lp).1)),
+        WM_KEYDOWN | WM_SYSKEYDOWN => with(|a| {
+            a.capture(wp as u16);
+            None
+        }),
+        WM_CHAR => with(|a| {
+            a.type_char(wp as u32);
+            None
+        }),
+        WM_TIMER if wp == 6 => with(|a| {
+            a.refresh();
+            let done = Duration::from_millis(260);
+            if a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done) {
+                unsafe { KillTimer(a.page, 6) };
+            }
+            None
+        }),
+        WM_DROPFILES => {
+            let drop = wp as HDROP;
+            let mut buf = [0u16; 1024];
+            let len = unsafe { DragQueryFileW(drop, 0, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+            unsafe { DragFinish(drop) };
+            with(|a| {
+                a.transcribe(String::from_utf16_lossy(&buf[..len]).into());
+                None
+            })
+        }
+        WM_CLOSE => {
+            unsafe { ShowWindow(hwnd, SW_HIDE) };
+            with(|a| {
+                if a.capturing {
+                    a.capturing = false;
+                    a.register();
+                }
+                a.query.clear();
+                None
+            })
+        }
+        _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    };
+    if let Some(n) = next {
+        after(n);
+    }
+    0
+}

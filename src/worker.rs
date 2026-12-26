@@ -1,19 +1,18 @@
-//! The one thread that owns the models: dictation and file transcription.
+//! The one thread that owns the dictation models.
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use dictagram::asr::{Dictation, Engine, Kind, RATE, join};
 use dictagram::models_dir;
 
 pub enum Cmd {
-    Start { forced: Option<String>, mixed: bool, phrases: Vec<String> },
+    Start { id: u64, forced: Option<String>, mixed: bool, paragraphs: bool, phrases: Vec<String>, langs: Vec<String> },
     Audio(Vec<f32>),
     Stop(u64),
     Language(Option<String>),
     Cancel,
     Flush,
-    
 }
 
 #[derive(Default)]
@@ -21,12 +20,20 @@ pub struct Shared {
     /// The accurate pass is running (the panel shimmers).
     pub polishing: bool,
     pub job: Option<crate::jobs::Job>,
+    /// The dictation the words belong to.
+    pub words_of: u64,
     pub words: Vec<(String, Kind, bool)>,
     pub lang: String,
-    pub result: Option<(u64, String)>,
+    /// The language has been recognised, not just assumed.
+    pub sure: bool,
+    /// Finished dictations waiting to be delivered.
+    pub results: Vec<(u64, String)>,
     pub error: String,
     pub notice: Option<String>,
 }
+
+/// Unused this long, the models leave memory.
+const IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> Sender<Cmd> {
     let (tx, rx) = channel();
@@ -44,21 +51,46 @@ fn ready(engine: &mut Option<Engine>) -> Result<&mut Engine, String> {
 fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
     let mut engine: Option<Engine> = None;
     let mut dictation: Option<Dictation> = None;
+    let mut current = 0u64;
     let mut last = String::from("fa");
     let mut waiting: Option<Cmd> = None;
+    // the words on screen always say which dictation they belong to
+    let show = |d: &Dictation, id: u64| {
+        let mut s = shared.lock().unwrap();
+        if s.words_of == id {
+            s.words = d.words();
+            s.lang = d.lang.clone();
+            s.sure = d.sure();
+        }
+    };
     loop {
-        let Some(cmd) = waiting.take().or_else(|| rx.recv().ok()) else { return };
+        let next = waiting.take().or_else(|| {
+            // nothing to say for a while: give the model memory back
+            if engine.is_some() && dictation.is_none() {
+                match rx.recv_timeout(IDLE) {
+                    Ok(c) => return Some(c),
+                    Err(RecvTimeoutError::Timeout) => {
+                        engine = None;
+                        crate::sys::trim_memory();
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return None,
+                }
+            }
+            rx.recv().ok()
+        });
+        let Some(cmd) = next else { return };
         let outcome: Result<(), String> = (|| {
             match cmd {
-                Cmd::Start { forced, mixed, phrases } => {
+                Cmd::Start { id, forced, mixed, paragraphs, phrases, langs } => {
+                    current = id;
+                    dictation = None;
                     let e = ready(&mut engine)?;
+                    e.set_paragraphs(paragraphs);
                     e.mixed = mixed;
                     e.phrases = phrases;
+                    e.only = langs;
                     let d = Dictation::start(e, forced.as_deref(), &last)?;
-                    let mut s = shared.lock().unwrap();
-                    s.words.clear();
-                    s.lang = d.lang.clone();
-                    drop(s);
+                    show(&d, current);
                     dictation = Some(d);
                 }
                 Cmd::Audio(mut chunk) => {
@@ -75,9 +107,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                     }
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
                         d.push(e, &chunk)?;
-                        let mut s = shared.lock().unwrap();
-                        s.words = d.words();
-                        s.lang = d.lang.clone();
+                        show(d, current);
                     }
                 }
                 Cmd::Stop(id) => {
@@ -87,12 +117,12 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         last = lang;
                         text = join(&words);
                     }
-                    shared.lock().unwrap().result = Some((id, text));
+                    shared.lock().unwrap().results.push((id, text));
                 }
                 Cmd::Flush => {
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
                         d.flush(e)?;
-                        shared.lock().unwrap().words = d.words();
+                        show(d, current);
                     }
                     shared.lock().unwrap().polishing = false;
                 }
@@ -100,9 +130,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                 Cmd::Language(forced) => {
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
                         d.set_forced(e, forced.as_deref())?;
-                        let mut s = shared.lock().unwrap();
-                        s.words = d.words();
-                        s.lang = d.lang.clone();
+                        show(d, current);
                     }
                 }
             }

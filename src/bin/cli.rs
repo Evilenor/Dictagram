@@ -15,10 +15,13 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let (mut forced, mut save, mut out, mut mixed, mut files) = (None, false, None, true, Vec::new());
+    let mut only = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--lang" => forced = args.next(),
+            // the languages automatic detection may answer with, as the app limits them
+            "--only" => only = args.next().unwrap_or_default().split(',').map(String::from).collect(),
             "--export" => save = true,
             "--no-mixed" => mixed = false,
             "--out" => out = args.next(),
@@ -30,6 +33,7 @@ fn run() -> Result<(), String> {
     }
     let mut e = Engine::open(models_dir())?;
     e.mixed = mixed;
+    e.only = only;
     let mut sink: Box<dyn Write> = match &out {
         Some(p) => Box::new(std::fs::File::create(p).map_err(|e| e.to_string())?),
         None => Box::new(std::io::stdout()),

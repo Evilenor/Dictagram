@@ -1,5 +1,7 @@
 //! Settings, clipboard, auto-paste, start with Windows.
 use std::path::PathBuf;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::Relaxed};
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
@@ -18,6 +20,7 @@ pub struct Config {
     /// Empty: detect automatically.
     pub lang: String,
     pub mixed: bool,
+    pub paragraphs: bool,
     pub paste: bool,
     pub enter: bool,
     pub autostart: bool,
@@ -32,7 +35,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     pub fn load() -> Config {
         // Ctrl+Shift+Space
-        let mut c = Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paste: true, enter: false, autostart: false };
+        let mut c = Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false };
         for line in std::fs::read_to_string(data_dir().join("settings.txt")).unwrap_or_default().lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k {
@@ -40,6 +43,7 @@ impl Config {
                 "vk" => c.vk = v.parse().unwrap_or(c.vk),
                 "lang" => c.lang = v.to_string(),
                 "mixed" => c.mixed = v == "true",
+                "paragraphs" => c.paragraphs = v == "true",
                 "paste" => c.paste = v == "true",
                 "enter" => c.enter = v == "true",
                 "autostart" => c.autostart = v == "true",
@@ -50,7 +54,7 @@ impl Config {
     }
 
     pub fn save(&self) {
-        let text = format!("mods={}\nvk={}\nlang={}\nmixed={}\npaste={}\nenter={}\nautostart={}\n", self.mods, self.vk, self.lang, self.mixed, self.paste, self.enter, self.autostart);
+        let text = format!("mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\n", self.mods, self.vk, self.lang, self.mixed, self.paragraphs, self.paste, self.enter, self.autostart);
         let _ = std::fs::write(data_dir().join("settings.txt"), text);
     }
 
@@ -77,7 +81,7 @@ pub fn phrases() -> Vec<String> {
     std::fs::read_to_string(data_dir().join("words.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
-fn set_clipboard(owner: HWND, text: &str) -> bool {
+fn set_clipboard_once(owner: HWND, text: &str) -> bool {
     let w = wide(text);
     unsafe {
         if OpenClipboard(owner) == 0 {
@@ -97,6 +101,16 @@ fn set_clipboard(owner: HWND, text: &str) -> bool {
         CloseClipboard();
         ok
     }
+}
+
+/// Another program may hold the clipboard for a moment, so try a few times.
+fn set_clipboard(owner: HWND, text: &str) -> bool {
+    (0..8).any(|attempt| {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        set_clipboard_once(owner, text)
+    })
 }
 
 fn key(vk: u16, up: bool) {
@@ -146,19 +160,18 @@ pub fn set_autostart(on: bool) {
     }
 }
 
-/// A tap of Right Ctrl alone (not part of a combination) acts as the hotkey `id`.
+static TARGET: AtomicIsize = AtomicIsize::new(0);
+static ID: AtomicI32 = AtomicI32::new(0);
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Right Ctrl is the talk key: its presses and releases are posted to `hwnd` as message `id`.
 pub fn hook_right_ctrl(hwnd: HWND, id: i32) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     ID.store(id, Relaxed);
     if TARGET.swap(hwnd as isize, Relaxed) == 0 {
-        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(right_ctrl), std::ptr::null_mut(), 0) };
+        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(right_ctrl), null_mut(), 0) };
     }
 }
-
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::Relaxed};
-static TARGET: AtomicIsize = AtomicIsize::new(0);
-static ID: AtomicI32 = AtomicI32::new(0);
-static HELD: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -171,7 +184,7 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
             if key.vkCode == 0xA3 {
                 if down {
                     if !HELD.swap(true, Relaxed) {
-                        let shift = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) } < 0;
+                        let shift = unsafe { GetAsyncKeyState(0x10) } < 0;
                         send(if shift { 3 } else { 1 });
                     }
                 } else if HELD.swap(false, Relaxed) {
@@ -182,5 +195,143 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
             }
         }
     }
-    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
+    unsafe { CallNextHookEx(null_mut(), code, wp, lp) }
+}
+
+/// Private memory of this process, in MB.
+pub fn private_mb() -> usize {
+    use windows_sys::Win32::System::ProcessStatus::*;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let mut c: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut c).cast(), size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
+        c.PrivateUsage >> 20
+    }
+}
+
+/// Hands pages that are no longer in use back to Windows.
+pub fn trim_memory() {
+    use windows_sys::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    unsafe { EmptyWorkingSet(GetCurrentProcess()) };
+}
+
+/// The languages of the keyboards on this PC, in their order.
+pub fn keyboard_languages() -> Vec<&'static str> {
+    // Windows primary language ids
+    const IDS: [(usize, &str); 68] = [
+        (0x36, "af"), (0x5e, "am"), (0x01, "ar"), (0x4d, "as"), (0x2c, "az"), (0x6d, "ba"), (0x23, "be"), (0x02, "bg"), (0x45, "bn"), (0x1a, "hr"),
+        (0x05, "cs"), (0x06, "da"), (0x07, "de"), (0x08, "el"), (0x09, "en"), (0x0a, "es"), (0x25, "et"), (0x29, "fa"), (0x0b, "fi"), (0x0c, "fr"),
+        (0x47, "gu"), (0x0d, "he"), (0x39, "hi"), (0x0e, "hu"), (0x2b, "hy"), (0x21, "id"), (0x0f, "is"), (0x10, "it"), (0x11, "ja"), (0x37, "ka"),
+        (0x3f, "kk"), (0x53, "km"), (0x4b, "kn"), (0x12, "ko"), (0x92, "ku"), (0x40, "ky"), (0x54, "lo"), (0x27, "lt"), (0x26, "lv"), (0x2f, "mk"),
+        (0x4c, "ml"), (0x50, "mn"), (0x4e, "mr"), (0x3e, "ms"), (0x55, "my"), (0x14, "no"), (0x13, "nl"), (0x48, "or"), (0x46, "pa"), (0x15, "pl"),
+        (0x16, "pt"), (0x18, "ro"), (0x19, "ru"), (0x5b, "si"), (0x1b, "sk"), (0x24, "sl"), (0x1c, "sq"), (0x1d, "sv"), (0x49, "ta"), (0x4a, "te"),
+        (0x28, "tg"), (0x1e, "th"), (0x42, "tk"), (0x1f, "tr"), (0x44, "tt"), (0x22, "uk"), (0x20, "ur"), (0x04, "zh"),
+    ];
+    let mut layouts = [null_mut(); 32];
+    let n = unsafe { GetKeyboardLayoutList(32, layouts.as_mut_ptr()) }.max(0) as usize;
+    let mut out = Vec::new();
+    for &h in &layouts[..n] {
+        if let Some(&(_, code)) = IDS.iter().find(|x| x.0 == h as usize & 0x3ff) {
+            if !out.contains(&code) {
+                out.push(code);
+            }
+        }
+    }
+    out
+}
+
+/// Every language of the installed packs: the ones you have a keyboard for first.
+pub fn installed() -> Vec<String> {
+    let mut all: Vec<String> = std::fs::read_dir(dictagram::models_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".tzf")?.to_string()))
+        .filter(|n| n != "en-fa")
+        .flat_map(|n| n.split('-').map(String::from).collect::<Vec<_>>())
+        .collect();
+    all.sort();
+    all.dedup();
+    let keys = keyboard_languages();
+    // the English layout is usually only the default one, so your other keyboards lead
+    all.sort_by_key(|c| if c == "en" { 50 } else { keys.iter().position(|k| *k == c.as_str()).unwrap_or(99) });
+    all
+}
+
+/// Installed languages, without the Russian and Ukrainian that ride along in the English pack
+/// unless this PC has a keyboard for them.
+pub fn languages() -> Vec<String> {
+    let keys = keyboard_languages();
+    installed().into_iter().filter(|c| !matches!(c.as_str(), "ru" | "uk") || keys.contains(&c.as_str())).collect()
+}
+
+/// The desktop or the taskbar has the focus, so there is nowhere to type.
+fn shell_has_focus() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(GetForegroundWindow(), name.as_mut_ptr(), name.len() as i32) }.max(0) as usize;
+    let class = String::from_utf16_lossy(&name[..n]);
+    ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland"].contains(&class.as_str())
+}
+
+/// Asks once on a side thread when dictation starts: browsers build their accessibility tree on
+/// the first question, so the answer is right by the time the text is ready.
+pub fn warm_up() {
+    std::thread::spawn(accepts_text);
+}
+
+/// Whether the focused control takes typing, asked through UI Automation.
+/// Only a confident "no" counts: when unsure, the text is typed.
+pub fn accepts_text() -> bool {
+    use windows_sys::Win32::System::Com::*;
+    use windows_sys::core::GUID;
+    type Obj = *mut core::ffi::c_void;
+    /// The n-th method of a COM interface.
+    unsafe fn method<T>(object: Obj, n: usize) -> T {
+        unsafe { std::mem::transmute_copy(&*(*(object as *const *const usize)).add(n)) }
+    }
+    const CLASS: GUID = GUID::from_u128(0xff48dba4_60ef_4201_aa87_54103eef594e);
+    const IFACE: GUID = GUID::from_u128(0x30cbe57d_d9d0_452a_ab13_7ac5ac4825ee);
+    if shell_has_focus() {
+        return false;
+    }
+    unsafe {
+        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let mut uia: Obj = null_mut();
+        if CoCreateInstance(&CLASS, null_mut(), CLSCTX_INPROC_SERVER, &IFACE, &mut uia) < 0 {
+            return true;
+        }
+        let release = |o: Obj| {
+            if !o.is_null() {
+                method::<unsafe extern "system" fn(Obj) -> u32>(o, 2)(o);
+            }
+        };
+        let mut el: Obj = null_mut();
+        method::<unsafe extern "system" fn(Obj, *mut Obj) -> i32>(uia, 8)(uia, &mut el); // GetFocusedElement
+        let mut takes = true;
+        if !el.is_null() {
+            let mut kind = 0i32;
+            method::<unsafe extern "system" fn(Obj, *mut i32) -> i32>(el, 21)(el, &mut kind); // ControlType
+            takes = match kind {
+                // buttons, links, lists, trees, tabs, sliders and the like
+                50000 | 50002 | 50005..=50008 | 50012..=50015 | 50018 | 50019 | 50023 | 50024 | 50031 => false,
+                // a page you are only reading says so
+                50030 => {
+                    let mut value: Obj = null_mut();
+                    method::<unsafe extern "system" fn(Obj, i32, *mut Obj) -> i32>(el, 16)(el, 10002, &mut value); // ValuePattern
+                    let mut read_only = 0i32;
+                    if !value.is_null() {
+                        method::<unsafe extern "system" fn(Obj, *mut i32) -> i32>(value, 5)(value, &mut read_only);
+                    }
+                    release(value);
+                    read_only == 0
+                }
+                _ => true,
+            };
+            release(el);
+        }
+        release(uia);
+        takes
+    }
 }

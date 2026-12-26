@@ -1,0 +1,3 @@
+Icons and rmedium.ttf: github.com/DrKLO/Telegram (GPL-2.0-or-later).
+Roboto-Regular.ttf: github.com/googlefonts/roboto (Apache-2.0).
+Dictagram is not affiliated with Telegram.

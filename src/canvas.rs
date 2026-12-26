@@ -96,14 +96,17 @@ pub struct Block {
 
 impl Painter {
     pub fn new() -> Painter {
-        Painter { fonts: FontSystem::new(), cache: SwashCache::new() }
+        let mut fonts = FontSystem::new();
+        fonts.db_mut().load_font_data(include_bytes!("../assets/telegram/Roboto-Regular.ttf").to_vec());
+        fonts.db_mut().load_font_data(include_bytes!("../assets/telegram/rmedium.ttf").to_vec());
+        Painter { fonts, cache: SwashCache::new() }
     }
 
     /// Lays out runs of (text, colour), wrapped at `width`.
     pub fn rich(&mut self, spans: &[(String, Rgba)], size: f32, width: f32, bold: bool, align: Option<Align>) -> Block {
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, (size * 1.5).round()));
         buffer.set_size(Some(width), None);
-        let base = Attrs::new().family(Family::Name("Segoe UI")).weight(if bold { Weight::SEMIBOLD } else { Weight::NORMAL });
+        let base = Attrs::new().family(Family::Name("Roboto")).weight(if bold { Weight::MEDIUM } else { Weight::NORMAL });
         buffer.set_rich_text(spans.iter().map(|(t, c)| (t.as_str(), base.clone().color(Color::rgba(c[0], c[1], c[2], c[3])))), &base, Shaping::Advanced, align);
         buffer.shape_until_scroll(&mut self.fonts, false);
         let (mut w, mut h) = (0f32, 0f32);
@@ -122,7 +125,7 @@ impl Painter {
         let data = pix.data_mut();
         block.buffer.draw(&mut self.fonts, &mut self.cache, Color::rgb(255, 255, 255), |gx, gy, gw, gh, c| {
             let a = c.a() as u32;
-            if a == 0 {
+            if a == 0 || [c.r(), c.g(), c.b()] == [BLANK[0], BLANK[1], BLANK[2]] {
                 return;
             }
             for py in (y + gy)..(y + gy + gh as i32) {
@@ -165,8 +168,22 @@ fn bgra(pix: &Pixmap) -> Vec<u8> {
     v
 }
 
+/// An outline whose colour runs across the shape along `angle` (radians).
+#[allow(clippy::too_many_arguments)]
+pub fn sheen(pix: &mut Pixmap, a: Area, r: f32, from: Rgba, to: Rgba, angle: f32, width: f32) {
+    use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
+    let Some(path) = rounded(a, r) else { return };
+    let (cx, cy) = (a[0] + a[2] / 2.0, a[1] + a[3] / 2.0);
+    let (dx, dy) = (angle.cos() * a[2] / 2.0, angle.sin() * a[3].max(a[2] / 3.0) / 2.0);
+    let stop = |at, c: Rgba| GradientStop::new(at, tiny_skia::Color::from_rgba8(c[0], c[1], c[2], c[3]));
+    let ends = (Point::from_xy(cx - dx, cy - dy), Point::from_xy(cx + dx, cy + dy));
+    let Some(shader) = LinearGradient::new(ends.0, ends.1, vec![stop(0.0, from), stop(1.0, to)], SpreadMode::Reflect, Transform::identity()) else { return };
+    let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+    pix.stroke_path(&path, &paint, &Stroke { width, ..Stroke::default() }, Transform::identity(), None);
+}
+
 /// Shows the picture, with its transparency, as the whole of a layered window at (x, y).
-pub fn present(hwnd: HWND, pix: &Pixmap, x: i32, y: i32) {
+pub fn present(hwnd: HWND, pix: &Pixmap, x: i32, y: i32, alpha: u8) {
     let (w, h) = (pix.width() as i32, pix.height() as i32);
     let data = bgra(pix);
     unsafe {
@@ -179,7 +196,7 @@ pub fn present(hwnd: HWND, pix: &Pixmap, x: i32, y: i32) {
             std::ptr::copy_nonoverlapping(data.as_ptr(), bits.cast::<u8>(), data.len());
             let old = SelectObject(dc, bitmap as _);
             let (at, size, zero) = (POINT { x, y }, SIZE { cx: w, cy: h }, POINT { x: 0, y: 0 });
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8 };
             UpdateLayeredWindow(hwnd, screen, &at, &size, dc, &zero, 0, &blend, ULW_ALPHA);
             SelectObject(dc, old);
             DeleteObject(bitmap as _);
@@ -195,4 +212,207 @@ pub fn blit(dc: HDC, pix: &Pixmap) {
     let data = bgra(pix);
     let info = bitmap_info(w as i32, h as i32);
     unsafe { SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, data.as_ptr().cast(), &info, DIB_RGB_COLORS) };
+}
+
+/// Text in this colour takes its place but is not painted (the blinking caret, off).
+pub const BLANK: Rgba = [1, 2, 3, 255];
+
+pub fn stroke_polygon(pix: &mut Pixmap, points: &[(f32, f32)], c: Rgba, width: f32) {
+    let mut p = PathBuilder::new();
+    for (i, &(x, y)) in points.iter().enumerate() {
+        if i == 0 { p.move_to(x, y) } else { p.line_to(x, y) }
+    }
+    p.close();
+    stroke_path(pix, p.finish(), c, width);
+}
+
+/// What is behind one of our windows: grabbed from the screen, shrunk and softened.
+pub struct Backdrop {
+    x: i32,
+    y: i32,
+    w: usize,
+    h: usize,
+    pixels: Vec<[f32; 3]>,
+}
+
+const SHRINK: usize = 4;
+
+impl Backdrop {
+    /// Grabs a screen rectangle. Call it while the window that will sit there is not on screen.
+    pub fn grab(x: i32, y: i32, w: i32, h: i32) -> Option<Backdrop> {
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let mut data = vec![0u8; (w * h * 4) as usize];
+        let mut ok = false;
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let info = bitmap_info(w, h);
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            if !bitmap.is_null() && !bits.is_null() {
+                let old = SelectObject(dc, bitmap as _);
+                ok = BitBlt(dc, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT) != 0;
+                if ok {
+                    std::ptr::copy_nonoverlapping(bits.cast::<u8>(), data.as_mut_ptr(), data.len());
+                }
+                SelectObject(dc, old);
+                DeleteObject(bitmap as _);
+            }
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+        }
+        ok.then(|| Backdrop::new(x, y, &data, w as usize, h as usize))
+    }
+
+    /// From BGRA pixels whose top left corner is at (x, y) on the screen.
+    pub fn new(x: i32, y: i32, bgra: &[u8], width: usize, height: usize) -> Backdrop {
+        let (w, h) = (width.div_ceil(SHRINK).max(1), height.div_ceil(SHRINK).max(1));
+        let mut pixels = vec![[0f32; 3]; w * h];
+        for (i, p) in pixels.iter_mut().enumerate() {
+            let (cx, cy) = (i % w * SHRINK, i / w * SHRINK);
+            let (mut sum, mut n) = ([0u32; 3], 0u32);
+            for y in cy..(cy + SHRINK).min(height) {
+                for x in cx..(cx + SHRINK).min(width) {
+                    let at = (y * width + x) * 4;
+                    for (k, v) in sum.iter_mut().enumerate() {
+                        *v += bgra[at + 2 - k] as u32;
+                    }
+                    n += 1;
+                }
+            }
+            *p = sum.map(|v| v as f32 / n.max(1) as f32);
+        }
+        // three box passes each way come close to a Gaussian
+        for _ in 0..3 {
+            blur(&mut pixels, w, h, 1, w);
+            blur(&mut pixels, h, w, w, 1);
+        }
+        // glass makes colours livelier
+        for p in &mut pixels {
+            let grey = p[0] * 0.3 + p[1] * 0.59 + p[2] * 0.11;
+            *p = p.map(|v| (grey + (v - grey) * 1.4).clamp(0.0, 255.0));
+        }
+        Backdrop { x, y, w, h, pixels }
+    }
+
+    fn at(&self, sx: f32, sy: f32) -> [f32; 3] {
+        let fx = ((sx - self.x as f32) / SHRINK as f32 - 0.5).clamp(0.0, self.w as f32 - 1.0);
+        let fy = ((sy - self.y as f32) / SHRINK as f32 - 0.5).clamp(0.0, self.h as f32 - 1.0);
+        let (x0, y0) = (fx as usize, fy as usize);
+        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
+        let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+        let p = |x: usize, y: usize| self.pixels[y * self.w + x];
+        let (a, b, c, d) = (p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1));
+        std::array::from_fn(|k| {
+            let top = a[k] + (b[k] - a[k]) * tx;
+            let bottom = c[k] + (d[k] - c[k]) * tx;
+            top + (bottom - top) * ty
+        })
+    }
+}
+
+/// One box blur pass of radius 3 over `lines` lines of `len` pixels.
+fn blur(p: &mut [[f32; 3]], len: usize, lines: usize, step: usize, next: usize) {
+    const R: usize = 3;
+    let mut row = vec![[0f32; 3]; len];
+    for line in 0..lines {
+        for (i, v) in row.iter_mut().enumerate() {
+            *v = p[line * next + i * step];
+        }
+        for i in 0..len {
+            let (a, b) = (i.saturating_sub(R), (i + R).min(len - 1));
+            let mut sum = [0f32; 3];
+            for v in &row[a..=b] {
+                for k in 0..3 {
+                    sum[k] += v[k];
+                }
+            }
+            p[line * next + i * step] = sum.map(|v| v / (b - a + 1) as f32);
+        }
+    }
+}
+
+/// Source over destination, premultiplied.
+fn over(d: &mut [u8], c: [f32; 3], a: f32) {
+    for k in 0..3 {
+        d[k] = (c[k] * a + d[k] as f32 * (1.0 - a)).round().min(255.0) as u8;
+    }
+    d[3] = (255.0 * a + d[3] as f32 * (1.0 - a)).round().min(255.0) as u8;
+}
+
+/// The make of one glass surface.
+pub struct Glass {
+    pub tint: [u8; 3],
+    /// How much of the tint covers what is behind (0..1).
+    pub body: f32,
+    /// Strength of the drop shadow (0..1).
+    pub shadow: f32,
+}
+
+/// Liquid glass: a rounded slab that shows the softened backdrop, bends it at the rim and catches light.
+/// `behind` is the backdrop and the screen position of the picture's top left corner.
+pub fn glass(pix: &mut Pixmap, behind: Option<(&Backdrop, f32, f32)>, a: Area, r: f32, look: &Glass, s: f32) {
+    let [x, y, w, h] = a;
+    let r = r.min(w / 2.0).min(h / 2.0);
+    let (cx, cy, hx, hy) = (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0);
+    // distance to the rim (negative inside), with the parts that give its direction
+    let field = |px: f32, py: f32| {
+        let (qx, qy) = ((px - cx).abs() - (hx - r), (py - cy).abs() - (hy - r));
+        (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r, qx, qy)
+    };
+    let reach = if look.shadow > 0.0 { 16.0 * s } else { 1.0 };
+    let (pw, ph) = (pix.width() as i32, pix.height() as i32);
+    let (x0, x1) = (((x - reach).floor() as i32).max(0), ((x + w + reach).ceil() as i32).min(pw));
+    let (y0, y1) = (((y - reach).floor() as i32).max(0), ((y + h + reach + 3.0 * s).ceil() as i32).min(ph));
+    let data = pix.data_mut();
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+            let (d, qx, qy) = field(fx, fy);
+            let i = ((py * pw + px) * 4) as usize;
+            let cover = (0.5 - d).clamp(0.0, 1.0);
+            if cover < 1.0 && look.shadow > 0.0 {
+                let fall = field(fx, fy - 3.0 * s).0.max(0.0);
+                let shade = look.shadow * (-fall / (5.0 * s)).exp() * (1.0 - cover);
+                if shade > 0.004 {
+                    over(&mut data[i..i + 4], [0.0; 3], shade);
+                }
+            }
+            if cover <= 0.0 {
+                continue;
+            }
+            let (nx, ny) = if qx > 0.0 && qy > 0.0 {
+                let l = qx.hypot(qy);
+                (qx / l, qy / l)
+            } else if qx > qy {
+                (1.0, 0.0)
+            } else {
+                (0.0, 1.0)
+            };
+            let (nx, ny) = (nx * (fx - cx).signum(), ny * (fy - cy).signum());
+            let depth = -d;
+            let rim = (1.0 - depth / (12.0 * s)).clamp(0.0, 1.0);
+            let tint = look.tint.map(|v| v as f32);
+            let (mut c, solid) = match behind {
+                Some((b, ox, oy)) => {
+                    let bend = rim * rim * 20.0 * s;
+                    let seen = b.at(ox + fx + nx * bend, oy + fy + ny * bend);
+                    // the bevel lets more through than the flat middle
+                    let body = look.body * (1.0 - rim * rim * 0.35);
+                    (std::array::from_fn(|k| seen[k] + (tint[k] - seen[k]) * body), 1.0)
+                }
+                None => (tint, 0.96),
+            };
+            // light on the bevel, strongest at the top left and bottom right
+            let facing = (nx * -0.55 + ny * -0.83).abs();
+            let edge = (1.0 - (depth - 0.8 * s).abs() / (1.1 * s)).clamp(0.0, 1.0);
+            let light = (edge * (0.08 + 0.55 * facing * facing * facing) + rim * rim * rim * 0.09).min(1.0);
+            for v in &mut c {
+                *v += (255.0 - *v) * light;
+            }
+            over(&mut data[i..i + 4], c, cover * solid);
+        }
+    }
 }
