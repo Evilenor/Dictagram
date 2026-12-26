@@ -140,12 +140,9 @@ enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap,
 
 fn hue(i: Icon) -> Rgba {
     match i {
-        Icon::Mic | Icon::Check => [88,168,243,255],
-        Icon::Page | Icon::Folder => [84,214,236,255],
-        Icon::Globe | Icon::Swap => [162,124,255,255],
-        Icon::Box | Icon::Enter => [84,214,236,255],
-        Icon::Clock | Icon::Power => [162,124,255,255],
-        Icon::Key | Icon::Lines => [88,168,243,255],
+        Icon::Key | Icon::Globe | Icon::Swap | Icon::Check | Icon::Enter => [52,130,246,255],
+        Icon::Lines => [139,92,246,255],
+        _ => [14,156,180,255],
     }
 }
 
@@ -175,6 +172,7 @@ struct Page<'a> {
     hover: Option<Item>,
     flip: Option<(Item, f32)>,
     glow: f32,
+    pending: Option<String>,
 }
 
 impl Page<'_> {
@@ -198,66 +196,25 @@ impl Page<'_> {
         crate::overlay::slab(&mut self.pix, a, (r + 6.0) * self.s, [29, 29, 31], true, self.s);
     }
 
-    /// Telegram's own icon masks, tinted.
     fn icon(&mut self, kind: Icon, x: f32, y: f32, c: Rgba) {
+        let g = match kind {
+            Icon::Mic => '\u{E720}', Icon::Page => '\u{E8A5}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
+            Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
+            Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}',
+        };
         let s = self.s;
-        let strokes: &[[f32; 4]] = match kind {
-            // a tray with an arrow into it
-            Icon::Box => &[[14.0, 5.0, 14.0, 17.0], [9.5, 12.5, 14.0, 17.0], [18.5, 12.5, 14.0, 17.0], [5.0, 17.0, 5.0, 22.0], [5.0, 22.0, 23.0, 22.0], [23.0, 22.0, 23.0, 17.0]],
-            Icon::Clock => &[[14.0, 8.5, 14.0, 14.0], [14.0, 14.0, 18.0, 16.5]],
-            Icon::Key => &[[4.0,8.0,24.0,8.0],[24.0,8.0,24.0,20.0],[24.0,20.0,4.0,20.0],[4.0,20.0,4.0,8.0],[10.0,16.0,18.0,16.0]],
-            Icon::Lines => &[[7.0,9.0,21.0,9.0],[7.0,14.0,21.0,14.0],[7.0,19.0,16.0,19.0]],
-            Icon::Check => &[[7.0,14.0,12.0,19.0],[12.0,19.0,21.0,9.0]],
-            Icon::Enter => &[[21.0,8.0,21.0,16.0],[21.0,16.0,8.0,16.0],[8.0,16.0,12.0,12.0],[8.0,16.0,12.0,20.0]],
-            Icon::Power => &[[14.0,6.0,14.0,13.0]],
-            Icon::Swap => &[[7.0,11.0,21.0,11.0],[21.0,11.0,17.0,7.0],[21.0,17.0,7.0,17.0],[7.0,17.0,11.0,21.0]],
-            Icon::Folder => &[[6.0,8.0,11.0,8.0],[11.0,8.0,14.0,11.0],[14.0,11.0,22.0,11.0],[22.0,11.0,22.0,20.0],[22.0,20.0,6.0,20.0],[6.0,20.0,6.0,8.0]],
-            _ => &[],
-        };
-        if !strokes.is_empty() {
-            for l in strokes {
-                line(&mut self.pix, (x + l[0] * s, y + l[1] * s), (x + l[2] * s, y + l[3] * s), c, 1.8 * s);
-            }
-            if matches!(kind, Icon::Clock) {
-                ring(&mut self.pix, x + 14.0 * s, y + 14.0 * s, 9.5 * s, c, 1.8 * s);
-            }
-            if matches!(kind, Icon::Power) {
-                ring(&mut self.pix, x + 14.0 * s, y + 15.0 * s, 7.5 * s, c, 1.8 * s);
-            }
-            return;
-        }
-        let png: &[u8] = match kind {
-            Icon::Mic => include_bytes!("../assets/telegram/mic.png"),
-            Icon::Page => include_bytes!("../assets/telegram/file.png"),
-            Icon::Globe => include_bytes!("../assets/telegram/globe.png"),
-            _ => return,
-        };
-        let Ok(mut i) = Pixmap::decode_png(png) else { return };
-        for p in i.pixels_mut() {
-            let a = p.alpha();
-            let m = |v: u8| (v as u16 * a as u16 / 255) as u8;
-            if let Some(q) = tiny_skia::PremultipliedColorU8::from_rgba(m(c[0]), m(c[1]), m(c[2]), a) { *p = q; }
-        }
-        let k = 24.0 * self.s / i.width().max(i.height()) as f32;
-        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-        let at = tiny_skia::Transform::from_row(k, 0.0, 0.0, k, x + 2.0 * self.s, y + 2.0 * self.s);
-        self.pix.draw_pixmap(0, 0, i.as_ref(), &paint, at, None);
+        self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
     }
 
-    /// A rounded colour tile with a white glyph.
     fn tile(&mut self, i: Icon, x: f32, y: f32) {
         let s = self.s;
-        let h = hue(i);
-        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 8.0 * s, [h[0], h[1], h[2], 38]);
-        self.icon(i, x + s, y + s, h);
+        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 8.0 * s, hue(i));
+        self.icon(i, x + s, y + s, [255, 255, 255, 255]);
     }
 
+    /// The heading of the next card.
     fn title(&mut self, t: &str) {
-        let (s, x, y) = (self.s, self.x, self.y);
-        let wide = (t.chars().count() as f32 * 8.0 + 36.0) * s;
-        crate::overlay::slab(&mut self.pix, [x, y + 4.0 * s, wide, 30.0 * s], 15.0 * s, [29, 29, 31], true, s);
-        self.text(t, x, y + 9.0 * s, wide, 14.0, LINK, true, Some(Align::Center));
-        self.y += 42.0 * s;
+        self.pending = Some(t.into());
     }
 
     fn switch(&mut self, x: f32, y: f32, on: bool, item: Option<Item>) {
@@ -265,32 +222,39 @@ impl Page<'_> {
         let t = match self.flip { Some((i, t)) if Some(i) == item => ease(t), _ => 1.0 };
         let at = if on { t } else { 1.0 - t };
         let blend = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * at) as u8;
-        let c = [blend(90, BLUE[0]), blend(90, BLUE[1]), blend(90, BLUE[2]), 255];
-        fill(&mut self.pix, [x + 2.0 * s, y + 4.0 * s, 38.0 * s, 16.0 * s], 8.0 * s, c);
-        let cx = x + (11.0 + 20.0 * at) * s;
-        disc(&mut self.pix, cx, y + 12.0 * s, 11.0 * s, c);
-        disc(&mut self.pix, cx, y + 12.0 * s, 9.0 * s, CARD);
+        fill(&mut self.pix, [x, y, 42.0 * s, 24.0 * s], 12.0 * s, [blend(72, BLUE[0]), blend(72, BLUE[1]), blend(76, BLUE[2]), 255]);
+        disc(&mut self.pix, x + (12.0 + 18.0 * at) * s, y + 12.0 * s, 10.0 * s, [255, 255, 255, 255]);
     }
 
     fn group(&mut self, rows: Vec<Row>) {
         let (s, x, w) = (self.s, self.x, self.w);
-        let height = |r: &Row| if r.note.is_empty() { 48.0 * s } else { 58.0 * s };
+        let height = |r: &Row| if r.note.is_empty() { 44.0 * s } else { 52.0 * s };
+        let title = self.pending.take();
+        let head = if title.is_some() { 34.0 * s } else { 6.0 * s };
+        let total = head + rows.iter().map(height).sum::<f32>() + 6.0 * s;
+        self.card([x, self.y, w, total], 14.0);
+        if let Some(t) = title {
+            self.text(&t, x + 18.0 * s, self.y + 11.0 * s, w - 36.0 * s, 12.5, LINK, true, None);
+        }
+        self.y += head;
         let screen = self.pix.height() as f32;
-        for r in rows.iter() {
+        for (i, r) in rows.iter().enumerate() {
             let (y, h) = (self.y, height(r));
-            self.y += h + 8.0 * s;
+            self.y += h;
             // only what is on screen is laid out: the language list is long
             if y + h < 0.0 || y > screen {
                 continue;
             }
-            crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [29, 29, 31], true, s);
             let over = (r.item.is_some() && self.hover == r.item) || r.extra.is_some_and(|e| self.hover == Some(e.1));
             if over {
-                fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], h / 2.0 - 3.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
+                fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], 12.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
             }
             let icon = r.item.and_then(icon_of);
             let lead = if icon.is_some() || r.badge.is_some() { 44.0 * s } else { 0.0 };
-            let top = if r.note.is_empty() { 13.0 } else { 8.0 };
+            if i > 0 {
+                line(&mut self.pix, (x + 18.0 * s + lead, y), (x + w - 18.0 * s, y), [255, 255, 255, 18], s);
+            }
+            let top = if r.note.is_empty() { 11.0 } else { 6.0 };
             if let Some(code) = r.badge {
                 const HUES: [Rgba; 6] = [[52,52,52,255]; 6];
                 let n = code.bytes().map(|b| b as usize).sum::<usize>() % 6;
@@ -305,7 +269,7 @@ impl Page<'_> {
             self.text(&label, x + 16.0 * s + lead, y + top * s, free, 14.5, WHITE, false, None);
             if !r.note.is_empty() {
                 let note = self.fit(&format!("\u{200e}{}", r.note), free, 12.0);
-                self.text(&note, x + 16.0 * s + lead, y + 31.0 * s, free, 12.0, GREY, false, None);
+                self.text(&note, x + 16.0 * s + lead, y + 28.0 * s, free, 12.0, GREY, false, None);
             }
             match &r.right {
                 Right::Switch(on) => self.switch(x + w - 58.0 * s, y + h / 2.0 - 12.0 * s, *on, r.item),
@@ -341,7 +305,7 @@ impl Page<'_> {
                 self.hits.push((a, item));
             }
         }
-        self.y += 8.0 * s;
+        self.y += 18.0 * s;
     }
 
     fn search(&mut self, query: &str) {
@@ -469,31 +433,28 @@ impl Page<'_> {
     fn sidebar(&mut self, tab: Tab, _h: f32, pill: f32) {
         use crate::overlay::slab;
         let s = self.s;
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        let time = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
-        slab(&mut self.pix, [12.0 * s, 12.0 * s, 196.0 * s, 56.0 * s], 28.0 * s, [30, 31, 34], true, s);
+        slab(&mut self.pix, [14.0 * s, 62.0 * s, 188.0 * s, 56.0 * s], 20.0 * s, [30, 31, 34], true, s);
         static LOGO: std::sync::OnceLock<Pixmap> = std::sync::OnceLock::new();
         let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
-        let k = 42.0 * s / logo.width() as f32;
+        let k = 40.0 * s / logo.width() as f32;
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 19.0 * s, 19.0 * s), None);
-        self.text("Dictagram", 70.0 * s, 21.0 * s, 130.0 * s, 16.5, WHITE, true, None);
-        self.text("Local dictation", 70.0 * s, 43.0 * s, 130.0 * s, 11.0, GREY, false, None);
-        let area = |i: f32| [16.0 * s, (84.0 + 52.0 * i) * s, 188.0 * s, 42.0 * s];
+        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 22.0 * s, 70.0 * s), None);
+        self.text("Dictagram", 72.0 * s, 71.0 * s, 124.0 * s, 15.5, WHITE, true, None);
+        self.text("Local dictation", 72.0 * s, 92.0 * s, 124.0 * s, 11.0, GREY, false, None);
+        let area = |i: f32| [14.0 * s, (130.0 + 48.0 * i) * s, 188.0 * s, 40.0 * s];
         for i in 0..4 {
-            slab(&mut self.pix, area(i as f32), 21.0 * s, [30, 31, 34], true, s);
+            slab(&mut self.pix, area(i as f32), 20.0 * s, [30, 31, 34], true, s);
         }
-        // the chosen page wears the popup field's light
-        crate::glow::draw(&mut self.pix, area(pill), 21.0 * s, s, time, 0.35, false);
+        fill(&mut self.pix, area(pill), 20.0 * s, BLUE);
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
             let a = area(i as f32);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
             if !on && self.hover == Some(Item::Tab(t)) {
-                fill(&mut self.pix, a, 21.0 * s, [255, 255, 255, (20.0 * self.glow) as u8]);
+                fill(&mut self.pix, a, 20.0 * s, [255, 255, 255, (20.0 * self.glow) as u8]);
             }
-            self.icon(icon, a[0] + 12.0 * s, a[1] + 7.0 * s, if on { BLUE } else { GREY });
-            self.text(name, a[0] + 48.0 * s, a[1] + 11.0 * s, 130.0 * s, 13.5, WHITE, on, None);
+            self.icon(icon, a[0] + 10.0 * s, a[1] + 6.0 * s, if on { [255, 255, 255, 255] } else { GREY });
+            self.text(name, a[0] + 46.0 * s, a[1] + 10.0 * s, 130.0 * s, 13.5, WHITE, on, None);
             self.hits.push((a, Item::Tab(t)));
         }
     }
@@ -587,17 +548,10 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     // on acrylic the page is a tint, so the desktop shows through, blurred
     let _ = glass;
     let (pill, scroll, glow) = step(m, scroll);
-    let column = (w as f32 - 260.0 * s).min(700.0 * s);
+    let column = (w as f32 - 232.0 * s).min(720.0 * s);
     let slide = (1.0 - ease(m.entered)) * 14.0 * s;
-    let mut g = Page { p, pix, hits: Vec::new(), s, x: 220.0 * s + (w as f32 - 220.0 * s - column) / 2.0, y: slide - scroll, w: column, glow, hover: m.hover, flip: m.flip };
-
-    let (x, y, cw) = (g.x, g.y, g.w);
-    let heading = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Files", Tab::Languages => "Languages", Tab::Models => "Languages", Tab::History => "History" };
-    crate::overlay::slab(&mut g.pix, [x, y + 10.0 * s, 360.0 * s, 68.0 * s], 34.0 * s, [30, 31, 34], true, s);
-    g.text(heading, x + 26.0 * s, y + 19.0 * s, cw, 26.0, WHITE, true, None);
-    let about = match m.tab { Tab::Dictation => "How you speak and where the text goes", Tab::Files => "Turn recordings into text and subtitles", Tab::History => "What you said, kept on this PC", _ => "Download once, then dictate offline" };
-    g.text(about, x + 26.0 * s, y + 52.0 * s, cw, 12.5, GREY, false, None);
-    g.y += 88.0 * s;
+    let x = 218.0 * s + (w as f32 - 232.0 * s - column) / 2.0;
+    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 62.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None };
     if !m.status.is_empty() {
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
@@ -608,16 +562,22 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Shortcut", "Hold to talk, double-tap for hands-free", Right::Value(m.shortcut.clone()), Item::Shortcut),
                 row("Spoken language", "Automatic picks it sentence by sentence", Right::Value(m.language.clone()), Item::Language),
                 row("Mixed speech", "Fill gaps with your other language", Right::Switch(m.mixed), Item::Mixed),
-                row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
+                ]);
+            g.title("Text");
+            g.group(vec![row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
                 row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
-                row("Microphone", "", Right::Value(m.mic.clone()), Item::Mic),
+                ]);
+            g.title("Microphone");
+            g.group(vec![row("Microphone", "", Right::Value(m.mic.clone()), Item::Mic),
                 row("Stop after silence", "Ends hands-free dictation by itself", Right::Value(m.silence.clone()), Item::Silence),
             ]);
             g.title("After you speak");
             g.group(vec![
                 row("Paste into the active app", "Otherwise it is only copied", Right::Switch(m.paste), Item::Paste),
                 row("Press Enter after pasting", "Sends chat messages by itself", Right::Switch(m.enter), Item::Enter),
-                row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
+                ]);
+            g.title("General");
+            g.group(vec![row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
             ]);
         }
         Tab::Files => g.files(&m.job),
@@ -629,28 +589,31 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         }
         Tab::History => g.history(m),
     }
-    let full = g.y + scroll - slide + 16.0 * s;
-    let height = h as f32;
-    if full > height {
-        let bar = (height * height / full).max(30.0 * s);
-        let top = (height - bar - 8.0 * s) * (scroll / (full - height)).clamp(0.0, 1.0) + 4.0 * s;
-        fill(&mut g.pix, [w as f32 - 7.0 * s, top, 4.0 * s, bar], 2.0 * s, [255, 255, 255, 60]);
+    if g.pending.is_some() {
+        g.group(Vec::new());
     }
+    let full = g.y + scroll - slide + 40.0 * s;
+    let height = h as f32;
+    // pieces melt away at the window's edges instead of being cut
+    let (wide, high) = (g.pix.width() as usize, g.pix.height() as usize);
+    for (row, pixels) in g.pix.data_mut().chunks_mut(wide * 4).enumerate() {
+        let edge = row.min(high - 1 - row) as f32 / (36.0 * s);
+        if edge < 1.0 {
+            pixels.iter_mut().for_each(|v| *v = (*v as f32 * edge) as u8);
+        }
+    }
+    let column_right = g.x + g.w;
     g.sidebar(m.tab, height, pill);
     // the window buttons float together, on the popup's own surface
-    let left = w as f32 - 144.0 * s;
+    let left = column_right - 124.0 * s;
     for n in 0..3u8 {
         let a = [left + 44.0 * n as f32 * s, 14.0 * s, 36.0 * s, 36.0 * s];
-        let (cx, cy, d) = (a[0] + 18.0 * s, a[1] + 18.0 * s, 5.0 * s);
+        let (cx, cy) = (a[0] + 18.0 * s, a[1] + 18.0 * s);
         crate::overlay::slab(&mut g.pix, a, 18.0 * s, [30, 31, 34], true, s);
         if m.hover == Some(Item::Win(n)) {
             disc(&mut g.pix, cx, cy, 14.0 * s, if n == 2 { [229, 78, 70, 255] } else { [255, 255, 255, 28] });
         }
-        match n {
-            0 => line(&mut g.pix, (cx - d, cy), (cx + d, cy), WHITE, 1.6 * s),
-            1 => outline(&mut g.pix, [cx - d, cy - d, 2.0 * d, 2.0 * d], 3.0 * s, WHITE, 1.6 * s),
-            _ => for k in [-1.0f32, 1.0] { line(&mut g.pix, (cx - d, cy - d * k), (cx + d, cy + d * k), WHITE, 1.6 * s) },
-        }
+        g.p.glyph(&mut g.pix, ['\u{E921}', '\u{E922}', '\u{E8BB}'][n as usize], cx, cy, 11.0 * s, WHITE);
         g.hits.push((a, Item::Win(n)));
     }
     (g.pix, g.hits, full)

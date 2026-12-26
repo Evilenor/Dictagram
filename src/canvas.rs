@@ -117,6 +117,19 @@ impl Painter {
         Block { buffer, width: w, height: h }
     }
 
+    /// One symbol from Windows' own icon font, centred on (cx, cy).
+    pub fn glyph(&mut self, pix: &mut Pixmap, g: char, cx: f32, cy: f32, size: f32, c: Rgba) {
+        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, (size * 1.5).round()));
+        buffer.set_size(Some(size * 2.0), None);
+        let family = if std::path::Path::new("C:\\Windows\\Fonts\\SegoeIcons.ttf").exists() { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" };
+        let a = Attrs::new().family(Family::Name(family)).color(Color::rgba(c[0], c[1], c[2], c[3]));
+        buffer.set_rich_text([(g.to_string().as_str(), a.clone())], &a, Shaping::Advanced, Some(Align::Center));
+        buffer.shape_until_scroll(&mut self.fonts, false);
+        let mut block = Block { buffer, width: size * 2.0, height: size * 1.5 };
+        let bottom = pix.height() as f32;
+        self.put(pix, &mut block, cx - size, cy - (size * 1.5).round() / 2.0, 0.0, bottom);
+    }
+
     /// Like `rich`, with its own line height; each run's index rides along on its glyphs for `put_fx`.
     pub fn lines(&mut self, spans: &[(String, Rgba)], size: f32, line: f32, width: f32) -> Block {
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line.round()));

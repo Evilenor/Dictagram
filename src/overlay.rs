@@ -81,7 +81,7 @@ fn blend(a: Rgba, b: Rgba, t: f32) -> Rgba {
 /// Telegram's flat glass: a soft shadow, a dark fill and a faint rim.
 pub(crate) fn slab(pix: &mut Pixmap, a: Area, r: f32, tint: [u8; 3], shadow: bool, s: f32) {
     if shadow {
-        for (grow, alpha) in [(6.0, 10), (3.5, 16), (1.5, 24)] {
+        for (grow, alpha) in [(9.0, 4), (7.0, 6), (5.0, 8), (3.5, 10), (2.0, 12), (1.0, 14)] {
             let g = grow * s;
             fill(pix, [a[0] - g, a[1] - g + 2.0 * s, a[2] + 2.0 * g, a[3] + 2.0 * g], r + g, [0, 0, 0, alpha]);
         }
