@@ -25,20 +25,17 @@ pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
     unsafe {
         let dpi = GetDpiForSystem();
         let s = dpi as f32 / 96.0;
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | 0x0005_0000;
         let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((660.0 * s) as i32);
         let mut r = RECT { left: 0, top: 0, right: (840.0 * s) as i32, bottom: tall };
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
         let page = CreateWindowExW(0, class.as_ptr(), wide("Dictagram Settings").as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), instance, null());
         let dark = 1i32;
         DwmSetWindowAttribute(page, 20 as _, (&dark as *const i32).cast(), 4);
-        // acrylic behind the window (Windows 11); older Windows keeps a solid page
-        let backdrop = 3i32;
-        let glass = DwmSetWindowAttribute(page, 38 as _, (&backdrop as *const i32).cast(), 4) >= 0;
-        if glass {
-            let all = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-            DwmExtendFrameIntoClientArea(page, &all);
+        for (attribute, colour) in [(35, 0x0016_100Fu32), (36, 0x0016_100F), (34, 0x0030_221C)] {
+            DwmSetWindowAttribute(page, attribute as _, (&colour as *const u32).cast(), 4);
         }
+        let glass = false;
         DragAcceptFiles(page, 1);
         (page, glass, s)
     }
@@ -174,6 +171,7 @@ impl App {
     fn wheel(&mut self, delta: i16) {
         let limit = (self.full - self.client().1 as f32).max(0.0);
         self.scroll = (self.scroll - delta as f32 / 120.0 * 70.0 * self.s).clamp(0.0, limit);
+        self.animate();
         self.refresh();
     }
 
@@ -181,12 +179,17 @@ impl App {
         let item = at.and_then(|(x, y)| self.page_hits.iter().rev().find(|h| inside(h.0, x, y)).map(|h| h.1));
         if item != self.page_hover {
             self.page_hover = item;
+            self.animate();
             self.refresh();
         }
     }
 
     /// Typing on the Languages page searches the list.
     fn type_char(&mut self, code: u32) {
+        if code == 27 && self.query.is_empty() && !self.capturing {
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(self.page, 0) };
+            return;
+        }
         if self.tab != Tab::Languages || self.capturing {
             return;
         }
@@ -378,6 +381,20 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             unsafe { SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE) };
             None
         }
+        0x0006 if wp & 0xffff != 0 => with(|a| {
+            a.animate();
+            None
+        }),
+        0x0005 => with(|a| {
+            a.refresh();
+            None
+        }),
+        0x0024 => {
+            let s = unsafe { GetDpiForSystem() } as f32 / 96.0;
+            let info = unsafe { &mut *(lp as *mut windows_sys::Win32::UI::WindowsAndMessaging::MINMAXINFO) };
+            (info.ptMinTrackSize.x, info.ptMinTrackSize.y) = ((760.0 * s) as i32, (520.0 * s) as i32);
+            return 0;
+        }
         WM_MOUSEWHEEL => with(|a| {
             a.wheel((wp >> 16) as u16 as i16);
             None
@@ -417,8 +434,12 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }),
         WM_TIMER if wp == 6 => with(|a| {
             a.refresh();
+            let alive = a.tab == Tab::Dictation && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == a.page;
+            if alive && !settings::moving() {
+                unsafe { SetTimer(a.page, 6, 33, None) };
+            }
             let done = Duration::from_millis(260);
-            if a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done) {
+            if !alive && !settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done) {
                 unsafe { KillTimer(a.page, 6) };
             }
             None
