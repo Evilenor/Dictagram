@@ -17,6 +17,7 @@ pub struct View {
     pub was: String,
     pub swap: f32,
     /// Seconds the panel has been open.
+    #[allow(dead_code)]
     pub age: f32,
     pub copied: bool,
     pub words: Vec<(String, Kind, bool)>,
@@ -37,15 +38,14 @@ pub type Behind<'a> = Option<(&'a Backdrop, i32, i32)>;
 pub const WIDTH: f32 = 396.0;
 pub const TALLEST: f32 = 338.0;
 
-const WHITE: Rgba = [255, 255, 255, 255];
-const BLUE: Rgba = [51, 157, 240, 255];
-const LINK: Rgba = [105, 190, 255, 255];
-const PILL: Glass = Glass { tint: [18, 20, 27], body: 0.66, shadow: 0.34 };
-const BAR: Glass = Glass { tint: [18, 20, 27], body: 0.73, shadow: 0.34 };
-const FIELD: Glass = Glass { tint: [13, 18, 40], body: 0.76, shadow: 0.0 };
-const PAUSE: Glass = Glass { tint: [52, 57, 90], body: 0.72, shadow: 0.34 };
-const SEND: Glass = Glass { tint: [44, 148, 240], body: 0.90, shadow: 0.40 };
-const NOTE: Glass = Glass { tint: [20, 22, 28], body: 0.74, shadow: 0.40 };
+const WHITE: Rgba = [250, 245, 235, 255];
+const BLUE: Rgba = [250, 245, 235, 255];
+const LINK: Rgba = [219, 212, 196, 255];
+const PILL: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.2 };
+const BAR: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.2 };
+const FIELD: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.0 };
+const PAUSE: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.2 };
+const NOTE: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.2 };
 
 fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> Rgba {
     let m = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t.clamp(0.0, 1.0)) as u8;
@@ -55,16 +55,6 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> Rgba {
 /// The screen position of a `w` by `h` window standing on the anchor of `behind`.
 fn placed<'a>(behind: Behind<'a>, w: u32, h: u32) -> Option<(&'a Backdrop, f32, f32)> {
     behind.map(|(b, centre, bottom)| (b, (centre - w as i32 / 2) as f32, (bottom - h as i32) as f32))
-}
-
-/// A circle whose edge ripples with the voice.
-fn blob(pix: &mut Pixmap, x: f32, y: f32, r: f32, amp: f32, phase: f32, c: Rgba) {
-    let points: Vec<(f32, f32)> = (0..96).map(|i| {
-        let a = i as f32 / 96.0 * TAU;
-        let d = r + amp * 0.5 * ((3.0 * a + phase).sin() + (5.0 * a - phase * 1.4).sin());
-        (x + d * a.cos(), y + d * a.sin())
-    }).collect();
-    polygon(pix, &points, c);
 }
 
 fn cog(pix: &mut Pixmap, x: f32, y: f32, r: f32, tooth: f32, width: f32) {
@@ -84,8 +74,8 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
     let sweep = (v.clock * 1.1).fract() * (v.words.len() as f32 + 8.0) - 4.0;
     let mut spans: Vec<(String, Rgba)> = v.words.iter().enumerate().map(|(i, (word, kind, join))| {
         let colour = if busy {
-            mix([140, 154, 186], [210, 242, 255], 1.0 - (i as f32 - sweep).abs() / 4.0)
-        } else if matches!(kind, Kind::Tail) { [120, 192, 255, 255] } else { WHITE };
+            mix([124, 132, 150], [235, 242, 255], 1.0 - (i as f32 - sweep).abs() / 4.0)
+        } else if matches!(kind, Kind::Tail) { [219, 212, 196, 184] } else { WHITE };
         let space = if i > 0 && !join { " " } else { "" };
         (format!("{space}{word}"), colour)
     }).collect();
@@ -96,7 +86,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
         spans = vec![(hint.to_string(), [170, 180, 204, 255])];
     } else if !v.finishing {
         let on = (v.ms / 500) % 2 == 0;
-        spans.push(("|".to_string(), if on { [120, 192, 255, 255] } else { BLANK }));
+        spans.push(("|".to_string(), if on { [219, 212, 196, 184] } else { BLANK }));
     }
     let mut text = p.rich(&spans, k(16.0), k(270.0), false, None);
     let box_h = (text.height + k(18.0)).clamp(k(38.0), k(200.0));
@@ -176,25 +166,11 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
         hits.push((area, Hit::Copy));
     }
 
-    // live text in its glowing frame
     let frame = [k(8.0), box_y, k(304.0), box_h];
-    // blue while listening, breathing to violet while the text is being checked
-    let pulse = if busy { (v.clock * 4.0).sin() * 0.5 + 0.5 } else { 0.0 };
-    let glow = mix([40, 140, 235], [155, 90, 235], pulse);
     let voice = if v.paused { 0.0 } else { v.level.clamp(0.0, 1.0) };
-    for i in (1..=10).rev() {
-        let g = k(i as f32);
-        let near = 1.0 - i as f32 / 11.0;
-        let a = (46.0 * near * near * (0.75 + 0.9 * voice)).min(255.0) as u8;
-        outline(&mut pix, [frame[0] - g, box_y - g, frame[2] + 2.0 * g, box_h + 2.0 * g], k(19.0) + g, [glow[0], glow[1], glow[2], a], k(1.7));
-    }
     glass(&mut pix, seen, frame, k(19.0), &FIELD, s);
-    for i in 1..=5 {
-        let g = k(i as f32);
-        outline(&mut pix, [frame[0] + g, box_y + g, frame[2] - 2.0 * g, box_h - 2.0 * g], (k(19.0) - g).max(k(8.0)), [glow[0], glow[1], glow[2], (30 / i) as u8], k(1.2));
-    }
-    // a light travels round the rim
-    sheen(&mut pix, frame, k(19.0), [120, 222, 255, 255], [glow[0], glow[1], glow[2], 110], v.age * 1.7, k(1.5));
+    let rim = if busy { 30 + (60.0 * ((v.clock * 4.0).sin() * 0.5 + 0.5)) as u8 } else { 28 };
+    outline(&mut pix, frame, k(19.0), [255, 255, 255, rim], s);
     let view_h = box_h - k(18.0);
     let y = if text.height > view_h { box_y + k(9.0) - (text.height - view_h) } else { box_y + (box_h - text.height) / 2.0 };
     p.put(&mut pix, &mut text, k(25.0), y, box_y + k(4.0), box_y + box_h - k(4.0));
@@ -216,19 +192,25 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
     disc(&mut pix, k(31.0), mid, k(5.5), [240, 90, 82, blink]);
     let timer = format!("{}:{:02},{}", v.ms / 60_000, v.ms / 1000 % 60, v.ms / 100 % 10);
     p.text(&mut pix, &timer, k(48.0), mid - k(10.0), k(80.0), k(14.5), WHITE, true, None);
-    p.text(&mut pix, "Cancel", k(130.0), mid - k(10.0), k(100.0), k(15.0), LINK, true, Some(Align::Center));
-    hits.push(([k(140.0), mid - k(20.0), k(80.0), k(40.0)], Hit::Cancel));
+    p.text(&mut pix, "Cancel", k(228.0), mid - k(10.0), k(72.0), k(15.0), LINK, true, Some(Align::Center));
+    hits.push(([k(230.0), mid - k(20.0), k(68.0), k(40.0)], Hit::Cancel));
 
-    // send button and its two waves
+    // Dictator's dot scope: 43 by 9 dots, lit by the voice
     let (bx, t) = (k(338.0), v.ms as f32 / 1000.0);
-    if !v.paused && !v.finishing {
-        blob(&mut pix, bx, mid, k(43.0 + 8.0 * voice), k(2.0 + 4.0 * voice), t * 3.0, [51, 157, 240, 60]);
-        blob(&mut pix, bx, mid, k(39.0 + 6.0 * voice), k(1.5 + 3.0 * voice), 2.0 - t * 4.0, [51, 157, 240, 110]);
+    for i in 0..43 {
+        let n = i as f32;
+        let env = (n / 42.0 * std::f32::consts::PI).sin();
+        let wave = (0.55 + 0.35 * (n * 0.55 - t * 7.0).sin() + 0.25 * (n * 0.23 + t * 4.0).sin()).clamp(0.0, 1.0);
+        let lit = 4.5 * env * wave * voice.sqrt();
+        for j in 0..9 {
+            let d = j as f32 - 4.0;
+            let a = if d.abs() <= lit + 0.25 { 255 } else { 34 };
+            disc(&mut pix, k(112.0 + 2.6 * n), mid + k(2.6 * d), k(0.95), [219, 212, 196, a]);
+        }
     }
     disc(&mut pix, bx, mid, k(35.0), BLUE);
-    glass(&mut pix, None, [bx - k(35.0), mid - k(35.0), k(70.0), k(70.0)], k(35.0), &SEND, s);
     let (x, y) = (bx + k(1.0), mid);
-    polygon(&mut pix, &[(x - k(10.0), y - k(11.0)), (x + k(14.0), y), (x - k(10.0), y + k(11.0)), (x - k(7.0), y + k(2.0)), (x + k(3.0), y), (x - k(7.0), y - k(2.0))], WHITE);
+    polygon(&mut pix, &[(x - k(10.0), y - k(11.0)), (x + k(14.0), y), (x - k(10.0), y + k(11.0)), (x - k(7.0), y + k(2.0)), (x + k(3.0), y), (x - k(7.0), y - k(2.0))], [17, 17, 20, 255]);
     hits.push(([bx - k(35.0), mid - k(35.0), k(70.0), k(70.0)], Hit::Send));
 
     (pix, hits)

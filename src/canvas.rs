@@ -170,6 +170,7 @@ fn bgra(pix: &Pixmap) -> Vec<u8> {
 
 /// An outline whose colour runs across the shape along `angle` (radians).
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub fn sheen(pix: &mut Pixmap, a: Area, r: f32, from: Rgba, to: Rgba, angle: f32, width: f32) {
     use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
     let Some(path) = rounded(a, r) else { return };

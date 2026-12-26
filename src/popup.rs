@@ -18,7 +18,7 @@ pub fn separator() -> Entry {
     entry(0, "", false)
 }
 
-const LOOK: Glass = Glass { tint: [26, 29, 40], body: 0.80, shadow: 0.45 };
+const LOOK: Glass = Glass { tint: [17, 17, 20], body: 0.96, shadow: 0.5 };
 
 /// The picture, its place on screen, and each row's area with the entry it belongs to.
 pub struct Drawn {
@@ -69,7 +69,7 @@ pub fn draw(p: &mut Painter, list: &[Entry], hover: usize, s: f32, tallest: f32,
             fill(&mut pix, [x + k(6.0), y + k(1.0), column - k(12.0), h - k(2.0)], k(11.0), [255, 255, 255, 36]);
         }
         if e.checked {
-            let (cx, cy, blue) = (x + k(22.0), y + h / 2.0, [96, 184, 255, 255]);
+            let (cx, cy, blue) = (x + k(22.0), y + h / 2.0, [219, 212, 196, 255]);
             line(&mut pix, (cx - k(5.0), cy), (cx - k(1.5), cy + k(3.5)), blue, k(2.0));
             line(&mut pix, (cx - k(1.5), cy + k(3.5)), (cx + k(5.5), cy - k(3.5)), blue, k(2.0));
         }

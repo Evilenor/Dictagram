@@ -50,14 +50,14 @@ pub struct Model {
     pub entered: f32,
 }
 
-const WHITE: Rgba = [255,255,255,255];
-const GREY: Rgba = [125,125,125,255];
-const BLUE: Rgba = [34,154,240,255];
-const LINK: Rgba = [104,176,226,255];
+const WHITE: Rgba = [250,245,235,255];
+const GREY: Rgba = [128,126,122,255];
+const BLUE: Rgba = [219,212,196,255];
+const LINK: Rgba = [219,212,196,255];
 const GREEN: Rgba = [76,190,110,255];
 const RED: Rgba = [232,115,122,255];
 const PURPLE: Rgba = [160,130,230,255];
-const CARD: Rgba = [24,24,24,255];
+const CARD: Rgba = [17,17,20,255];
 const EDGE: Rgba = [255,255,255,18];
 const LIGHT: Rgba = [255,255,255,14];
 
@@ -104,6 +104,7 @@ impl Page<'_> {
 
     fn card(&mut self, a: Area, r: f32) {
         fill(&mut self.pix, a, r * self.s, CARD);
+        outline(&mut self.pix, a, r * self.s, [255, 255, 255, 22], self.s);
     }
 
     /// Telegram's own icon masks, tinted.
@@ -294,7 +295,7 @@ impl Page<'_> {
         let solid = if c == GREY { [44, 44, 46, 255] } else if c == LINK { BLUE } else { c };
         fill(&mut self.pix, a, 17.0 * s, solid);
         if self.hover == Some(item) { fill(&mut self.pix, a, 17.0 * s, [255, 255, 255, 28]); }
-        self.text(label, x, y + 7.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));
+        self.text(label, x, y + 7.0 * s, a[2], 14.0, if solid[1] > 180 { CARD } else { WHITE }, true, Some(Align::Center));
         self.hits.push((a, item));
     }
 
@@ -306,7 +307,7 @@ impl Page<'_> {
         for (i, (t, name, icon, _)) in entries.into_iter().enumerate() {
             let a = [18.0 * s, (76.0 + 46.0 * i as f32) * s, 174.0 * s, 42.0 * s];
             if t == tab {
-                fill(&mut self.pix, a, 21.0 * s, [34, 154, 240, 38]);
+                fill(&mut self.pix, a, 21.0 * s, [255, 255, 255, 20]);
             } else if self.hover == Some(Item::Tab(t)) {
                 fill(&mut self.pix, a, 21.0 * s, LIGHT);
             }
@@ -376,7 +377,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let mut pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
     // on acrylic the page is a tint, so the desktop shows through, blurred
     let _ = glass;
-    pix.fill(Color::BLACK);
+    pix.fill(Color::from_rgba8(7, 7, 9, 255));
     let slide = (1.0 - ease(m.entered)) * 14.0 * s;
     let mut g = Page { p, pix, hits: Vec::new(), s, x: 214.0 * s, y: slide - scroll, w: w as f32 - 228.0 * s, hover: m.hover, flip: m.flip };
 
