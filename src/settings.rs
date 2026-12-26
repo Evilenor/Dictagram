@@ -3,7 +3,6 @@ use cosmic_text::Align;
 use tiny_skia::{Color, Pixmap};
 
 use crate::canvas::*;
-
 use crate::jobs::{Job, JobState};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -84,7 +83,7 @@ const LINK: Rgba = [94,176,246,255];
 const GREEN: Rgba = [76,190,110,255];
 const RED: Rgba = [232,115,122,255];
 const PURPLE: Rgba = [160,130,230,255];
-const CARD: Rgba = [20,22,30,238];
+const CARD: Rgba = [22,23,28,255];
 const EDGE: Rgba = [255,255,255,18];
 const LIGHT: Rgba = [255,255,255,14];
 
@@ -195,7 +194,7 @@ impl Page<'_> {
 
     fn card(&mut self, a: Area, r: f32) {
         fill(&mut self.pix, a, r * self.s, CARD);
-        sheen(&mut self.pix, a, r * self.s, [150, 200, 255, 62], [170, 125, 255, 14], 0.8, self.s);
+        outline(&mut self.pix, a, r * self.s, [255, 255, 255, 22], self.s);
     }
 
     /// Telegram's own icon masks, tinted.
@@ -247,34 +246,24 @@ impl Page<'_> {
     /// A rounded colour tile with a white glyph.
     fn tile(&mut self, i: Icon, x: f32, y: f32) {
         let s = self.s;
-        let h = hue(i);
-        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 10.0 * s, [h[0], h[1], h[2], 42]);
-        self.icon(i, x + s, y + s, h);
+        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 9.0 * s, hue(i));
+        fill(&mut self.pix, [x, y, 30.0 * s, 15.0 * s], 9.0 * s, [255, 255, 255, 22]);
+        self.icon(i, x + s, y + s, [255, 255, 255, 255]);
     }
 
     /// The panel's own face: glowing blue button over its dot meter.
     fn hero(&mut self, shortcut: &str) {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        let time = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
-        let level = 0.35 + 0.2 * (time * 2.1).sin();
-        let field = [x + 6.0 * s, y + 6.0 * s, w - 12.0 * s, 194.0 * s];
-        crate::glow::draw(&mut self.pix, field, 26.0 * s, s, time, level, false);
-        self.card(field, 26.0);
-        crate::glow::sparks(&mut self.pix, field, 26.0 * s, level, s);
+        self.card([x, y, w, 206.0 * s], 22.0);
         let (cx, cy) = (x + w / 2.0, y + 58.0 * s);
         for i in 0..16 {
             disc(&mut self.pix, cx, cy, (50.0 - i as f32 * 1.4) * s, [60, 140, 255, 6]);
-        }
-        for i in 0..2 {
-            let p = (time * 0.6 + i as f32 * 0.5).fract();
-            ring(&mut self.pix, cx, cy, (29.0 + 20.0 * p) * s, [110, 180, 255, (90.0 * (1.0 - p)) as u8], 1.4 * s);
         }
         disc(&mut self.pix, cx, cy, 28.0 * s, BLUE);
         self.icon(Icon::Mic, cx - 14.0 * s, cy - 14.0 * s, [255, 255, 255, 255]);
         for col in 0..43 {
             let f = col as f32 / 42.0;
-            let level = ((f * std::f32::consts::PI).sin() * (0.55 + 0.45 * (f * 23.0 + time * 3.0).sin().abs()) * 5.0).round() as i32;
+            let level = ((f * std::f32::consts::PI).sin() * (0.55 + 0.45 * (f * 23.0).sin().abs()) * 5.0).round() as i32;
             let mix = |a: f32, b: f32| (a + (b - a) * f) as u8;
             for row in 0..5 {
                 let lit = (row - 2i32).abs() * 2 < level;
@@ -429,7 +418,7 @@ impl Page<'_> {
         if !installed.is_empty() {
             self.title("Downloaded");
             let auto = if m.languages.iter().any(|l| l.selected) { Right::Pill("Select") } else { Right::Chosen };
-            let mut rows = vec![row("Auto-Detect", "Chooses among your languages", auto, Item::Auto)];
+            let mut rows = vec![row("Auto-Detect", "Picks among your downloaded languages, sentence by sentence", auto, Item::Auto)];
             rows.extend(installed);
             self.group(rows);
         }
@@ -503,30 +492,24 @@ impl Page<'_> {
         self.hits.push((a, item));
     }
 
-    fn tabbar(&mut self, tab: Tab, w: f32, h: f32, grow: f32) {
+    fn sidebar(&mut self, tab: Tab, h: f32) {
         let s = self.s;
-        let bar = [16.0 * s, h - 80.0 * s, w - 32.0 * s, 68.0 * s];
-        fill(&mut self.pix, [bar[0], bar[1] + 5.0 * s, bar[2], bar[3]], 34.0 * s, [0, 0, 0, 120]);
-        fill(&mut self.pix, bar, 34.0 * s, [26, 28, 37, 242]);
-        sheen(&mut self.pix, bar, 34.0 * s, [150, 205, 255, 110], [175, 120, 255, 30], 0.8, 1.2 * s);
-        let each = (bar[2] - 12.0 * s) / 4.0;
+        self.card([10.0 * s, 10.0 * s, 190.0 * s, h - 20.0 * s], 22.0);
+        self.text("Dictagram", 28.0 * s, 28.0 * s, 160.0 * s, 19.0, WHITE, true, None);
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
-            let a = [bar[0] + 6.0 * s + each * i as f32, bar[1] + 6.0 * s, each, 56.0 * s];
+            let a = [18.0 * s, (76.0 + 46.0 * i as f32) * s, 174.0 * s, 42.0 * s];
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
             if on {
-                let k = 0.7 + 0.3 * ease(grow);
-                let p = [a[0] + a[2] * (1.0 - k) / 2.0, a[1], a[2] * k, a[3]];
-                fill(&mut self.pix, p, 28.0 * s, [52, 140, 255, 55]);
-                sheen(&mut self.pix, p, 28.0 * s, [120, 200, 255, 130], [170, 120, 255, 40], 0.8, s);
+                fill(&mut self.pix, a, 13.0 * s, BLUE);
             } else if self.hover == Some(Item::Tab(t)) {
-                fill(&mut self.pix, a, 28.0 * s, LIGHT);
+                fill(&mut self.pix, a, 13.0 * s, LIGHT);
             }
-            let c = if on { LINK } else { GREY };
-            self.icon(icon, a[0] + a[2] / 2.0 - 14.0 * s, a[1] + 4.0 * s, c);
-            self.text(name, a[0], a[1] + 34.0 * s, a[2], 11.0, if on { WHITE } else { GREY }, on, Some(Align::Center));
+            self.tile(icon, a[0] + 8.0 * s, a[1] + 6.0 * s);
+            self.text(name, a[0] + 46.0 * s, a[1] + 11.0 * s, 120.0 * s, 14.0, WHITE, on, None);
             self.hits.push((a, Item::Tab(t)));
         }
+        self.text("tinyasr by Telegram, GPL-3.0.\nNot affiliated with Telegram.", 26.0 * s, h - 66.0 * s, 170.0 * s, 10.5, GREY, false, None);
     }
 
     fn files(&mut self, job: &Option<Job>) {
@@ -588,17 +571,14 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let mut pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
     // on acrylic the page is a tint, so the desktop shows through, blurred
     let _ = glass;
-    pix.fill(Color::from_rgba8(9, 10, 14, 255));
-    for i in 0..7 {
-        disc(&mut pix, w as f32 * 0.5, -40.0 * s, (330.0 - 36.0 * i as f32) * s, [70, 110, 255, 5]);
-    }
+    pix.fill(Color::from_rgba8(7, 7, 9, 255));
     let slide = (1.0 - ease(m.entered)) * 14.0 * s;
-    let mut g = Page { p, pix, hits: Vec::new(), s, x: 16.0 * s, y: slide - scroll, w: w as f32 - 32.0 * s, hover: m.hover, flip: m.flip };
+    let mut g = Page { p, pix, hits: Vec::new(), s, x: 214.0 * s, y: slide - scroll, w: w as f32 - 228.0 * s, hover: m.hover, flip: m.flip };
 
     let (x, y, cw) = (g.x, g.y, g.w);
     let heading = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Files", Tab::Languages => "Languages", Tab::Models => "Languages", Tab::History => "History" };
-    g.text(heading, x + 4.0 * s, y + 18.0 * s, cw, 22.0, WHITE, true, Some(Align::Center));
-    g.y += 60.0 * s;
+    g.text(heading, x + 4.0 * s, y + 18.0 * s, cw, 26.0, WHITE, true, None);
+    g.y += 68.0 * s;
     if !m.status.is_empty() {
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
@@ -607,7 +587,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             g.hero(&m.shortcut.split(" / ").next().unwrap_or_default());
             g.title("Speaking");
             g.group(vec![
-                row("Shortcut", "Hold to talk, double-tap for hands-free", Right::Value(m.shortcut.split(" / ").next().unwrap_or_default().to_string()), Item::Shortcut),
+                row("Shortcut", "Hold to talk, double-tap for hands-free", Right::Value(m.shortcut.clone()), Item::Shortcut),
                 row("Spoken language", "Automatic picks it sentence by sentence", Right::Value(m.language.clone()), Item::Language),
                 row("Mixed speech", "Fill gaps with your other language", Right::Switch(m.mixed), Item::Mixed),
                 row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
@@ -621,9 +601,6 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Press Enter after pasting", "Sends chat messages by itself", Right::Switch(m.enter), Item::Enter),
                 row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
             ]);
-            let (x, y, w) = (g.x, g.y, g.w);
-            g.text("tinyasr by Telegram, GPL-3.0. Not affiliated with Telegram.", x, y + 8.0 * s, w, 10.5, GREY, false, Some(Align::Center));
-            g.y += 34.0 * s;
         }
         Tab::Files => g.files(&m.job),
         Tab::Languages | Tab::Models => {
@@ -641,6 +618,6 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         let top = (height - bar - 8.0 * s) * (scroll / (full - height)).clamp(0.0, 1.0) + 4.0 * s;
         fill(&mut g.pix, [w as f32 - 7.0 * s, top, 4.0 * s, bar], 2.0 * s, [255, 255, 255, 60]);
     }
-    g.tabbar(m.tab, w as f32, height, m.entered);
+    g.sidebar(m.tab, height);
     (g.pix, g.hits, full)
 }
