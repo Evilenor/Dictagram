@@ -78,14 +78,14 @@ pub struct Model {
 }
 
 const WHITE: Rgba = [244,245,248,255];
-const GREY: Rgba = [136,139,150,255];
-const BLUE: Rgba = [42,139,232,255];
-const LINK: Rgba = [94,176,246,255];
+const GREY: Rgba = [138,138,138,255];
+const BLUE: Rgba = [255,255,255,255];
+const LINK: Rgba = [165,165,165,255];
 const GREEN: Rgba = [76,190,110,255];
 const RED: Rgba = [232,115,122,255];
 const PURPLE: Rgba = [160,130,230,255];
-const CARD: Rgba = [22,23,28,255];
-const EDGE: Rgba = [255,255,255,18];
+const CARD: Rgba = [28,28,28,255];
+const EDGE: Rgba = [38,38,38,255];
 const LIGHT: Rgba = [255,255,255,14];
 
 enum Right { Switch(bool), Value(String), Nothing, Pill(&'static str), Chosen, Progress(u32) }
@@ -196,7 +196,7 @@ impl Page<'_> {
 
     fn card(&mut self, a: Area, r: f32) {
         fill(&mut self.pix, a, r * self.s, CARD);
-        sheen(&mut self.pix, a, r * self.s, [150, 200, 255, 52], [170, 125, 255, 12], 0.8, self.s);
+        outline(&mut self.pix, a, r * self.s, EDGE, self.s);
     }
 
     /// Telegram's own icon masks, tinted.
@@ -248,41 +248,31 @@ impl Page<'_> {
     /// A rounded colour tile with a white glyph.
     fn tile(&mut self, i: Icon, x: f32, y: f32) {
         let s = self.s;
-        let h = hue(i);
-        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 9.0 * s, [h[0], h[1], h[2], 42]);
+        let h = [236, 236, 236, 255];
+        let _ = hue;
+        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 8.0 * s, [46, 46, 46, 255]);
         self.icon(i, x + s, y + s, h);
     }
 
-    /// The popup's own face, laid out for a wide window.
+    /// Dictator's monochrome dot matrix, 43 by 9.
     fn hero(&mut self, shortcut: &str) {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         let time = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
-        let level = 0.3 + 0.18 * (time * 2.1).sin();
-        let field = [x, y, w, 128.0 * s];
-        crate::glow::draw(&mut self.pix, field, 18.0 * s, s, time, level, false);
-        self.card(field, 18.0);
-        crate::glow::sparks(&mut self.pix, field, 18.0 * s, level, s);
-        let (cx, cy) = (x + 62.0 * s, y + 64.0 * s);
-        for i in 0..2 {
-            let p = (time * 0.6 + i as f32 * 0.5).fract();
-            ring(&mut self.pix, cx, cy, (27.0 + 18.0 * p) * s, [110, 180, 255, (90.0 * (1.0 - p)) as u8], 1.4 * s);
-        }
-        disc(&mut self.pix, cx, cy, 26.0 * s, BLUE);
-        self.icon(Icon::Mic, cx - 14.0 * s, cy - 14.0 * s, [255, 255, 255, 255]);
-        self.text(&format!("Hold {shortcut} and speak"), x + 122.0 * s, y + 24.0 * s, w - 134.0 * s, 18.0, WHITE, true, None);
-        self.text("Double-tap for hands-free. Nothing leaves this PC.", x + 122.0 * s, y + 52.0 * s, w - 134.0 * s, 12.0, GREY, false, None);
-        for col in 0..56 {
-            let f = col as f32 / 55.0;
-            let wave = (f * std::f32::consts::PI).sin() * (0.35 + 0.65 * (f * 19.0 - time * 4.0).sin().abs()) * 5.0;
-            let mix = |a: f32, b: f32| (a + (b - a) * f) as u8;
-            for row in 0..5 {
-                let lit = ((row - 2i32).abs() as f32) * 2.0 < wave;
-                let c = if lit { [mix(70.0, 165.0), mix(215.0, 120.0), 240, 255] } else { [255, 255, 255, 14] };
-                disc(&mut self.pix, x + (125.0 + 7.0 * col as f32) * s, y + (80.0 + 7.0 * row as f32) * s, 2.0 * s, c);
+        self.card([x, y, w, 188.0 * s], 12.0);
+        let step = (w - 40.0 * s) / 42.0;
+        for col in 0..43 {
+            let f = col as f32 / 42.0;
+            let wave = (f * std::f32::consts::PI).sin() * ((f * 9.0 - time * 1.7).sin() * (f * 23.0 + time * 2.9).sin()).abs() * 5.0;
+            for row in 0..9 {
+                let d = (row as f32 - 4.0).abs();
+                let a = if d <= wave { (255.0 - d * 34.0) as u8 } else { 22 };
+                disc(&mut self.pix, x + 20.0 * s + col as f32 * step, y + (22.0 + 10.0 * row as f32) * s, 2.3 * s, [255, 255, 255, a]);
             }
         }
-        self.y += 140.0 * s;
+        self.text(&format!("Hold {shortcut} and speak"), x, y + 122.0 * s, w, 18.0, WHITE, true, Some(Align::Center));
+        self.text("Double-tap for hands-free. Nothing leaves this PC.", x, y + 151.0 * s, w, 12.0, GREY, false, Some(Align::Center));
+        self.y += 200.0 * s;
     }
 
     fn title(&mut self, t: &str) {
@@ -327,7 +317,7 @@ impl Page<'_> {
             }
             let top = if r.note.is_empty() { 13.0 } else { 8.0 };
             if let Some(code) = r.badge {
-                const HUES: [Rgba; 6] = [[229,100,85,255],[240,150,55,255],[150,105,230,255],[76,185,90,255],[50,170,200,255],[60,140,230,255]];
+                const HUES: [Rgba; 6] = [[52,52,52,255]; 6];
                 let n = code.bytes().map(|b| b as usize).sum::<usize>() % 6;
                 disc(&mut self.pix, x + 31.0 * s, y + h / 2.0, 17.0 * s, HUES[n]);
                 self.text(&code.to_uppercase(), x + 11.0 * s, y + h / 2.0 - 9.0 * s, 40.0 * s, 11.5, [255, 255, 255, 255], true, Some(Align::Center));
@@ -349,8 +339,8 @@ impl Page<'_> {
                 }
                 Right::Pill(t) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
-                    fill(&mut self.pix, a, 15.0 * s, if over { [80,165,250,255] } else { BLUE });
-                    self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, [255,255,255,255], true, Some(Align::Center));
+                    fill(&mut self.pix, a, 15.0 * s, if over { [210,210,210,255] } else { BLUE });
+                    self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, [18,18,18,255], true, Some(Align::Center));
                 }
                 Right::Chosen => {
                     let (cx, cy) = (x + w - 32.0 * s, y + h / 2.0);
@@ -359,8 +349,8 @@ impl Page<'_> {
                 }
                 Right::Progress(pc) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
-                    fill(&mut self.pix, a, 15.0 * s, [94, 176, 246, 36]);
-                    fill(&mut self.pix, [a[0], a[1], (a[2] * *pc as f32 / 100.0).max(30.0 * s), a[3]], 15.0 * s, [94, 176, 246, 100]);
+                    fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, 36]);
+                    fill(&mut self.pix, [a[0], a[1], (a[2] * *pc as f32 / 100.0).max(30.0 * s), a[3]], 15.0 * s, [255, 255, 255, 100]);
                     self.text(&format!("{pc}%"), a[0], a[1] + 5.0 * s, a[2], 13.0, [255, 255, 255, 255], true, Some(Align::Center));
                 }
                 Right::Nothing => {}
@@ -383,7 +373,7 @@ impl Page<'_> {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let a = [x, y, w, 38.0 * s];
         fill(&mut self.pix, a, 19.0 * s, CARD);
-        outline(&mut self.pix, a, 19.0 * s, if query.is_empty() { EDGE } else { [94, 176, 246, 190] }, 1.2 * s);
+        outline(&mut self.pix, a, 19.0 * s, if query.is_empty() { EDGE } else { [255, 255, 255, 190] }, 1.2 * s);
         ring(&mut self.pix, x + 21.0 * s, y + 18.0 * s, 6.0 * s, GREY, 1.6 * s);
         line(&mut self.pix, (x + 25.5 * s, y + 22.5 * s), (x + 30.0 * s, y + 27.0 * s), GREY, 1.6 * s);
         let (shown, colour) = if query.is_empty() { ("Type to search languages", GREY) } else { (query, WHITE) };
@@ -503,7 +493,7 @@ impl Page<'_> {
 
     fn sidebar(&mut self, tab: Tab, h: f32, pill: f32) {
         let s = self.s;
-        fill(&mut self.pix, [0.0, 0.0, 220.0 * s, h], 0.0, [15, 16, 22, 255]);
+        fill(&mut self.pix, [0.0, 0.0, 220.0 * s, h], 0.0, [10, 10, 10, 255]);
         line(&mut self.pix, (220.0 * s, 0.0), (220.0 * s, h), EDGE, s);
         static LOGO: std::sync::OnceLock<Pixmap> = std::sync::OnceLock::new();
         let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
@@ -513,9 +503,7 @@ impl Page<'_> {
         self.text("Dictagram", 60.0 * s, 19.0 * s, 150.0 * s, 16.5, WHITE, true, None);
         self.text("Local dictation", 60.0 * s, 41.0 * s, 150.0 * s, 11.0, GREY, false, None);
         let p = [10.0 * s, (82.0 + 42.0 * pill) * s, 200.0 * s, 38.0 * s];
-        fill(&mut self.pix, p, 10.0 * s, [52, 140, 255, 48]);
-        sheen(&mut self.pix, p, 10.0 * s, [120, 200, 255, 120], [170, 120, 255, 30], 0.8, s);
-        fill(&mut self.pix, [p[0], p[1] + 10.0 * s, 3.0 * s, 18.0 * s], 1.5 * s, LINK);
+        fill(&mut self.pix, p, 10.0 * s, [38, 38, 38, 255]);
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
             let a = [10.0 * s, (82.0 + 42.0 * i as f32) * s, 200.0 * s, 38.0 * s];
@@ -523,7 +511,7 @@ impl Page<'_> {
             if !on && self.hover == Some(Item::Tab(t)) {
                 fill(&mut self.pix, a, 10.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
             }
-            self.icon(icon, a[0] + 10.0 * s, a[1] + 5.0 * s, if on { LINK } else { GREY });
+            self.icon(icon, a[0] + 10.0 * s, a[1] + 5.0 * s, if on { WHITE } else { GREY });
             self.text(name, a[0] + 46.0 * s, a[1] + 9.0 * s, 140.0 * s, 13.5, if on { WHITE } else { [190, 193, 204, 255] }, on, None);
             self.hits.push((a, Item::Tab(t)));
         }
@@ -538,9 +526,9 @@ impl Page<'_> {
         self.card([x, y, w, 96.0 * s], 18.0);
         let over = self.hover == Some(Item::File);
         if over {
-            fill(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [94, 176, 246, 22]);
+            fill(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, 22]);
         }
-        outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [94, 176, 246, if over { 200 } else { 80 }], 1.3 * s);
+        outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, if over { 200 } else { 80 }], 1.3 * s);
         self.text("Drop an audio file here, or click to choose", x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
         self.text("Saves .txt, .srt and timed lyrics (.lrc) next to it", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
         self.hits.push(([x, y, w, 96.0 * s], Item::File));
@@ -620,7 +608,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let mut pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
     // on acrylic the page is a tint, so the desktop shows through, blurred
     let _ = glass;
-    pix.fill(Color::from_rgba8(7, 7, 9, 255));
+    pix.fill(Color::from_rgba8(18, 18, 18, 255));
     let (pill, scroll, glow) = step(m, scroll);
     let column = (w as f32 - 260.0 * s).min(700.0 * s);
     let slide = (1.0 - ease(m.entered)) * 14.0 * s;

@@ -34,49 +34,39 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> tiny_skia::Path {
     p.finish().unwrap()
 }
 
-/// The mark: a D made of a text caret and two waves of voice.
+/// A white voice bubble on soft blue, flat like a macOS icon.
 fn draw(n: u32) -> Pixmap {
     let mut pix = Pixmap::new(n, n).unwrap();
     let ts = Transform::from_scale(n as f32 / 256.0, n as f32 / 256.0);
-    let gradient = |from: (f32, f32), to: (f32, f32), a: [u8; 4], b: [u8; 4]| {
-        let mut paint = Paint { anti_alias: true, ..Paint::default() };
-        let stop = |at, c: [u8; 4]| GradientStop::new(at, Color::from_rgba8(c[0], c[1], c[2], c[3]));
-        paint.shader = LinearGradient::new(Point::from_xy(from.0, from.1), Point::from_xy(to.0, to.1), vec![stop(0.0, a), stop(1.0, b)], SpreadMode::Pad, Transform::identity()).unwrap();
-        paint
+    let solid = |c: [u8; 4]| {
+        let mut p = Paint { anti_alias: true, ..Paint::default() };
+        p.set_color_rgba8(c[0], c[1], c[2], c[3]);
+        p
     };
-    let small = n <= 24;
-    let neon = gradient((60.0, 40.0), (200.0, 220.0), [70, 222, 255, 255], [172, 105, 255, 255]);
-    let white = gradient((0.0, 0.0), (0.0, 256.0), [255, 255, 255, 255], [222, 230, 255, 255]);
+    let mut back = solid([0, 0, 0, 255]);
+    let stop = |at, r, g, b| GradientStop::new(at, Color::from_rgba8(r, g, b, 255));
+    back.shader = LinearGradient::new(Point::from_xy(128.0, 6.0), Point::from_xy(128.0, 250.0), vec![stop(0.0, 166, 218, 249), stop(1.0, 88, 160, 230)], SpreadMode::Pad, Transform::identity()).unwrap();
     let body = rounded(6.0, 6.0, 244.0, 244.0, 68.0);
-    // tray sizes need a bright tile to be seen on a dark taskbar
-    let back = if small { gradient((30.0, 10.0), (220.0, 250.0), [44, 170, 255, 255], [120, 80, 240, 255]) } else { gradient((20.0, 0.0), (230.0, 256.0), [32, 37, 64, 255], [8, 9, 15, 255]) };
     pix.fill_path(&body, &back, FillRule::Winding, ts, None);
-    let round = |width| Stroke { width, line_cap: LineCap::Round, ..Stroke::default() };
-    let wave = |top: f32, reach: f32| {
-        let mut p = PathBuilder::new();
-        p.move_to(112.0, top);
-        p.cubic_to(reach, top, reach, 256.0 - top, 112.0, 256.0 - top);
-        p.finish().unwrap()
+    pix.stroke_path(&body, &solid([255, 255, 255, 80]), &Stroke { width: 3.0, ..Stroke::default() }, ts, None);
+    let mut tail = PathBuilder::new();
+    tail.move_to(62.0, 146.0);
+    tail.cubic_to(66.0, 178.0, 58.0, 196.0, 40.0, 210.0);
+    tail.cubic_to(70.0, 214.0, 98.0, 204.0, 116.0, 186.0);
+    tail.close();
+    let tail = tail.finish().unwrap();
+    for (dy, colour) in [(6.0, [20, 70, 130, 40]), (0.0, [255, 255, 255, 255])] {
+        let at = ts.pre_translate(0.0, dy);
+        pix.fill_path(&rounded(38.0, 46.0, 180.0, 148.0, 72.0), &solid(colour), FillRule::Winding, at, None);
+        pix.fill_path(&tail, &solid(colour), FillRule::Winding, at, None);
+    }
+    let (width, bars): (f32, &[(f32, f32)]) = if n <= 24 {
+        (24.0, &[(86.0, 46.0), (128.0, 92.0), (170.0, 46.0)])
+    } else {
+        (14.0, &[(80.0, 30.0), (104.0, 66.0), (128.0, 96.0), (152.0, 56.0), (176.0, 28.0)])
     };
-    let width = if small { 34.0 } else { 22.0 };
-    pix.fill_path(&rounded(68.0 - width / 2.0, 49.0, width, 158.0, width / 2.0), &white, FillRule::Winding, ts, None);
-    if small {
-        pix.stroke_path(&wave(62.0, 236.0), &white, &round(width), ts, None);
-        pix.fill_path(&rounded(106.0, 108.0, 40.0, 40.0, 20.0), &white, FillRule::Winding, ts, None);
-        return pix;
-    }
-    pix.stroke_path(&body, &gradient((0.0, 0.0), (256.0, 256.0), [80, 215, 255, 170], [170, 105, 255, 170]), &round(4.0), ts, None);
-    for y in [49.0, 185.0] {
-        pix.fill_path(&rounded(44.0, y, 48.0, 22.0, 11.0), &white, FillRule::Winding, ts, None);
-    }
-    for (top, reach) in [(60.0, 228.0), (96.0, 162.0)] {
-        let path = wave(top, reach);
-        let mut glow = gradient((60.0, 40.0), (200.0, 220.0), [70, 222, 255, 9], [172, 105, 255, 9]);
-        glow.anti_alias = true;
-        for extra in [34.0, 27.0, 20.0, 13.0, 6.0] {
-            pix.stroke_path(&path, &glow, &round(width + extra), ts, None);
-        }
-        pix.stroke_path(&path, &neon, &round(width), ts, None);
+    for &(x, h) in bars {
+        pix.fill_path(&rounded(x - width / 2.0, 120.0 - h / 2.0, width, h, width / 2.0), &solid([38, 64, 86, 255]), FillRule::Winding, ts, None);
     }
     pix
 }

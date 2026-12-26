@@ -32,7 +32,7 @@ pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
         let page = CreateWindowExW(0, class.as_ptr(), wide("Dictagram Settings").as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), instance, null());
         let dark = 1i32;
         DwmSetWindowAttribute(page, 20 as _, (&dark as *const i32).cast(), 4);
-        for (attribute, colour) in [(35, 0x0016_100Fu32), (36, 0x0016_100F), (34, 0x0030_221C)] {
+        for (attribute, colour) in [(35, 0x0012_1212u32), (36, 0x0012_1212), (34, 0x0026_2626)] {
             DwmSetWindowAttribute(page, attribute as _, (&colour as *const u32).cast(), 4);
         }
         let glass = false;

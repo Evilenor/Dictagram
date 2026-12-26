@@ -26,3 +26,5 @@ For English and Persian take **English, Persian** and **English, Russian, Ukrain
 
 GPL-3.0-or-later. The recognizer in `engine/` is from [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)
 (commit `39021c5`, GPL-3.0); it is built here as a Rust library only.
+
+The settings styling follows TelegramMessenger/Dictator (MIT, Copyright (c) 2026 Telegram Messenger LLP).
