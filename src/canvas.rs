@@ -494,3 +494,27 @@ pub fn stamp(pix: &mut Pixmap, png: &[u8], x: f32, y: f32, size: f32, c: Rgba) {
     let at = tiny_skia::Transform::from_row(k, 0.0, 0.0, k, x - i.width() as f32 * k / 2.0, y - i.height() as f32 * k / 2.0);
     pix.draw_pixmap(0, 0, i.as_ref(), &paint, at, None);
 }
+
+/// Telegram's paper plane (res/drawable/send_plane_24.xml, GPL), `size` wide, centred on (x, y).
+pub fn plane(pix: &mut Pixmap, x: f32, y: f32, size: f32, c: Rgba) {
+    const D: &str = "M6.232,35.046C22.115,28.147 32.706,23.599 38.006,21.401C53.136,15.126 56.28,14.036 58.329,14C58.78,13.992 59.788,14.104 60.441,14.632C60.992,15.078 61.143,15.68 61.216,16.103C61.289,16.526 61.379,17.489 61.307,18.241C60.487,26.831 56.939,47.675 55.134,57.295C54.371,61.366 52.867,62.731 51.411,62.865C48.247,63.155 45.844,60.78 42.78,58.777C37.985,55.643 35.276,53.692 30.621,50.634C25.242,47.1 28.729,45.157 31.795,41.983C32.597,41.152 46.537,28.51 46.807,27.363C46.841,27.22 46.872,26.685 46.554,26.403C46.235,26.12 45.765,26.217 45.426,26.294C44.945,26.402 37.284,31.451 22.444,41.438C20.27,42.927 18.3,43.652 16.536,43.614C14.591,43.572 10.849,42.518 8.067,41.616C4.655,40.51 2.448,39.938 2.684,38.06C2.807,37.082 3.99,36.077 6.232,35.046Z";
+    let mut path = PathBuilder::new();
+    let k = size / 59.0;
+    for command in D.split_inclusive(|ch: char| ch.is_ascii_alphabetic()).scan('Z', |last, part| {
+        let letter = part.chars().last().filter(char::is_ascii_alphabetic);
+        let numbers = part.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
+        let run = (*last, numbers);
+        *last = letter.unwrap_or(*last);
+        Some(run)
+    }) {
+        let v: Vec<f32> = command.1.split([',', ' ']).filter_map(|n| n.parse().ok()).collect();
+        let at = |i: usize| (x + (v[i] - 32.0) * k, y + (v[i + 1] - 38.5) * k);
+        match command.0 {
+            'M' if v.len() == 2 => path.move_to(at(0).0, at(0).1),
+            'C' if v.len() == 6 => path.cubic_to(at(0).0, at(0).1, at(2).0, at(2).1, at(4).0, at(4).1),
+            _ => {}
+        }
+    }
+    path.close();
+    fill_path(pix, path.finish(), c);
+}

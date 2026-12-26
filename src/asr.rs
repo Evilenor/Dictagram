@@ -373,7 +373,8 @@ impl Dictation {
         let cut = self.open.iter().chain(&self.tail).next().map_or(len, |w| (((w.start - 0.1).max(0.0) * RATE as f32) as usize).min(len));
         let rest = self.audio.split_off(cut);
         let head = std::mem::replace(&mut self.audio, rest);
-        self.take(e, &head)?;
+        let heard = self.committed.clone();
+        self.take(e, &head, heard)?;
         (self.checked_at, self.step, self.prev_ms, self.answered_ms, self.sure) = (0, 0, 0, 0, false);
         let lang = self.lang.clone();
         self.restart(e, &lang)
@@ -385,14 +386,26 @@ impl Dictation {
             return Ok(());
         }
         let head = std::mem::take(&mut self.audio);
-        self.take(e, &head)?;
+        let heard = self.heard();
+        self.take(e, &head, heard)?;
         (self.checked_at, self.step, self.prev_ms, self.answered_ms, self.sure) = (0, 0, 0, 0, false);
         let lang = self.lang.clone();
         self.restart(e, &lang)
     }
 
-    fn take(&mut self, e: &mut Engine, head: &[f32]) -> Result<(), String> {
-        let (lang, mut words) = e.sentence(head, &self.lang, self.forced)?;
+    fn heard(&self) -> Vec<Word> {
+        [&self.committed[..], &self.open[..], &self.tail[..]].concat()
+    }
+
+    /// The accurate pass over `head`, whose words the live pass showed as `heard`.
+    fn take(&mut self, e: &mut Engine, head: &[f32], heard: Vec<Word>) -> Result<(), String> {
+        // a language the live pass is already sure of is not guessed a second time
+        let (lang, mut words) = e.sentence(head, &self.lang, self.forced || self.sure)?;
+        // and a second reading must not swallow what was already on screen
+        let letters = |w: &[Word]| w.iter().flat_map(|w| w.text.chars()).filter(|c| c.is_alphanumeric()).count();
+        if letters(&words) * 10 < letters(&heard) * 7 {
+            words = heard;
+        }
         for w in &mut words {
             w.start += self.offset;
             w.end += self.offset;
@@ -446,7 +459,8 @@ impl Dictation {
     pub fn finish(mut self, e: &mut Engine) -> Result<(String, Vec<Word>), String> {
         self.session = None;
         let head = std::mem::take(&mut self.audio);
-        self.take(e, &head)?;
+        let heard = self.heard();
+        self.take(e, &head, heard)?;
         Ok((self.lang, self.done))
     }
 }

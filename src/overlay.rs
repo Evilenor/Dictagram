@@ -339,18 +339,19 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     }
     hits.push((pause, Hit::Pause));
 
-    // the finish button keeps its size; only the light round it follows the voice
+    // the send button: two soft blobs ripple round it, wider and wilder the louder the voice
     let bx = left + k(374.0);
-    for (reach, alpha) in [(13.0, 34), (7.0, 70)] {
-        disc(&mut pix, bx, mid, k(35.0 + reach * level), [34, 153, 240, alpha]);
+    for (base, grow, wave, turn, alpha) in [(37.0, 10.0, 6.0, 1.0f32, 42), (34.5, 5.0, 3.5, -1.4, 84)] {
+        let rim: Vec<(f32, f32)> = (0..90).map(|i| {
+            let a = i as f32 / 90.0 * std::f32::consts::TAU;
+            let w = 0.55 * (3.0 * a + t * 2.6 * turn).sin() + 0.3 * (5.0 * a - t * 3.7 * turn).sin() + 0.15 * (2.0 * a + t * 1.3).sin();
+            let r = k(base + grow * level + w * (0.7 + wave * level));
+            (bx + r * a.cos(), mid + r * a.sin())
+        }).collect();
+        polygon(&mut pix, &rim, [34, 153, 240, alpha]);
     }
-    disc(&mut pix, bx, mid, k(32.0), [34, 153, 240, 255]);
-    let (a, b, c) = ((bx - k(11.0), mid + k(0.5)), (bx - k(3.5), mid + k(8.0)), (bx + k(11.5), mid - k(7.5)));
-    line(&mut pix, a, b, WHITE, k(3.6));
-    line(&mut pix, b, c, WHITE, k(3.6));
-    for (x, y) in [a, b, c] {
-        disc(&mut pix, x, y, k(1.8), WHITE);
-    }
+    disc(&mut pix, bx, mid, k(32.0 + 3.0 * level), [34, 153, 240, 255]);
+    plane(&mut pix, bx - k(1.0), mid + k(0.5), k(29.0 + 3.0 * level), WHITE);
     hits.push(([bx - k(36.0), mid - k(36.0), k(72.0), k(72.0)], Hit::Send));
 
     let open = (0.2 + v.age / 0.18).min(1.0); // the panel fades in
