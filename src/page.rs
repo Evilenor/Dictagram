@@ -26,19 +26,16 @@ pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
         let dpi = GetDpiForSystem();
         let s = dpi as f32 / 96.0;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((660.0 * s) as i32);
-        let mut r = RECT { left: 0, top: 0, right: (840.0 * s) as i32, bottom: tall };
+        let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((780.0 * s) as i32);
+        let mut r = RECT { left: 0, top: 0, right: (540.0 * s) as i32, bottom: tall };
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
         let page = CreateWindowExW(0, class.as_ptr(), wide("Dictagram Settings").as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), instance, null());
         let dark = 1i32;
         DwmSetWindowAttribute(page, 20 as _, (&dark as *const i32).cast(), 4);
-        // acrylic behind the window (Windows 11); older Windows keeps a solid page
-        let backdrop = 3i32;
-        let glass = DwmSetWindowAttribute(page, 38 as _, (&backdrop as *const i32).cast(), 4) >= 0;
-        if glass {
-            let all = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-            DwmExtendFrameIntoClientArea(page, &all);
+        for (attribute, colour) in [(35, 0x000E_0A09u32), (36, 0x000E_0A09), (34, 0x0030_221C)] {
+            DwmSetWindowAttribute(page, attribute as _, (&colour as *const u32).cast(), 4);
         }
+        let glass = false;
         DragAcceptFiles(page, 1);
         (page, glass, s)
     }
@@ -378,6 +375,10 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             unsafe { SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE) };
             None
         }
+        0x0006 /* WM_ACTIVATE */ if wp & 0xffff != 0 => with(|a| {
+            a.animate();
+            None
+        }),
         WM_MOUSEWHEEL => with(|a| {
             a.wheel((wp >> 16) as u16 as i16);
             None
@@ -417,8 +418,11 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }),
         WM_TIMER if wp == 6 => with(|a| {
             a.refresh();
+            let alive = a.tab == Tab::Dictation && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == a.page;
             let done = Duration::from_millis(260);
-            if a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done) {
+            if alive {
+                unsafe { SetTimer(a.page, 6, 33, None) };
+            } else if a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done) {
                 unsafe { KillTimer(a.page, 6) };
             }
             None
