@@ -7,7 +7,7 @@ use dictagram::asr::{Dictation, Engine, Kind, RATE, join};
 use dictagram::models_dir;
 
 pub enum Cmd {
-    Start { id: u64, forced: Option<String>, mixed: bool, paragraphs: bool, phrases: Vec<String>, langs: Vec<String> },
+    Start { id: u64, forced: Option<String>, mixed: bool, paragraphs: bool, words: (Vec<String>, dictagram::asr::Rules), langs: Vec<String> },
     Audio(Vec<f32>),
     Stop(u64),
     Language(Option<String>),
@@ -81,13 +81,13 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
         let Some(cmd) = next else { return };
         let outcome: Result<(), String> = (|| {
             match cmd {
-                Cmd::Start { id, forced, mixed, paragraphs, phrases, langs } => {
+                Cmd::Start { id, forced, mixed, paragraphs, words, langs } => {
                     current = id;
                     dictation = None;
                     let e = ready(&mut engine)?;
                     e.set_paragraphs(paragraphs);
                     e.mixed = mixed;
-                    e.phrases = phrases;
+                    (e.phrases, e.rules) = words;
                     e.only = langs;
                     let d = Dictation::start(e, forced.as_deref(), &last)?;
                     show(&d, current);

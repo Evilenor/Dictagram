@@ -1,7 +1,5 @@
 //! The settings window: what it shows and what a click, a key or a dropped file does in it.
-use std::cell::Cell;
 use std::ptr::{null, null_mut};
-use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -20,7 +18,7 @@ use dictagram::models_dir;
 use crate::canvas::{self, inside};
 use crate::settings::{self, Item, Lang, State, Tab};
 use crate::sys::{self, wide};
-use crate::{After, App, TOGGLE, WM_ENGINE, after, download, jobs, point, with};
+use crate::{After, App, Menu, TOGGLE, WM_ENGINE, after, download, downloads, history, jobs, point, with};
 
 /// The window, hidden until asked for; also whether it got a glass backdrop, and its scale.
 pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
@@ -50,14 +48,13 @@ impl App {
     /// Every language the recogniser has, as the Languages page lists them.
     fn languages(&self) -> Vec<Lang> {
         let dir = models_dir();
-        let loading = self.loading.lock().unwrap();
         let keys = sys::keyboard_languages();
         let mut list = Vec::new();
         for (pack, &(file, size, _)) in download::PACKS.iter().enumerate() {
             let codes: Vec<&'static str> = file.trim_end_matches(".tzf").split('-').collect();
             for &code in &codes {
                 // two languages come in two packs: list each once, from its own pack
-                if (code == "en" && !file.starts_with("en-ru")) || (code == "bn" && file != "bn.tzf") {
+                if (code == "en" && !file.starts_with("en-ru")) || (code == "bn" && file != "bn.tzf") || (code == "fa" && file != "fa.tzf") {
                     continue;
                 }
                 let others: Vec<&str> = codes.iter().filter(|c| **c != code).map(|c| language_name(c)).collect();
@@ -72,11 +69,7 @@ impl App {
                         1 | 2 => others.join(" and "),
                         n => format!("{n} others"),
                     },
-                    state: match loading.get(file) {
-                        Some(&p) => State::Loading(p),
-                        None if dir.join(file).exists() => State::Installed,
-                        None => State::Missing,
-                    },
+                    state: self.state_of(&dir, file),
                     suggested: code == "en" || keys.contains(&code),
                     selected: self.cfg.lang == code,
                 });
@@ -85,6 +78,52 @@ impl App {
         let rank = |l: &Lang| if l.code == "en" { 50 } else { keys.iter().position(|k| *k == l.code).unwrap_or(99) };
         list.sort_by_key(|l| (rank(l), l.name));
         list
+    }
+
+    fn state_of(&self, dir: &std::path::Path, file: &str) -> State {
+        if let Some(t) = self.board.lock().unwrap().get(file) {
+            return match &t.phase {
+                downloads::Phase::Failed(e) => State::Failed(e.clone()),
+                phase => State::Loading {
+                    done: t.done,
+                    total: t.total,
+                    speed: t.speed,
+                    core: t.core,
+                    waiting: match phase {
+                        downloads::Phase::Waiting(s) => Some(*s),
+                        _ => None,
+                    },
+                    queued: *phase == downloads::Phase::Queued,
+                },
+            };
+        }
+        if dir.join(file).exists() {
+            return State::Installed;
+        }
+        match download::partial(dir, file) {
+            0 => State::Missing,
+            n => State::Partial(n),
+        }
+    }
+
+    /// Every model file, for the Models page.
+    fn packs(&self) -> Vec<settings::Pack> {
+        let dir = models_dir();
+        download::PACKS.iter().enumerate().map(|(pack, &(file, bytes, _))| {
+            let names: Vec<&str> = file.trim_end_matches(".tzf").split('-').map(language_name).collect();
+            let title = match names.len() {
+                1..=4 => names.join(" + "),
+                n => format!("{} + {} more", names[..3].join(", "), n - 3),
+            };
+            settings::Pack { pack, file, title, bytes, state: self.state_of(&dir, file) }
+        }).collect()
+    }
+
+    fn space(&self) -> String {
+        let dir = models_dir();
+        let used: u64 = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        let free = download::free_space(&dir).unwrap_or(0);
+        format!("Models use {} MB  \u{b7}  {:.1} GB free on this drive", used / 1_000_000, free as f64 / 1e9)
     }
 
     fn model(&self) -> settings::Model {
@@ -99,6 +138,13 @@ impl App {
             enter: self.cfg.enter,
             autostart: self.cfg.autostart,
             languages: if self.tab == Tab::Languages { self.languages() } else { Vec::new() },
+            mic: if self.cfg.mic.is_empty() { "Windows default".into() } else { self.cfg.mic.clone() },
+            silence: crate::silence_name(self.cfg.auto_stop),
+            packs: if self.tab == Tab::Models { self.packs() } else { Vec::new() },
+            folder: models_dir().display().to_string(),
+            space: if self.tab == Tab::Models { self.space() } else { String::new() },
+            keep_history: self.cfg.history,
+            history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone())).collect() } else { Vec::new() },
             query: self.query.clone(),
             status: self.status.clone(),
             hover: self.page_hover,
@@ -164,6 +210,7 @@ impl App {
             Item::Paragraphs => self.cfg.paragraphs = !self.cfg.paragraphs,
             Item::Paste => self.cfg.paste = !self.cfg.paste,
             Item::Enter => self.cfg.enter = !self.cfg.enter,
+            Item::KeepHistory => self.cfg.history = !self.cfg.history,
             Item::Autostart => {
                 self.cfg.autostart = !self.cfg.autostart;
                 sys::set_autostart(self.cfg.autostart);
@@ -183,12 +230,17 @@ impl App {
                 self.capturing = true;
                 unsafe { UnregisterHotKey(self.main, TOGGLE) };
             }
-            Item::Language => {
+            Item::Language | Item::Mic | Item::Silence => {
                 let mut at = POINT { x: 0, y: 0 };
                 unsafe { GetCursorPos(&mut at) };
-                self.open_menu(false, at.x, at.y);
+                let menu = match item {
+                    Item::Mic => Menu::Mic,
+                    Item::Silence => Menu::Silence,
+                    _ => Menu::Language,
+                };
+                self.open_menu(menu, at.x, at.y);
             }
-            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart => self.toggle(item),
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory => self.toggle(item),
             Item::Tab(t) => {
                 (self.tab, self.scroll, self.entered) = (t, 0.0, Instant::now());
                 self.query.clear();
@@ -211,15 +263,37 @@ impl App {
                 }
             }
             Item::File => return Some(After::OpenFile),
-            Item::Words => {
-                let file = sys::data_dir().join("words.txt");
-                if !file.exists() {
-                    let _ = std::fs::write(&file, "");
-                }
-                let path = wide(&file.to_string_lossy());
-                unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), path.as_ptr(), null(), null(), SW_SHOWNORMAL) };
-            }
+            Item::Words => open(&sys::words_file()),
             Item::Download(i) => self.download(i),
+            Item::Pause(i) => downloads::pause(&self.board, download::PACKS[i].0),
+            Item::Discard(i) => downloads::cancel(&self.board, download::PACKS[i].0),
+            Item::CopyLink(i) => {
+                let dir = models_dir();
+                let mut links: Vec<String> = download::BASE.iter().filter(|f| !dir.join(f.0).exists()).map(|f| download::link(f.0)).collect();
+                links.push(download::link(download::PACKS[i].0));
+                if sys::deliver(self.main, &links.join("\r\n"), false, false) {
+                    self.status = format!("Copied {} link(s). Download, then use Import a file.", links.len());
+                }
+            }
+            Item::ModelsOpen => {
+                let dir = models_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                open(&dir);
+            }
+            Item::ModelsMove => return Some(After::ChooseFolder),
+            Item::Import => return Some(After::Import),
+            Item::Row(_) => {}
+            Item::Entry(i) => {
+                if let Some(e) = self.history.iter().rev().nth(i)
+                    && sys::deliver(self.main, &e.text, false, false)
+                {
+                    self.status = "Copied to the clipboard.".into();
+                }
+            }
+            Item::ClearHistory => {
+                self.history.clear();
+                history::save(&self.history);
+            }
             Item::Remove(i) => {
                 let file = download::PACKS[i].0;
                 if let Err(e) = std::fs::remove_file(models_dir().join(file)) {
@@ -237,30 +311,18 @@ impl App {
     }
 
     fn download(&mut self, i: usize) {
+        let (shared, hwnd) = (self.shared.clone(), self.main as isize);
+        let post = move || unsafe {
+            PostMessageW(hwnd as HWND, WM_ENGINE, 0, 0);
+        };
         let pack = download::PACKS[i];
-        if self.loading.lock().unwrap().insert(pack.0, 0).is_some() {
-            return;
-        }
-        let (loading, shared, hwnd) = (self.loading.clone(), self.shared.clone(), self.main as isize);
-        std::thread::spawn(move || {
-            static ONE: Mutex<()> = Mutex::new(());
-            let _turn = ONE.lock();
-            let post = || unsafe { PostMessageW(hwnd as HWND, WM_ENGINE, 0, 0) };
-            let dir = models_dir();
-            let last = Cell::new(u32::MAX);
-            let result = download::BASE.iter().chain([&pack]).try_for_each(|&file| {
-                download::fetch(&dir, file, &|pc| {
-                    if file.0 == pack.0 && last.replace(pc) != pc {
-                        loading.lock().unwrap().insert(pack.0, pc);
-                        post();
-                    }
-                })
-            });
-            loading.lock().unwrap().remove(pack.0);
-            if let Err(e) = result {
-                shared.lock().unwrap().error = format!("Download failed: {e}");
+        downloads::start(&self.board, pack, post, move |result| {
+            let what = pack.0.trim_end_matches(".tzf").split('-').map(language_name).collect::<Vec<_>>().join(", ");
+            match result {
+                Ok(()) => shared.lock().unwrap().notice = Some(format!("{what} is ready.")),
+                Err(e) if e != download::STOPPED => shared.lock().unwrap().notice = Some(format!("Download stopped: {e}")),
+                Err(_) => {}
             }
-            post();
         });
     }
 
@@ -287,6 +349,11 @@ impl App {
         self.register();
         self.refresh();
     }
+}
+
+fn open(path: &std::path::Path) {
+    let p = wide(&path.to_string_lossy());
+    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), p.as_ptr(), null(), null(), SW_SHOWNORMAL) };
 }
 
 pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

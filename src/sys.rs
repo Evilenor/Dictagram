@@ -24,6 +24,12 @@ pub struct Config {
     pub paste: bool,
     pub enter: bool,
     pub autostart: bool,
+    /// Seconds of silence that end hands-free dictation; 0 keeps listening.
+    pub auto_stop: u32,
+    /// Microphone by name; empty: the Windows default.
+    pub mic: String,
+    /// Keep dictated text on this PC, so none is lost.
+    pub history: bool,
 }
 
 pub fn data_dir() -> PathBuf {
@@ -35,7 +41,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     pub fn load() -> Config {
         // Ctrl+Shift+Space
-        let mut c = Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false };
+        let mut c = Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false, auto_stop: 0, mic: String::new(), history: true };
         for line in std::fs::read_to_string(data_dir().join("settings.txt")).unwrap_or_default().lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k {
@@ -47,6 +53,9 @@ impl Config {
                 "paste" => c.paste = v == "true",
                 "enter" => c.enter = v == "true",
                 "autostart" => c.autostart = v == "true",
+                "auto_stop" => c.auto_stop = v.parse().unwrap_or(0),
+                "mic" => c.mic = v.to_string(),
+                "history" => c.history = v == "true",
                 _ => {}
             }
         }
@@ -54,7 +63,7 @@ impl Config {
     }
 
     pub fn save(&self) {
-        let text = format!("mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\n", self.mods, self.vk, self.lang, self.mixed, self.paragraphs, self.paste, self.enter, self.autostart);
+        let text = format!("mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_stop={}\nmic={}\nhistory={}\n", self.mods, self.vk, self.lang, self.mixed, self.paragraphs, self.paste, self.enter, self.autostart, self.auto_stop, self.mic, self.history);
         let _ = std::fs::write(data_dir().join("settings.txt"), text);
     }
 
@@ -76,9 +85,36 @@ impl Config {
     }
 }
 
-/// Custom names and jargon, one per line, in words.txt.
-pub fn phrases() -> Vec<String> {
-    std::fs::read_to_string(data_dir().join("words.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+const WORDS_HELP: &str = "# Dictagram: my words
+# One name or term per line: recognition leans toward it (Evilenor, Dictagram, ...).
+# Or  heard = written  : whenever the left side comes out, the right side is written instead.
+# Lines starting with # are ignored. Saved changes apply to the next dictation.
+#
+# Examples (remove the # to use them):
+# پرزنتیشن = presentation
+# آپدیت = update
+# گیت هاب = GitHub
+";
+
+pub fn words_file() -> PathBuf {
+    let f = data_dir().join("words.txt");
+    if !f.exists() {
+        let _ = std::fs::write(&f, WORDS_HELP.replace('\n', "\r\n"));
+    }
+    f
+}
+
+/// Custom names and jargon, and "heard = written" pairs, from words.txt.
+pub fn phrases() -> (Vec<String>, dictagram::asr::Rules) {
+    let text = std::fs::read_to_string(data_dir().join("words.txt")).unwrap_or_default();
+    let (mut words, mut rules) = (Vec::new(), Vec::new());
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        match line.split_once('=') {
+            Some((heard, written)) => rules.extend(dictagram::asr::rule(heard, written)),
+            None => words.push(line.to_string()),
+        }
+    }
+    (words, rules)
 }
 
 fn set_clipboard_once(owner: HWND, text: &str) -> bool {
@@ -291,7 +327,6 @@ pub fn installed() -> Vec<String> {
         .flatten()
         .flatten()
         .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".tzf")?.to_string()))
-        .filter(|n| n != "en-fa")
         .flat_map(|n| n.split('-').map(String::from).collect::<Vec<_>>())
         .collect();
     all.sort();

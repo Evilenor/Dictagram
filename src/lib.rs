@@ -4,10 +4,20 @@ pub mod wav;
 
 use std::path::{Path, PathBuf};
 
-/// models/ next to the program (portable), else %LOCALAPPDATA%\Dictagram\models.
+/// Where the folder the user chose for the models is written down.
+pub fn models_choice() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Dictagram").join("models_path.txt")
+}
+
+/// DICTAGRAM_MODELS, else the folder chosen in Settings, else models/ next to the program
+/// (portable), else %LOCALAPPDATA%\Dictagram\models.
 pub fn models_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("DICTAGRAM_MODELS") {
         return d.into();
+    }
+    let chosen = std::fs::read_to_string(models_choice()).ok().map(|t| PathBuf::from(t.trim()));
+    if let Some(d) = chosen.filter(|d| d.is_dir()) {
+        return d;
     }
     let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("models")));
     if let Some(d) = beside.filter(|d| d.is_dir()) {
@@ -31,7 +41,7 @@ pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, s
         if !step(a as f32 / audio.len() as f32, &words) {
             return Err("stopped".into());
         }
-        let (now, mut found) = e.sentence(&audio[a..b], &lang, forced.is_some())?;
+        let (now, mut found) = e.sentence(&audio[a..b], &lang, forced.is_some(), false)?;
         lang = now;
         let offset = a as f32 / asr::RATE as f32;
         for w in &mut found {

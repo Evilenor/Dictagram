@@ -1,16 +1,24 @@
-//! Downloads the official model files (pinned commit) with resume, checks each against its git
-//! object id, and unzips it. Uses the Windows HTTP stack, so the system proxy is honoured.
+//! Downloads the official model files with resume, checks each against its git object id, and
+//! unzips it. Two sources, patient retries, and files fetched by hand can be brought in. Uses the
+//! Windows HTTP stack, so the system proxy is honoured.
 use std::io::Write;
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::Duration;
 
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA1_ALG_HANDLE, BCryptHash};
+use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
 use crate::sys::wide;
 
-const HOST: &str = "raw.githubusercontent.com";
-const ROOT: &str = "/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models/";
+/// The same files in two official places: the engine author's repository (pinned commit) and
+/// Telegram's page on Hugging Face.
+const SOURCES: [(&str, &str); 2] = [
+    ("raw.githubusercontent.com", "/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models/"),
+    ("huggingface.co", "/TelegramMessenger/TinyASR/resolve/main/models/"),
+];
 
 /// (file, size of the .gz, git blob id of the .gz)
 pub type Pack = (&'static str, u32, &'static str);
@@ -23,10 +31,11 @@ pub const BASE: [Pack; 3] = [
 ];
 
 /// The languages people here ask for first, then the rest.
-pub const PACKS: [Pack; 37] = [
+pub const PACKS: [Pack; 38] = [
     ("en-ru-uk.tzf", 33400935, "b3c9fc7d8f0270eaeae847dfb85d43e81450308f"),
     ("tr-az.tzf", 31313514, "1aaa2c366bd33dc6d269f126d5704a2b4aecc2c7"),
     ("fa.tzf", 35815700, "548616f1c77cf1bc24e23b851b1d4f83310f2871"),
+    ("en-fa.tzf", 30111631, "7e05ada18689b74815f301c02157c898bbd855a5"),
     ("ar.tzf", 31288207, "e5b5af55e1ffcb6a8810ac80c3f84070c519e02d"),
     ("fr-de.tzf", 32274593, "12ade73014b8d33d2b7b12fa23b8e8fd5e9180e0"),
     ("en-es-it-pt.tzf", 32201841, "fa7fd4dd5521159511303a93b307cef17dfbd7b7"),
@@ -74,15 +83,51 @@ fn handle(h: *mut core::ffi::c_void) -> Result<Handle, String> {
     if h.is_null() { Err(format!("network error: {}", std::io::Error::last_os_error())) } else { Ok(Handle(h)) }
 }
 
+pub const STOPPED: &str = "stopped";
+
+pub enum News {
+    /// Bytes of this file already on disk.
+    Have(u64),
+    /// Nothing is coming; trying again in this many seconds.
+    Waiting(u64),
+}
+
+/// Where a file can be fetched by hand, for a browser or a download manager.
+pub fn link(name: &str) -> String {
+    let (host, root) = SOURCES[0];
+    format!("https://{host}{root}{name}.gz")
+}
+
+fn part_of(dir: &Path, name: &str) -> std::path::PathBuf {
+    dir.join(format!("{name}.gz.part"))
+}
+
+/// Bytes of a half-finished download.
+pub fn partial(dir: &Path, name: &str) -> u64 {
+    std::fs::metadata(part_of(dir, name)).map_or(0, |m| m.len())
+}
+
+pub fn discard(dir: &Path, name: &str) {
+    let _ = std::fs::remove_file(part_of(dir, name));
+}
+
+/// Free bytes on the drive that holds `dir`.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    let there = dir.ancestors().find(|d| d.is_dir())?;
+    let mut free = 0u64;
+    let ok = unsafe { GetDiskFreeSpaceExW(wide(&there.to_string_lossy()).as_ptr(), &mut free, null_mut(), null_mut()) };
+    (ok != 0).then_some(free)
+}
+
 /// Appends what the server still has to `part`.
-fn pull(name: &str, size: u32, part: &Path, progress: &dyn Fn(u32)) -> Result<(), String> {
+fn pull((host, root): (&str, &str), name: &str, part: &Path, stop: &AtomicBool, report: &dyn Fn(News)) -> Result<(), String> {
     let have = std::fs::metadata(part).map_or(0, |m| m.len());
     let fail = || format!("network error: {}", std::io::Error::last_os_error());
     unsafe {
         let session = handle(WinHttpOpen(wide("Dictagram").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
         WinHttpSetTimeouts(session.0, 20_000, 20_000, 30_000, 30_000);
-        let connect = handle(WinHttpConnect(session.0, wide(HOST).as_ptr(), 443, 0))?;
-        let path = wide(&format!("{ROOT}{name}.gz"));
+        let connect = handle(WinHttpConnect(session.0, wide(host).as_ptr(), 443, 0))?;
+        let path = wide(&format!("{root}{name}.gz"));
         let request = handle(WinHttpOpenRequest(connect.0, wide("GET").as_ptr(), path.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE))?;
         let range = wide(&format!("Range: bytes={have}-"));
         let (headers, len) = if have > 0 { (range.as_ptr(), (range.len() - 1) as u32) } else { (null(), 0) };
@@ -94,11 +139,18 @@ fn pull(name: &str, size: u32, part: &Path, progress: &dyn Fn(u32)) -> Result<()
         let mut done = match status {
             206 => have,
             200 => 0,
+            416 => {
+                let _ = std::fs::remove_file(part);
+                return Err("the half-finished file was unusable, starting again".into());
+            }
             s => return Err(format!("server answered {s}")),
         };
         let mut file = std::fs::OpenOptions::new().create(true).write(true).append(done > 0).truncate(done == 0).open(part).map_err(|e| e.to_string())?;
-        let mut buf = vec![0u8; 64 * 1024];
+        let mut buf = vec![0u8; 16 * 1024];
         loop {
+            if stop.load(Relaxed) {
+                return Err(STOPPED.into());
+            }
             let mut read = 0u32;
             if WinHttpReadData(request.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read) == 0 {
                 return Err(fail());
@@ -108,7 +160,7 @@ fn pull(name: &str, size: u32, part: &Path, progress: &dyn Fn(u32)) -> Result<()
             }
             file.write_all(&buf[..read as usize]).map_err(|e| e.to_string())?;
             done += read as u64;
-            progress((done * 100 / size as u64).min(99) as u32);
+            report(News::Have(done));
         }
     }
 }
@@ -142,25 +194,55 @@ fn gunzip(d: &[u8]) -> Result<Vec<u8>, String> {
     miniz_oxide::inflate::decompress_to_vec(d.get(at..d.len() - 8).ok_or_else(bad)?).map_err(|_| bad())
 }
 
-pub fn fetch(dir: &Path, pack: Pack, progress: &dyn Fn(u32)) -> Result<(), String> {
+/// Written beside and renamed into place, so a half-written model is never taken for a whole one.
+fn place(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
+    let new = dir.join(format!("{name}.new"));
+    std::fs::write(&new, data).and_then(|_| std::fs::rename(&new, dir.join(name))).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("could not save {name}: {e}")
+    })
+}
+
+/// Fetches one file, carrying on where an earlier try stopped. Gives up only after about four
+/// minutes in which nothing at all arrives.
+pub fn fetch(dir: &Path, pack: Pack, stop: &AtomicBool, report: &dyn Fn(News)) -> Result<(), String> {
     let (name, size, id) = pack;
     if dir.join(name).exists() {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let part = dir.join(format!("{name}.gz.part"));
-    let length = || std::fs::metadata(&part).map_or(0, |m| m.len());
-    let mut stalls = 0;
+    if free_space(dir).is_some_and(|free| free < size as u64 * 3) {
+        return Err("not enough free space on this drive".into());
+    }
+    let part = part_of(dir, name);
+    let length = || partial(dir, name);
+    let (mut failures, mut source) = (0u32, 0usize);
     while length() < size as u64 {
         let before = length();
-        let result = pull(name, size, &part, progress);
-        // a server that keeps answering without sending anything must not loop for ever
-        stalls = if length() > before { 0 } else { stalls + 1 };
-        if stalls >= 5 {
+        let result = pull(SOURCES[source], name, &part, stop, report);
+        if stop.load(Relaxed) {
+            return Err(STOPPED.into());
+        }
+        if length() > before {
+            failures = 0;
+        } else {
+            failures += 1;
+            source = (source + 1) % SOURCES.len();
+        }
+        if length() >= size as u64 {
+            break;
+        }
+        if failures >= 12 {
             return Err(result.err().unwrap_or_else(|| "the download stopped".into()));
         }
-        if result.is_err() {
-            std::thread::sleep(std::time::Duration::from_secs(2));
+        for left in (1..=(1u64 << failures.min(5)).min(30)).rev() {
+            report(News::Waiting(left));
+            for _ in 0..10 {
+                if stop.load(Relaxed) {
+                    return Err(STOPPED.into());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     }
     let data = std::fs::read(&part).map_err(|e| e.to_string())?;
@@ -168,7 +250,27 @@ pub fn fetch(dir: &Path, pack: Pack, progress: &dyn Fn(u32)) -> Result<(), Strin
         let _ = std::fs::remove_file(&part);
         return Err("checksum does not match, try again".into());
     }
-    std::fs::write(dir.join(name), gunzip(&data)?).map_err(|e| e.to_string())?;
+    place(dir, name, &gunzip(&data)?)?;
     let _ = std::fs::remove_file(&part);
     Ok(())
+}
+
+/// Takes in a model file fetched some other way (.gz as published, or already unzipped).
+pub fn import(dir: &Path, path: &Path) -> Result<&'static str, String> {
+    const UNKNOWN: &str = "not one of the model files, or the download is incomplete";
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let file = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut known = BASE.iter().chain(PACKS.iter());
+    if data.starts_with(&[0x1f, 0x8b]) {
+        let id = blob_id(&data);
+        let pack = known.find(|p| p.2 == id).ok_or(UNKNOWN)?;
+        place(dir, pack.0, &gunzip(&data)?)?;
+        discard(dir, pack.0);
+        return Ok(pack.0);
+    }
+    let pack = known.find(|p| p.0 == file && p.0.ends_with(".tzf") && data.starts_with(b"TZF")).ok_or(UNKNOWN)?;
+    place(dir, pack.0, &data)?;
+    discard(dir, pack.0);
+    Ok(pack.0)
 }

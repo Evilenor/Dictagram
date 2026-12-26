@@ -102,9 +102,14 @@ pub fn render(dir: &Path) {
         shortcut: "Right Ctrl / Ctrl + Shift + Space".into(), language: "Automatic".into(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
-            lang("ar", State::Loading(42), false, true), lang("de", State::Missing, false, false), lang("zh", State::Missing, false, false),
+            lang("ar", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }, false, true), lang("de", State::Missing, false, false), lang("zh", State::Missing, false, false),
         ],
         query: String::new(), status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
+        mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
+        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true,
+        history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into()), ("12-27 13:58".into(), fa.into())],
+        packs: [("fa.tzf", "Persian", State::Installed), ("tr-az.tzf", "Turkish + Azerbaijani", State::Installed), ("ar.tzf", "Arabic", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }), ("fr-de.tzf", "French + German", State::Partial(9_000_000)), ("ja.tzf", "Japanese", State::Failed("network error: the connection was reset".into())), ("zh.tzf", "Chinese", State::Missing)]
+            .into_iter().enumerate().map(|(pack, (file, title, state))| settings::Pack { pack, file, title: title.into(), bytes: 31_300_000, state }).collect(),
     };
     let page = |name: &str, model: &settings::Model, p: &mut Painter, scroll: f32| {
         let _ = settings::draw(p, model, 1260, 990, 1.5, scroll, false).0.save_png(dir.join(name));
@@ -115,4 +120,9 @@ pub fn render(dir: &Path) {
     model.tab = Tab::Files;
     model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new() });
     page("files.png", &model, &mut p, 0.0);
+    model.tab = Tab::Models;
+    model.hover = Some(settings::Item::Row(0));
+    page("models.png", &model, &mut p, 0.0);
+    model.tab = Tab::History;
+    page("history.png", &model, &mut p, 0.0);
 }

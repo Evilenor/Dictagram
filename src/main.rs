@@ -4,6 +4,9 @@
 mod audio;
 mod canvas;
 mod download;
+mod downloads;
+mod folders;
+mod history;
 mod jobs;
 mod glow;
 mod overlay;
@@ -55,6 +58,19 @@ static TASKBAR: AtomicU32 = AtomicU32::new(0);
 /// Work that runs a message loop of its own, so it happens outside the borrow of the app.
 enum After {
     OpenFile,
+    Import,
+    ChooseFolder,
+}
+
+/// Which list the floating menu shows.
+#[derive(Clone, Copy)]
+enum Menu { Tray, Language, Mic, Silence }
+
+/// Choices for "stop after silence", in seconds; 0 never stops.
+const SILENCE: [u32; 5] = [0, 3, 5, 10, 20];
+
+fn silence_name(seconds: u32) -> String {
+    if seconds == 0 { "Off".into() } else { format!("After {seconds} seconds") }
 }
 
 struct App {
@@ -129,7 +145,10 @@ struct App {
     flip: Option<(Item, Instant)>,
     entered: Instant,
     query: String,
-    loading: Arc<Mutex<HashMap<&'static str, u32>>>,
+    board: downloads::Board,
+    history: Vec<history::Entry>,
+    /// When something was last heard, and how long the text was then (for stop after silence).
+    heard_at: (Instant, usize),
 }
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
@@ -190,9 +209,10 @@ impl App {
             s.lang.clear();
             (s.sure, s.polishing, s.words_of) = (false, false, self.utterance);
         }
-        let _ = self.tx.send(Cmd::Start { id: self.utterance, forced: self.forced(), mixed: self.cfg.mixed, paragraphs: self.cfg.paragraphs, phrases: sys::phrases(), langs: sys::languages() });
+        let _ = self.tx.send(Cmd::Start { id: self.utterance, forced: self.forced(), mixed: self.cfg.mixed, paragraphs: self.cfg.paragraphs, words: sys::phrases(), langs: sys::languages() });
         self.message.clear();
-        match audio::start(self.tx.clone()) {
+        self.heard_at = (Instant::now(), 0);
+        match audio::start(self.tx.clone(), &self.cfg.mic) {
             Ok(m) => self.mic = Some(m),
             Err(e) => self.message = e,
         }
@@ -309,6 +329,20 @@ impl App {
         self.paint();
     }
 
+    /// Hands-free ends by itself once nothing new has been heard for the chosen time.
+    fn auto_stop(&mut self) {
+        if self.cfg.auto_stop == 0 || !self.latched || self.finishing || self.mic.is_none() || paused(&self.mic) {
+            self.heard_at.0 = Instant::now();
+            return;
+        }
+        let length: usize = self.shared.lock().unwrap().words.iter().map(|w| w.0.len()).sum();
+        if length != self.heard_at.1 || f32::from_bits(audio::LEVEL.load(Ordering::Relaxed)) > 0.25 {
+            self.heard_at = (Instant::now(), length);
+        } else if self.heard_at.0.elapsed() >= Duration::from_secs(self.cfg.auto_stop as u64) {
+            self.finish();
+        }
+    }
+
     fn cancel(&mut self) {
         if let Some(m) = &self.mic { m.paused.store(true, Ordering::Relaxed); }
         self.mic = None;
@@ -405,6 +439,9 @@ impl App {
 
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
     fn deliver(&mut self, target: HWND, text: &str) {
+        if self.cfg.history {
+            history::add(&mut self.history, text);
+        }
         unsafe {
             if !target.is_null() && IsWindow(target) != 0 && GetForegroundWindow() != target {
                 SetForegroundWindow(target);
@@ -477,8 +514,20 @@ impl App {
         self.refresh();
     }
 
-    fn entries(&self, tray: bool) -> Vec<popup::Entry> {
+    fn entries(&self, kind: Menu) -> Vec<popup::Entry> {
         let mut list = Vec::new();
+        match kind {
+            Menu::Mic => {
+                list.push(popup::entry(200, "Windows default", self.cfg.mic.is_empty()));
+                for (i, name) in audio::devices().iter().enumerate() {
+                    list.push(popup::entry(201 + i as u32, name, *name == self.cfg.mic));
+                }
+                return list;
+            }
+            Menu::Silence => return SILENCE.iter().enumerate().map(|(i, &s)| popup::entry(300 + i as u32, &silence_name(s), s == self.cfg.auto_stop)).collect(),
+            _ => {}
+        }
+        let tray = matches!(kind, Menu::Tray);
         if tray {
             list.extend([popup::entry(1, "Start dictation", false), popup::entry(2, "Transcribe audio file\u{2026}", false), popup::separator()]);
         }
@@ -503,9 +552,9 @@ impl App {
     }
 
     /// Opens the menu with its lower left corner at (x, bottom), in screen pixels.
-    fn open_menu(&mut self, tray: bool, x: i32, bottom: i32) {
+    fn open_menu(&mut self, kind: Menu, x: i32, bottom: i32) {
         self.close_menu();
-        self.menu = self.entries(tray);
+        self.menu = self.entries(kind);
         (self.menu_at, self.hover) = ((x, bottom), usize::MAX);
         self.menu_s = scale_of(unsafe { MonitorFromPoint(POINT { x, y: bottom }, MONITOR_DEFAULTTONEAREST) });
         // a first pass finds where it will be, so the picture behind it can be taken
@@ -591,6 +640,16 @@ impl App {
                 self.show_page();
             }
             100 => self.set_language(String::new()),
+            200..300 => {
+                self.cfg.mic = if id == 200 { String::new() } else { audio::devices().get(id as usize - 201).cloned().unwrap_or_default() };
+                self.cfg.save();
+                self.refresh();
+            }
+            300..400 => {
+                self.cfg.auto_stop = SILENCE.get(id as usize - 300).copied().unwrap_or(0);
+                self.cfg.save();
+                self.refresh();
+            }
             n => {
                 if let Some(code) = sys::languages().get((n - 101) as usize) {
                     self.set_language(code.clone());
@@ -616,7 +675,7 @@ impl App {
                     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
                     unsafe { GetWindowRect(self.main, &mut r) };
                     let edge = |v: f32| (v * self.ps) as i32;
-                    self.open_menu(false, r.left + pill[0] as i32 - edge(16.0), r.top + pill[1] as i32 + edge(10.0));
+                    self.open_menu(Menu::Language, r.left + pill[0] as i32 - edge(16.0), r.top + pill[1] as i32 + edge(10.0));
                 }
             }
             Hit::Copy => {
@@ -683,8 +742,11 @@ fn add_tray(hwnd: HWND) {
     unsafe { Shell_NotifyIconW(NIM_ADD, &tray) };
 }
 
-fn pick_file(owner: HWND) -> Option<PathBuf> {
-    let filter = wide("Audio\0*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus;*.mp4\0All files\0*.*\0");
+const AUDIO: &str = "Audio\0*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus;*.mp4\0All files\0*.*\0";
+const MODELS: &str = "Model files\0*.gz;*.tzf\0All files\0*.*\0";
+
+fn pick_file(owner: HWND, filter: &str) -> Option<PathBuf> {
+    let filter = wide(filter);
     let mut buf = [0u16; 1024];
     let mut o: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     o.lStructSize = size_of::<OPENFILENAMEW>() as u32;
@@ -700,20 +762,63 @@ fn pick_file(owner: HWND) -> Option<PathBuf> {
     Some(String::from_utf16_lossy(&buf[..len]).into())
 }
 
+/// Dialogs run their own message loop, so the app is not borrowed while one is open.
 fn after(what: After) {
+    let mut owner = null_mut();
+    with(|a| {
+        owner = a.page;
+        None
+    });
     match what {
         After::OpenFile => {
-            let mut owner = null_mut();
-            with(|a| {
-                owner = a.page;
-                None
-            });
-            if let Some(p) = pick_file(owner) {
+            if let Some(p) = pick_file(owner, AUDIO) {
                 with(|a| {
                     a.transcribe(p);
                     None
                 });
             }
+        }
+        After::Import => {
+            if let Some(p) = pick_file(owner, MODELS) {
+                let result = download::import(&dictagram::models_dir(), &p);
+                with(|a| {
+                    a.status = match result {
+                        Ok(name) => format!("{name} imported."),
+                        Err(e) => e,
+                    };
+                    a.refresh();
+                    None
+                });
+            }
+        }
+        After::ChooseFolder => {
+            let mut busy = false;
+            with(|a| {
+                busy = a.board.lock().unwrap().values().any(|t| !matches!(t.phase, downloads::Phase::Failed(_)));
+                if busy {
+                    a.status = "Pause or finish the downloads first.".into();
+                    a.refresh();
+                }
+                None
+            });
+            if busy {
+                return;
+            }
+            let Some(to) = folders::choose(owner) else { return };
+            with(|a| {
+                a.status = "Moving the models\u{2026}".into();
+                a.refresh();
+                let (shared, hwnd, to) = (a.shared.clone(), a.main as isize, to.clone());
+                std::thread::spawn(move || {
+                    let message = match folders::relocate(&to) {
+                        Ok(dir) => format!("Models are now in {}", dir.display()),
+                        Err(e) => format!("Could not move the models: {e}"),
+                    };
+                    shared.lock().unwrap().notice = Some(message);
+                    unsafe { PostMessageW(hwnd as HWND, WM_ENGINE, 0, 0) };
+                });
+                None
+            });
         }
     }
 }
@@ -745,6 +850,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             match wp {
                 1 if a.visible => {
                     a.follow();
+                    a.auto_stop();
                     a.paint();
                 }
                 2 => a.hide(),
@@ -769,7 +875,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_TRAY if lp as u32 == WM_RBUTTONUP => with(|a| {
             let mut at = POINT { x: 0, y: 0 };
             unsafe { GetCursorPos(&mut at) };
-            a.open_menu(true, at.x, at.y + (14.0 * a.s) as i32);
+            a.open_menu(Menu::Tray, at.x, at.y + (14.0 * a.s) as i32);
             None
         }),
         WM_TRAY if lp as u32 == WM_LBUTTONUP => with(|a| {
@@ -810,7 +916,8 @@ fn fetch_pack(name: &str) -> Result<(), String> {
     let file = format!("{name}.tzf");
     let pack = *download::PACKS.iter().find(|p| p.0 == file).ok_or("unknown language pack")?;
     let dir = dictagram::models_dir();
-    download::BASE.iter().chain([&pack]).try_for_each(|&f| download::fetch(&dir, f, &|_| {}))
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    download::BASE.iter().chain([&pack]).try_for_each(|&f| download::fetch(&dir, f, &stop, &|_| {}))
 }
 
 fn main() {
@@ -874,7 +981,7 @@ fn main() {
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false,
             menu: Vec::new(), menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
-            query: String::new(), loading: Default::default(),
+            query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
         };
         app.register();
         if sys::installed().is_empty() {

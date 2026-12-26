@@ -1,6 +1,7 @@
 //! Models, language detection, live text and the accurate pass. No network, nothing written to disk.
-//! Speech is handled one sentence at a time: each gets its own language, and a second "ear"
-//! re-listens to the stretches the first language could not write (mixed Persian + English).
+//! Speech is handled one sentence at a time, each with its own language. Where you speak a language
+//! not written in Latin letters (Persian), its model also tells languages apart: it writes that
+//! language in its own script and English in Latin letters, far surer than guessing by ear.
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -12,6 +13,8 @@ pub const RATE: usize = 16_000;
 /// tinylid answers at these amounts of speech (ms) and after pauses, as Telegram's dictation does.
 const STEPS: [usize; 4] = [1000, 2000, 5000, 10000];
 const SWITCH: f32 = 0.8;
+/// tinylid this sure is believed without asking the script.
+const SURE: f32 = 0.9;
 /// A hole this long (s) between two words may be speech the first ear could not write.
 const HOLE: f32 = 0.7;
 
@@ -32,6 +35,74 @@ const NATIVE: &str = "af:Afrikaans|am:አማርኛ|ar:العربية|as:অস�
 
 pub fn native_name(code: &str) -> &str {
     NATIVE.split('|').find_map(|p| p.split_once(':').filter(|(c, _)| *c == code).map(|x| x.1)).unwrap_or(code)
+}
+
+/// Written in Latin letters. Every other language's model writes English speech in Latin letters
+/// and its own language in its own script.
+pub fn latin_script(lang: &str) -> bool {
+    "af az bs cs da de en es et fi fr hr hu id is it ku lt lv ms nl no pl pt ro sk sl sq sv sw tk tl tr uz vi".split(' ').any(|l| l == lang)
+}
+
+/// The share of plain Latin letters among all letters, and how many letters there are.
+fn latin_share<'a>(words: impl IntoIterator<Item = &'a str>) -> Option<(f32, usize)> {
+    let (mut latin, mut all) = (0usize, 0usize);
+    for c in words.into_iter().flat_map(str::chars).filter(|c| c.is_alphabetic()) {
+        all += 1;
+        latin += c.is_ascii_alphabetic() as usize;
+    }
+    (all > 0).then(|| (latin as f32 / all as f32, all))
+}
+
+fn letters(words: &[Word]) -> usize {
+    words.iter().flat_map(|w| w.text.chars()).filter(|c| c.is_alphanumeric()).count()
+}
+
+/// Your own "heard = written" pairs.
+pub type Rules = Vec<(Vec<String>, String)>;
+
+/// A word as rules compare it: no case, punctuation, joiners or Arabic/Persian letter variants.
+fn plain(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(|c| match c { 'ي' => 'ی', 'ك' => 'ک', c => c })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+pub fn rule(heard: &str, written: &str) -> Option<(Vec<String>, String)> {
+    let heard: Vec<String> = heard.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
+    (!heard.is_empty() && !written.trim().is_empty()).then(|| (heard, written.trim().to_string()))
+}
+
+/// Rewrites runs of words the rules name, keeping the punctuation around them.
+fn replaced<T: Clone>(items: Vec<T>, rules: &Rules, text: impl Fn(&T) -> &str, put: impl Fn(&mut T, String, &T)) -> Vec<T> {
+    if rules.is_empty() {
+        return items;
+    }
+    let keys: Vec<String> = items.iter().map(|w| plain(text(w))).collect();
+    let (mut out, mut i) = (Vec::with_capacity(items.len()), 0);
+    while i < items.len() {
+        // the longest rule that fits here wins
+        let hit = rules.iter().filter(|(h, _)| keys.get(i..i + h.len()).is_some_and(|k| k == h.as_slice())).max_by_key(|(h, _)| h.len());
+        let Some((heard, written)) = hit else {
+            out.push(items[i].clone());
+            i += 1;
+            continue;
+        };
+        let last = &items[i + heard.len() - 1];
+        let (head, tail) = (text(&items[i]), text(last));
+        let lead = &head[..head.len() - head.trim_start_matches(|c: char| !c.is_alphanumeric()).len()];
+        let trail = &tail[tail.trim_end_matches(|c: char| !c.is_alphanumeric()).len()..];
+        let mut word = items[i].clone();
+        put(&mut word, format!("{lead}{written}{trail}"), last);
+        out.push(word);
+        i += heard.len();
+    }
+    out
+}
+
+fn replaced_words(words: Vec<Word>, rules: &Rules) -> Vec<Word> {
+    replaced(words, rules, |w| &w.text, |w, text, last| (w.text, w.end) = (text, last.end))
 }
 
 fn min_confidence(speech_ms: usize) -> f32 {
@@ -64,11 +135,12 @@ pub struct Engine {
     threads: usize,
     /// Your own names and jargon: the decoder is biased toward them.
     pub phrases: Vec<String>,
+    pub rules: Rules,
     /// Second ear for mixed speech.
     pub mixed: bool,
     /// Long text is split into paragraphs.
     paragraphs: bool,
-    /// The last language that was not English: the second ear when a sentence is detected as English.
+    /// The last language not written in Latin letters.
     home: String,
 }
 
@@ -80,7 +152,7 @@ impl Engine {
         lid.set_vad(&vad).map_err(|e| format!("silero_vad.onnx: {e}"))?;
         let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 6));
         lid.set_threads(threads);
-        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), mixed: true, paragraphs: true, home: "fa".into() })
+        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, home: "fa".into() })
     }
 
     pub fn set_paragraphs(&mut self, on: bool) {
@@ -95,7 +167,7 @@ impl Engine {
         dir.flatten()
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "tzf"))
-            .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p))).filter(|(n, _)| n != "en-fa")
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p)))
             .collect()
     }
 
@@ -107,16 +179,18 @@ impl Engine {
         all
     }
 
+    /// The installed pack that writes this language best (measured on FLEURS recordings).
     pub fn pack(&self, lang: &str) -> Option<PathBuf> {
-        let preferred = match lang {
-            "en" => "en-ru-uk",
-            "fa" => "en-fa",
-            _ => "",
+        let preferred: &[&str] = match lang {
+            "en" => &["en-ru-uk", "en-es-it-pt", "en-fa"],
+            "fa" => &["fa", "en-fa"],
+            "bn" => &["bn"],
+            _ => &[],
         };
         let packs = self.packs();
-        packs
+        preferred
             .iter()
-            .find(|(n, _)| n == preferred)
+            .find_map(|p| packs.iter().find(|(n, _)| n == p))
             .or_else(|| packs.iter().filter(|(n, _)| n.split('-').any(|c| c == lang)).min_by_key(|(n, _)| n.len()))
             .map(|x| x.1.clone())
     }
@@ -142,13 +216,39 @@ impl Engine {
         self.lid.speech(&audio[..audio.len().min(RATE * 60)]).map_or(0, |s| s.len() / (RATE / 1000))
     }
 
-    fn detect(&self, audio: &[f32]) -> Option<(String, f32)> {
+    fn allowed(&self) -> Vec<String> {
         let mut all = self.langs();
         if !self.only.is_empty() {
             all.retain(|l| self.only.contains(l));
         }
-        let c: Vec<&str> = all.iter().map(String::as_str).collect();
-        self.lid.detect(&audio[..audio.len().min(RATE * 60)], &c)
+        all
+    }
+
+    fn detect_among(&self, audio: &[f32], langs: &[&str]) -> Option<(String, f32)> {
+        self.lid.detect(&audio[..audio.len().min(RATE * 60)], langs)
+    }
+
+    fn detect(&self, audio: &[f32]) -> Option<(String, f32)> {
+        let all = self.allowed();
+        self.detect_among(audio, &all.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    /// The language that tells others apart by its script: yours, if not written in Latin letters.
+    pub fn judge(&self) -> Option<String> {
+        let allowed = self.allowed();
+        let ok = |l: &&String| !latin_script(l) && allowed.contains(l);
+        Some(&self.home).filter(ok).or_else(|| allowed.iter().find(ok)).cloned()
+    }
+
+    /// The Latin-script language this most sounds like; English when tinylid has no view.
+    fn latin_language(&self, audio: &[f32]) -> Option<String> {
+        let allowed = self.allowed();
+        let c: Vec<&str> = allowed.iter().map(String::as_str).filter(|l| latin_script(l)).collect();
+        let fallback = c.iter().find(|l| **l == "en").or(c.first())?;
+        match self.detect_among(audio, &c) {
+            Some((l, p)) if p >= 0.6 && c.len() > 1 => Some(l),
+            _ => Some(fallback.to_string()),
+        }
     }
 
     /// The most accurate pass in one language: full context, beam search.
@@ -165,13 +265,12 @@ impl Engine {
 
     /// A first guess at the language of a whole recording, for its sentences to start from.
     pub fn guess(&self, audio: &[f32]) -> Result<String, String> {
-        if let Some((lang, _)) = self.detect(audio) {
+        if let Some((lang, p)) = self.detect(audio)
+            && p >= 0.6
+        {
             return Ok(lang);
         }
-        if self.pack(&self.home).is_some() {
-            return Ok(self.home.clone());
-        }
-        self.langs().first().cloned().ok_or_else(|| "No language model installed".into())
+        self.judge().or_else(|| self.langs().first().cloned()).ok_or_else(|| "No language model installed".into())
     }
 
     /// Where to cut a recording: at its pauses, into stretches short enough for one accurate pass.
@@ -200,29 +299,66 @@ impl Engine {
         out
     }
 
-    /// One finished sentence: decides its language, writes it, then fills the holes with the second ear.
-    pub fn sentence(&mut self, audio: &[f32], hint: &str, forced: bool) -> Result<(String, Vec<Word>), String> {
+    /// Which language a finished stretch is in, with its words.
+    fn choose(&mut self, audio: &[f32], hint: &str, ms: usize) -> Result<(String, Vec<Word>), String> {
+        let judge = self.judge();
+        if let Some((l, p)) = self.detect(audio) {
+            // sure of itself, or a language the script cannot tell apart better
+            let third = judge.as_ref().is_none_or(|j| l != *j && l != "en");
+            if p >= SURE || (third && p >= min_confidence(ms).min(0.6)) {
+                let words = self.words(audio, &l)?;
+                return Ok((l, words));
+            }
+        }
+        let Some(judge) = judge else {
+            return Ok((hint.into(), self.words(audio, hint)?));
+        };
+        let own = self.words(audio, &judge)?;
+        if latin_share(own.iter().map(|w| w.text.as_str())).is_some_and(|(share, _)| share < 0.5) {
+            return Ok((judge, own));
+        }
+        // Latin letters, or nothing at all: not the judge's language
+        let Some(other) = self.latin_language(audio) else { return Ok((judge, own)) };
+        let words = self.words(audio, &other)?;
+        Ok(if words.is_empty() && !own.is_empty() { (judge, own) } else { (other, words) })
+    }
+
+    /// One finished sentence: decides its language (unless `forced`, or `sure` from the live pass),
+    /// writes it, fills holes with the second ear and applies your rules.
+    pub fn sentence(&mut self, audio: &[f32], hint: &str, forced: bool, sure: bool) -> Result<(String, Vec<Word>), String> {
         let ms = self.speech_ms(audio);
         if ms == 0 {
             return Ok((hint.into(), Vec::new()));
         }
-        let mut lang = hint.to_string();
-        if !forced {
-            if let Some((l, p)) = self.detect(audio) {
-                if p >= min_confidence(ms).min(0.6) {
-                    lang = l;
-                }
-            }
+        // a Latin-script guess made while speaking is checked again when your own language can
+        // tell: its model writes English in Latin letters and its own speech in its own script
+        let keep = forced || (sure && (!latin_script(hint) || self.judge().is_none()));
+        let (mut lang, mut words) = if keep { (hint.to_string(), self.words(audio, hint)?) } else { self.choose(audio, hint, ms)? };
+        // a kept language that wrote next to nothing was the wrong one
+        if keep && !forced && letters(&words) * 300 < ms {
+            (lang, words) = self.choose(audio, hint, ms)?;
         }
-        if lang != "en" {
+        if !latin_script(&lang) {
             self.home = lang.clone();
         }
-        let mut words = self.words(audio, &lang)?;
-        let second = if lang == "en" { self.home.clone() } else { "en".into() };
-        if self.mixed && second != lang && self.pack(&second).is_some() {
-            self.fill_holes(audio, &second, &mut words)?;
+        if self.mixed {
+            self.second_ear(audio, &lang, &mut words)?;
         }
-        Ok((lang, words))
+        Ok((lang, replaced_words(words, &self.rules)))
+    }
+
+    /// A model that cannot write the other script (an English one, or the bilingual Persian one)
+    /// leaves holes where the other language was spoken; the second ear fills them in that script.
+    fn second_ear(&mut self, audio: &[f32], lang: &str, words: &mut Vec<Word>) -> Result<(), String> {
+        let second = if latin_script(lang) {
+            self.judge()
+        } else {
+            // every other model writes English itself
+            let bilingual = self.pack(lang).is_some_and(|p| p.file_stem().is_some_and(|n| n == "en-fa"));
+            bilingual.then(|| "en".to_string())
+        };
+        let Some(second) = second.filter(|s| self.pack(s).is_some()) else { return Ok(()) };
+        self.fill_holes(audio, &second, words)
     }
 
     fn fill_holes(&mut self, audio: &[f32], lang: &str, words: &mut Vec<Word>) -> Result<(), String> {
@@ -244,6 +380,8 @@ impl Engine {
                 continue;
             }
             let mut extra = self.words(&audio[i..j], lang)?;
+            // only the second language's own script counts, never a second guess at the first
+            extra.retain(|w| latin_share([w.text.as_str()]).is_some_and(|(share, _)| (share >= 0.5) == latin_script(lang)));
             for w in &mut extra {
                 w.start += a;
                 w.end += a;
@@ -284,20 +422,28 @@ pub struct Dictation {
     step: usize,
     prev_ms: usize,
     answered_ms: usize,
+    /// Changes of language the script caused in this sentence; few, so it cannot go back and forth.
+    switches: u8,
+    listened_at: usize,
+    rules: Rules,
 }
 
 impl Dictation {
-    /// `first`: the language to show text in until tinylid is sure (the last one used).
+    /// `first`: the language to show text in until another is found (the last one used).
     pub fn start(e: &mut Engine, forced: Option<&str>, first: &str) -> Result<Dictation, String> {
         let lang = match forced {
             Some(l) => l.to_string(),
-            None if e.pack(first).is_some() => first.to_string(),
-            None => e.langs().first().cloned().ok_or("No language model installed")?,
+            // the judge shows both its own speech and English from the first word
+            None => match e.judge() {
+                Some(j) => j,
+                None if e.pack(first).is_some() => first.to_string(),
+                None => e.langs().first().cloned().ok_or("No language model installed")?,
+            },
         };
         let mut d = Dictation {
             audio: Vec::new(), offset: 0.0, session: None, model: None, lang: String::new(), forced: forced.is_some(), sure: false,
             done: Vec::new(), committed: Vec::new(), open: Vec::new(), tail: Vec::new(),
-            checked_at: 0, step: 0, prev_ms: 0, answered_ms: 0,
+            checked_at: 0, step: 0, prev_ms: 0, answered_ms: 0, switches: 0, listened_at: 0, rules: e.rules.clone(),
         };
         d.restart(e, &lang)?;
         Ok(d)
@@ -326,11 +472,16 @@ impl Dictation {
     /// The language was changed while speaking.
     pub fn set_forced(&mut self, e: &mut Engine, forced: Option<&str>) -> Result<(), String> {
         self.forced = forced.is_some();
-        (self.sure, self.checked_at, self.step, self.prev_ms, self.answered_ms) = (false, 0, 0, 0, 0);
+        self.reset_checks();
         match forced {
             Some(l) if l != self.lang => self.restart(e, l),
             _ => Ok(()),
         }
+    }
+
+    fn reset_checks(&mut self) {
+        (self.checked_at, self.step, self.prev_ms, self.answered_ms) = (0, 0, 0, 0);
+        (self.sure, self.switches, self.listened_at) = (false, 0, 0);
     }
 
     /// True when the session made a sentence final.
@@ -361,10 +512,46 @@ impl Dictation {
         if self.apply(events) {
             return self.close(e);
         }
-        if !self.forced && self.audio.len() >= self.checked_at + RATE * 7 / 10 {
+        if !self.forced && !self.by_script(e)? && self.audio.len() >= self.checked_at + RATE * 7 / 10 {
             self.identify(e)?;
         }
         Ok(())
+    }
+
+    /// Enough speech has passed for a model of the right language to have written something.
+    fn unheard_speech(&mut self, e: &Engine) -> bool {
+        if self.audio.len() < self.listened_at + RATE * 2 / 5 {
+            return false;
+        }
+        self.listened_at = self.audio.len();
+        e.speech_ms(&self.audio) >= 1600
+    }
+
+    /// The judge writing Latin letters means this is not its language; a Latin-script model writing
+    /// nothing means it probably is.
+    fn by_script(&mut self, e: &mut Engine) -> Result<bool, String> {
+        let Some(judge) = e.judge() else { return Ok(false) };
+        if self.switches >= 2 || self.audio.len() > RATE * 30 {
+            return Ok(false);
+        }
+        let heard = latin_share(self.committed.iter().chain(&self.open).chain(&self.tail).map(|w| w.text.as_str()));
+        let to = if self.lang == judge {
+            match heard {
+                Some((share, n)) if share >= 0.8 && n >= 8 => e.latin_language(&self.audio),
+                // the bilingual model writes nothing at all for the other language
+                None if self.unheard_speech(e) => e.latin_language(&self.audio),
+                _ => None,
+            }
+        } else if latin_script(&self.lang) && heard.is_none_or(|(_, n)| n < 3) && self.unheard_speech(e) {
+            Some(judge)
+        } else {
+            None
+        };
+        let Some(to) = to.filter(|t| *t != self.lang) else { return Ok(false) };
+        self.switches += 1;
+        self.restart(e, &to)?;
+        self.sure = latin_script(&to);
+        Ok(true)
     }
 
     /// The open sentence ended: give it the accurate pass and start the next one.
@@ -375,7 +562,7 @@ impl Dictation {
         let head = std::mem::replace(&mut self.audio, rest);
         let heard = self.committed.clone();
         self.take(e, &head, heard)?;
-        (self.checked_at, self.step, self.prev_ms, self.answered_ms, self.sure) = (0, 0, 0, 0, false);
+        self.reset_checks();
         let lang = self.lang.clone();
         self.restart(e, &lang)
     }
@@ -388,7 +575,7 @@ impl Dictation {
         let head = std::mem::take(&mut self.audio);
         let heard = self.heard();
         self.take(e, &head, heard)?;
-        (self.checked_at, self.step, self.prev_ms, self.answered_ms, self.sure) = (0, 0, 0, 0, false);
+        self.reset_checks();
         let lang = self.lang.clone();
         self.restart(e, &lang)
     }
@@ -399,12 +586,12 @@ impl Dictation {
 
     /// The accurate pass over `head`, whose words the live pass showed as `heard`.
     fn take(&mut self, e: &mut Engine, head: &[f32], heard: Vec<Word>) -> Result<(), String> {
-        // a language the live pass is already sure of is not guessed a second time
-        let (lang, mut words) = e.sentence(head, &self.lang, self.forced || self.sure)?;
-        // and a second reading must not swallow what was already on screen
-        let letters = |w: &[Word]| w.iter().flat_map(|w| w.text.chars()).filter(|c| c.is_alphanumeric()).count();
-        if letters(&words) * 10 < letters(&heard) * 7 {
-            words = heard;
+        let (lang, mut words) = e.sentence(head, &self.lang, self.forced, self.sure)?;
+        // a second reading must not swallow what was already on screen
+        // (moving back into your own script is proven by the letters, so it may be shorter)
+        let floor = if lang != self.lang && !latin_script(&lang) { 4 } else { 7 };
+        if letters(&words) * 10 < letters(&heard) * floor {
+            words = replaced_words(heard, &self.rules);
         }
         for w in &mut words {
             w.start += self.offset;
@@ -436,13 +623,20 @@ impl Dictation {
             if p >= min_confidence(ms) {
                 if lang == self.lang {
                     self.sure = true;
-                } else if !(self.sure && p < SWITCH) {
+                } else if !(self.sure && p < SWITCH) && !(p < SURE && self.writing_own_script(e, &lang)) {
                     self.restart(e, &lang)?;
                     self.sure = true;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Your language's model writing its own script is proof it hears that language, so only a
+    /// very sure ear may move to a Latin-script one.
+    fn writing_own_script(&self, e: &Engine, to: &str) -> bool {
+        let heard = latin_share(self.committed.iter().chain(&self.open).chain(&self.tail).map(|w| w.text.as_str()));
+        latin_script(to) && e.judge().is_some_and(|j| j == self.lang) && heard.is_some_and(|(share, n)| share < 0.5 && n >= 6)
     }
 
     /// The language was recognised from this sentence, not just carried over.
@@ -452,7 +646,9 @@ impl Dictation {
 
     pub fn words(&self) -> Vec<(String, Kind, bool)> {
         let tag = |w: &[Word], k: Kind| w.iter().map(move |w| (w.text.clone(), k, w.join)).collect::<Vec<_>>();
-        [tag(&self.done, Kind::Final), tag(&self.committed, Kind::Open), tag(&self.open, Kind::Open), tag(&self.tail, Kind::Tail)].concat()
+        let live = [tag(&self.committed, Kind::Open), tag(&self.open, Kind::Open), tag(&self.tail, Kind::Tail)].concat();
+        let live = replaced(live, &self.rules, |w| &w.0, |w, text, _| w.0 = text);
+        [tag(&self.done, Kind::Final), live].concat()
     }
 
     /// Ends the dictation and returns the last language and every word with its time.
@@ -462,5 +658,34 @@ impl Dictation {
         let heard = self.heard();
         self.take(e, &head, heard)?;
         Ok((self.lang, self.done))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(text: &str) -> Word {
+        Word { text: text.into(), start: 0.0, end: 0.0, join: false }
+    }
+
+    #[test]
+    fn script_tells_persian_from_english() {
+        let share = |t: &str| latin_share(t.split(' ')).map(|x| x.0);
+        assert_eq!(share("I want to open"), Some(1.0));
+        assert_eq!(share("امروز می‌خوام"), Some(0.0));
+        assert_eq!(share("123 !"), None);
+        assert!(latin_script("az") && latin_script("en") && !latin_script("fa") && !latin_script("ru"));
+    }
+
+    #[test]
+    fn rules_keep_punctuation_and_match_variants() {
+        let rules: Rules = [rule("پرزنتیشن", "presentation"), rule("گیت هاب", "GitHub"), rule("لپتاپ", "laptop")].into_iter().flatten().collect();
+        let words = |t: &str| t.split(' ').map(word).collect::<Vec<_>>();
+        let out = |t: &str| join(&replaced_words(words(t), &rules));
+        assert_eq!(out("یه پرزنتيشن، دارم"), "یه presentation، دارم");
+        assert_eq!(out("روی گیت هاب."), "روی GitHub.");
+        assert_eq!(out("لپ\u{200c}تاپ من"), "laptop من");
+        assert_eq!(out("سلام دنیا"), "سلام دنیا");
     }
 }

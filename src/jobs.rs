@@ -61,7 +61,8 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                     engine = Some(Engine::open(models_dir())?);
                 }
                 let e = engine.as_mut().ok_or("engine")?;
-                (e.mixed, e.phrases, e.only) = (r.mixed, crate::sys::phrases(), crate::sys::languages());
+                (e.mixed, e.only) = (r.mixed, crate::sys::languages());
+                (e.phrases, e.rules) = crate::sys::phrases();
                 let (_, words) = transcribe_file(e, &r.path, r.forced.as_deref(), &mut |p, words| {
                     let text = join(words);
                     if DICTATING.load(SeqCst) {
