@@ -29,7 +29,7 @@ pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
         let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((660.0 * s) as i32);
         let mut r = RECT { left: 0, top: 0, right: (840.0 * s) as i32, bottom: tall };
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
-        let page = CreateWindowExW(0, class.as_ptr(), wide("Dictagram Settings").as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), instance, null());
+        let page = CreateWindowExW(WS_EX_LAYERED, class.as_ptr(), wide("Dictagram Settings").as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), instance, null());
         let dark = 1i32;
         DwmSetWindowAttribute(page, 20 as _, (&dark as *const i32).cast(), 4);
         for (attribute, colour) in [(35, 0x0012_1212u32), (36, 0x0012_1212), (34, 0x0026_2626)] {
@@ -157,12 +157,15 @@ impl App {
         (r.right, r.bottom)
     }
 
-    fn paint_page(&mut self, dc: HDC) {
+    fn paint_page(&mut self) {
+        if unsafe { IsIconic(self.page) } != 0 { return; }
         let (w, h) = self.client();
         let model = self.model();
         let (pix, hits, full) = settings::draw(&mut self.painter, &model, w as u32, h as u32, self.s, self.scroll, self.glass);
         (self.page_hits, self.full) = (hits, full);
-        canvas::blit(dc, &pix);
+        let mut r: RECT = unsafe { std::mem::zeroed() };
+        unsafe { GetWindowRect(self.page, &mut r) };
+        canvas::present(self.page, &pix, r.left, r.top, 255);
     }
 
     fn animate(&self) {
@@ -371,14 +374,18 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
     let next = match msg {
         WM_PAINT => unsafe {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
-            let dc = BeginPaint(hwnd, &mut ps);
+            BeginPaint(hwnd, &mut ps);
             with(|a| {
-                a.paint_page(dc);
+                a.paint_page();
                 None
             });
             EndPaint(hwnd, &ps);
             None
         },
+        0x8007 => with(|a| {
+            a.paint_page();
+            None
+        }),
         WM_ERASEBKGND => return 1,
         WM_NCCALCSIZE if wp != 0 => unsafe {
             if IsZoomed(hwnd) != 0 {
@@ -402,7 +409,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             if edge != 0 && IsZoomed(hwnd) == 0 { return edge; }
             let mut free = false;
             with(|a| {
-                free = (p.y as f32) < 52.0 * a.s && !a.page_hits.iter().any(|h| inside(h.0, p.x as f32, p.y as f32));
+                free = !a.page_hits.iter().any(|h| inside(h.0, p.x as f32, p.y as f32));
                 None
             });
             return if free { 2 } else { 1 };
@@ -469,7 +476,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }),
         WM_TIMER if wp == 6 => with(|a| {
             a.refresh();
-            let alive = a.tab == Tab::Dictation && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == a.page;
+            let alive = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == a.page;
             if alive && !settings::moving() {
                 unsafe { SetTimer(a.page, 6, 33, None) };
             }

@@ -191,7 +191,7 @@ impl App {
     }
 
     fn refresh(&self) {
-        unsafe { InvalidateRect(self.page, null(), 0) };
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(self.page, 0x8007, 0, 0) };
     }
 
     /// Starts listening, also while the previous dictation is still being written.

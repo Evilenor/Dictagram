@@ -252,31 +252,12 @@ impl Page<'_> {
         self.icon(i, x + s, y + s, h);
     }
 
-    /// Dictator's monochrome dot matrix, 43 by 9.
-    fn hero(&mut self, shortcut: &str) {
-        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        let time = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
-        self.card([x, y, w, 188.0 * s], 12.0);
-        let step = (w - 40.0 * s) / 42.0;
-        for col in 0..43 {
-            let f = col as f32 / 42.0;
-            let wave = (f * std::f32::consts::PI).sin() * ((f * 9.0 - time * 1.7).sin() * (f * 23.0 + time * 2.9).sin()).abs() * 5.0;
-            for row in 0..9 {
-                let d = (row as f32 - 4.0).abs();
-                let a = if d <= wave { (255.0 - d * 34.0) as u8 } else { 22 };
-                disc(&mut self.pix, x + 20.0 * s + col as f32 * step, y + (22.0 + 10.0 * row as f32) * s, 2.3 * s, [255, 255, 255, a]);
-            }
-        }
-        self.text(&format!("Hold {shortcut} and speak"), x, y + 122.0 * s, w, 18.0, WHITE, true, Some(Align::Center));
-        self.text("Double-tap for hands-free. Nothing leaves this PC.", x, y + 151.0 * s, w, 12.0, GREY, false, Some(Align::Center));
-        self.y += 200.0 * s;
-    }
-
     fn title(&mut self, t: &str) {
-        let (s, x, y, w) = (self.s, self.x, self.y, self.w);
-        self.text(t, x + 16.0 * s, y + 8.0 * s, w, 14.0, LINK, true, None);
-        self.y += 34.0 * s;
+        let (s, x, y) = (self.s, self.x, self.y);
+        let wide = (t.chars().count() as f32 * 8.0 + 36.0) * s;
+        crate::overlay::slab(&mut self.pix, [x, y + 4.0 * s, wide, 30.0 * s], 15.0 * s, [29, 29, 31], true, s);
+        self.text(t, x, y + 9.0 * s, wide, 14.0, LINK, true, Some(Align::Center));
+        self.y += 42.0 * s;
     }
 
     fn switch(&mut self, x: f32, y: f32, on: bool, item: Option<Item>) {
@@ -294,25 +275,21 @@ impl Page<'_> {
     fn group(&mut self, rows: Vec<Row>) {
         let (s, x, w) = (self.s, self.x, self.w);
         let height = |r: &Row| if r.note.is_empty() { 48.0 * s } else { 58.0 * s };
-        let total: f32 = rows.iter().map(height).sum();
-        self.card([x, self.y, w, total], 16.0);
         let screen = self.pix.height() as f32;
-        for (i, r) in rows.iter().enumerate() {
+        for r in rows.iter() {
             let (y, h) = (self.y, height(r));
-            self.y += h;
+            self.y += h + 8.0 * s;
             // only what is on screen is laid out: the language list is long
             if y + h < 0.0 || y > screen {
                 continue;
             }
+            crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [29, 29, 31], true, s);
             let over = (r.item.is_some() && self.hover == r.item) || r.extra.is_some_and(|e| self.hover == Some(e.1));
             if over {
-                fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], 12.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
+                fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], h / 2.0 - 3.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
             }
             let icon = r.item.and_then(icon_of);
             let lead = if icon.is_some() || r.badge.is_some() { 44.0 * s } else { 0.0 };
-            if i > 0 {
-                line(&mut self.pix, (x + 16.0 * s + lead, y), (x + w - 16.0 * s, y), EDGE, s);
-            }
             let top = if r.note.is_empty() { 13.0 } else { 8.0 };
             if let Some(code) = r.badge {
                 const HUES: [Rgba; 6] = [[52,52,52,255]; 6];
@@ -489,27 +466,34 @@ impl Page<'_> {
         self.hits.push((a, item));
     }
 
-    fn sidebar(&mut self, tab: Tab, h: f32, pill: f32) {
+    fn sidebar(&mut self, tab: Tab, _h: f32, pill: f32) {
+        use crate::overlay::slab;
         let s = self.s;
-        crate::overlay::slab(&mut self.pix, [8.0 * s, 8.0 * s, 204.0 * s, h - 16.0 * s], 22.0 * s, [30, 31, 34], true, s);
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let time = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
+        slab(&mut self.pix, [12.0 * s, 12.0 * s, 196.0 * s, 56.0 * s], 28.0 * s, [30, 31, 34], true, s);
         static LOGO: std::sync::OnceLock<Pixmap> = std::sync::OnceLock::new();
         let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
         let k = 42.0 * s / logo.width() as f32;
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 20.0 * s, 17.0 * s), None);
-        self.text("Dictagram", 70.0 * s, 19.0 * s, 150.0 * s, 16.5, WHITE, true, None);
-        self.text("Local dictation", 70.0 * s, 41.0 * s, 150.0 * s, 11.0, GREY, false, None);
-        let p = [18.0 * s, (82.0 + 42.0 * pill) * s, 184.0 * s, 38.0 * s];
-        fill(&mut self.pix, p, 19.0 * s, [88, 168, 243, 48]);
+        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 19.0 * s, 19.0 * s), None);
+        self.text("Dictagram", 70.0 * s, 21.0 * s, 130.0 * s, 16.5, WHITE, true, None);
+        self.text("Local dictation", 70.0 * s, 43.0 * s, 130.0 * s, 11.0, GREY, false, None);
+        let area = |i: f32| [16.0 * s, (84.0 + 52.0 * i) * s, 188.0 * s, 42.0 * s];
+        for i in 0..4 {
+            slab(&mut self.pix, area(i as f32), 21.0 * s, [30, 31, 34], true, s);
+        }
+        // the chosen page wears the popup field's light
+        crate::glow::draw(&mut self.pix, area(pill), 21.0 * s, s, time, 0.35, false);
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
-            let a = [18.0 * s, (82.0 + 42.0 * i as f32) * s, 184.0 * s, 38.0 * s];
+            let a = area(i as f32);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
             if !on && self.hover == Some(Item::Tab(t)) {
-                fill(&mut self.pix, a, 19.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
+                fill(&mut self.pix, a, 21.0 * s, [255, 255, 255, (20.0 * self.glow) as u8]);
             }
-            self.icon(icon, a[0] + 10.0 * s, a[1] + 5.0 * s, if on { BLUE } else { GREY });
-            self.text(name, a[0] + 46.0 * s, a[1] + 9.0 * s, 140.0 * s, 13.5, if on { WHITE } else { [190, 193, 204, 255] }, on, None);
+            self.icon(icon, a[0] + 12.0 * s, a[1] + 7.0 * s, if on { BLUE } else { GREY });
+            self.text(name, a[0] + 48.0 * s, a[1] + 11.0 * s, 130.0 * s, 13.5, WHITE, on, None);
             self.hits.push((a, Item::Tab(t)));
         }
     }
@@ -602,7 +586,6 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let mut pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
     // on acrylic the page is a tint, so the desktop shows through, blurred
     let _ = glass;
-    pix.fill(Color::from_rgba8(18, 18, 18, 255));
     let (pill, scroll, glow) = step(m, scroll);
     let column = (w as f32 - 260.0 * s).min(700.0 * s);
     let slide = (1.0 - ease(m.entered)) * 14.0 * s;
@@ -610,16 +593,16 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
 
     let (x, y, cw) = (g.x, g.y, g.w);
     let heading = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Files", Tab::Languages => "Languages", Tab::Models => "Languages", Tab::History => "History" };
-    g.text(heading, x + 4.0 * s, y + 18.0 * s, cw, 26.0, WHITE, true, None);
+    crate::overlay::slab(&mut g.pix, [x, y + 10.0 * s, 360.0 * s, 68.0 * s], 34.0 * s, [30, 31, 34], true, s);
+    g.text(heading, x + 26.0 * s, y + 19.0 * s, cw, 26.0, WHITE, true, None);
     let about = match m.tab { Tab::Dictation => "How you speak and where the text goes", Tab::Files => "Turn recordings into text and subtitles", Tab::History => "What you said, kept on this PC", _ => "Download once, then dictate offline" };
-    g.text(about, x + 4.0 * s, y + 54.0 * s, cw, 12.5, GREY, false, None);
+    g.text(about, x + 26.0 * s, y + 52.0 * s, cw, 12.5, GREY, false, None);
     g.y += 88.0 * s;
     if !m.status.is_empty() {
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
     match m.tab {
         Tab::Dictation => {
-            g.hero(&m.shortcut.split(" / ").next().unwrap_or_default());
             g.title("Speaking");
             g.group(vec![
                 row("Shortcut", "Hold to talk, double-tap for hands-free", Right::Value(m.shortcut.clone()), Item::Shortcut),
@@ -655,11 +638,11 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     }
     g.sidebar(m.tab, height, pill);
     // the window buttons float together, on the popup's own surface
-    let left = w as f32 - 130.0 * s;
-    crate::overlay::slab(&mut g.pix, [left, 10.0 * s, 118.0 * s, 36.0 * s], 18.0 * s, [30, 31, 34], true, s);
+    let left = w as f32 - 144.0 * s;
     for n in 0..3u8 {
-        let a = [left + (5.0 + 36.0 * n as f32) * s, 12.0 * s, 36.0 * s, 32.0 * s];
-        let (cx, cy, d) = (a[0] + 18.0 * s, a[1] + 16.0 * s, 5.0 * s);
+        let a = [left + 44.0 * n as f32 * s, 14.0 * s, 36.0 * s, 36.0 * s];
+        let (cx, cy, d) = (a[0] + 18.0 * s, a[1] + 18.0 * s, 5.0 * s);
+        crate::overlay::slab(&mut g.pix, a, 18.0 * s, [30, 31, 34], true, s);
         if m.hover == Some(Item::Win(n)) {
             disc(&mut g.pix, cx, cy, 14.0 * s, if n == 2 { [229, 78, 70, 255] } else { [255, 255, 255, 28] });
         }
