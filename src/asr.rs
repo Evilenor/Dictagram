@@ -76,7 +76,7 @@ impl Engine {
         dir.flatten()
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "tzf"))
-            .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p)))
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p))).filter(|(n, _)| n != "en-fa")
             .collect()
     }
 

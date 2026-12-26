@@ -23,8 +23,7 @@ pub const BASE: [Pack; 3] = [
 ];
 
 /// The languages people here ask for first, then the rest.
-pub const PACKS: [Pack; 38] = [
-    ("en-fa.tzf", 30111631, "7e05ada18689b74815f301c02157c898bbd855a5"),
+pub const PACKS: [Pack; 37] = [
     ("en-ru-uk.tzf", 33400935, "b3c9fc7d8f0270eaeae847dfb85d43e81450308f"),
     ("tr-az.tzf", 31313514, "1aaa2c366bd33dc6d269f126d5704a2b4aecc2c7"),
     ("fa.tzf", 35815700, "548616f1c77cf1bc24e23b851b1d4f83310f2871"),

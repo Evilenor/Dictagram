@@ -92,7 +92,7 @@ fn installed() -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".tzf")?.to_string()))
+        .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".tzf")?.to_string())).filter(|n| n != "en-fa")
         .flat_map(|n| n.split('-').map(String::from).collect::<Vec<_>>())
         .collect();
     let rank = |c: &str| ["fa", "en", "tr", "az"].iter().position(|x| *x == c).unwrap_or(4);
@@ -145,7 +145,7 @@ impl App {
             self.centre = (info.rcWork.left + info.rcWork.right) / 2;
             self.bottom = info.rcWork.bottom - (24.0 * self.s) as i32;
             RegisterHotKey(self.main, ESCAPE, MOD_NOREPEAT, VK_ESCAPE as u32);
-            SetTimer(self.main, 1, 60, None);
+            SetTimer(self.main, 1, 16, None);
             self.paint();
             ShowWindow(self.main, SW_SHOWNOACTIVATE);
         }
@@ -309,10 +309,10 @@ impl App {
     fn model(&self) -> settings::Model {
         let dir = models_dir();
         let loading = self.loading.lock().unwrap();
-        let packs = download::PACKS
+        let mut packs: Vec<_> = download::PACKS
             .iter()
-            .map(|&(file, size, _)| settings::PackRow {
-                names: file.trim_end_matches(".tzf").split('-').map(language_name).collect::<Vec<_>>().join(", "),
+            .enumerate().flat_map(|(i, &(file, size, _))| file.trim_end_matches(".tzf").split('-').filter(move |&c| (c != "en" || file.starts_with("en-ru")) && (c != "bn" || file == "bn.tzf")).map(move |c| (i, c, file, size))).map(|(i, c, file, size)| settings::PackRow { pack: i,
+                names: language_name(c).to_string(),
                 mb: (size + 500_000) / 1_000_000,
                 state: match loading.get(file) {
                     Some(&p) => settings::State::Loading(p),
@@ -320,7 +320,7 @@ impl App {
                     None => settings::State::Missing,
                 },
             })
-            .collect();
+            .collect(); packs.sort_by_key(|r| ["English", "Persian", "Turkish", "Azerbaijani"].iter().position(|n| *n == r.names).unwrap_or(9));
         settings::Model {
             shortcut: if self.capturing { "Press keys…".into() } else { format!("Right Ctrl / {}", self.cfg.shortcut_name()) },
             language: if self.cfg.lang.is_empty() { "Automatic".into() } else { language_name(&self.cfg.lang).to_string() },
@@ -625,10 +625,10 @@ fn render(dir: &std::path::Path) {
     words.push(word("\u{6A9}\u{646}\u{645}", Kind::Tail));
     let view = overlay::View { language: "Persian".into(), words, ms: 14_100, level: 0.5, paused: false, finishing: false, message: String::new() };
     let _ = overlay::draw(&mut p, &view, 1.5).0.save_png(dir.join("panel.png"));
-    let row = |names: &str, state| settings::PackRow { names: names.into(), mb: 30, state };
+    let row = |names: &str, state| settings::PackRow { pack: 0, names: names.into(), mb: 30, state };
     let model = settings::Model {
         shortcut: "Ctrl + Shift + Space".into(), language: "Automatic".into(), mixed: true, paste: true, enter: false, autostart: false,
-        packs: vec![row("English, Persian", settings::State::Installed), row("Turkish, Azerbaijani", settings::State::Loading(42)), row("Persian", settings::State::Missing)],
+        packs: vec![row("English", settings::State::Installed), row("Turkish", settings::State::Loading(42)), row("Persian", settings::State::Missing)],
         status: String::new(),
     };
     let _ = settings::draw(&mut p, &model, 750, 1500, 1.5, 0.0).0.save_png(dir.join("settings.png"));

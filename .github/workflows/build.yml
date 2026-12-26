@@ -31,7 +31,7 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $models = New-Item -ItemType Directory -Force "$PWD\models"
           $base = 'https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models'
-          foreach ($n in 'silero_vad.onnx','tinylid.bin','tinypar.tpar','en-fa.tzf') {
+          foreach ($n in 'silero_vad.onnx','tinylid.bin','tinypar.tpar','en-ru-uk.tzf') {
             Invoke-WebRequest "$base/$n.gz" -OutFile "$models\$n.gz" -UseBasicParsing
             $in = [IO.File]::OpenRead("$models\$n.gz"); $out = [IO.File]::Create("$models\$n")
             $gz = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)

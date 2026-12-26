@@ -24,7 +24,7 @@ pub enum State {
     Installed,
 }
 
-pub struct PackRow {
+pub struct PackRow { pub pack: usize,
     pub names: String,
     pub mb: u32,
     pub state: State,
@@ -129,7 +129,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32) -> 
     g.row("Transcribe an audio file…", "Text, subtitles (.srt) and timed lyrics (.lrc). Or drop it here", Some(Item::File));
 
     g.title("Languages");
-    for (i, pack) in m.packs.iter().enumerate() {
+    for pack in &m.packs { let i = pack.pack;
         let a = g.row(&pack.names, &format!("{} MB", pack.mb), None);
         let area = [a[0] + a[2] - 120.0 * s, a[1], 120.0 * s, a[3]];
         match pack.state {
