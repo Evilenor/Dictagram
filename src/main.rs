@@ -4,6 +4,7 @@
 mod audio;
 mod canvas;
 mod download;
+mod jobs;
 mod overlay;
 mod settings;
 mod sys;
@@ -34,7 +35,7 @@ use dictagram::models_dir;
 
 use crate::canvas::{Area, Painter, inside};
 use crate::overlay::Hit;
-use crate::settings::Item;
+use crate::settings::{Item, Tab};
 use crate::sys::{Config, wide};
 use crate::worker::{Cmd, Shared};
 
@@ -73,6 +74,8 @@ struct App {
     scroll: f32,
     full: f32,
     capturing: bool,
+    files: Sender<jobs::Request>,
+    tab: Tab,
     /// Right Ctrl held since (hold to talk).
     down: Option<Instant>,
     /// One short tap happened, waiting for the second.
@@ -146,6 +149,7 @@ impl App {
         }
         (self.visible, self.finishing, self.since, self.spoken) = (true, false, Instant::now(), Duration::ZERO);
         (self.latched, self.tap, self.down, self.born) = (true, false, None, Instant::now());
+        jobs::DICTATING.store(true, Ordering::SeqCst);
         self.shared.lock().unwrap().polishing = false;
         unsafe {
             self.target = GetForegroundWindow();
@@ -219,6 +223,7 @@ impl App {
     fn hide(&mut self) {
         (self.visible, self.finishing, self.mic) = (false, false, None);
         (self.down, self.tap) = (None, false);
+        jobs::DICTATING.store(false, Ordering::SeqCst);
         unsafe {
             KillTimer(self.main, 3);
             KillTimer(self.main, 1);
@@ -376,6 +381,8 @@ impl App {
             })
             .collect(); packs.sort_by_key(|r| ["English", "Persian", "Turkish", "Azerbaijani"].iter().position(|n| *n == r.names).unwrap_or(9));
         settings::Model {
+            tab: self.tab,
+            job: self.shared.lock().unwrap().job.clone(),
             shortcut: if self.capturing { "Press keys…".into() } else { format!("Right Ctrl / {}", self.cfg.shortcut_name()) },
             language: if self.cfg.lang.is_empty() { "Automatic".into() } else { language_name(&self.cfg.lang).to_string() },
             mixed: self.cfg.mixed,
@@ -423,6 +430,17 @@ impl App {
             Item::Autostart => {
                 self.cfg.autostart = !self.cfg.autostart;
                 sys::set_autostart(self.cfg.autostart);
+            }
+            Item::Tab(t) => (self.tab, self.scroll) = (t, 0.0),
+            Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
+            Item::Close => self.shared.lock().unwrap().job = None,
+            Item::Copy => {
+                let text = self.shared.lock().unwrap().job.as_ref().map(|j| j.text.clone()).unwrap_or_default();
+                if sys::deliver(self.main, &text, false, false) { self.status = "Copied to the clipboard.".into(); }
+            }
+            Item::Folder => {
+                let dir = self.shared.lock().unwrap().job.as_ref().and_then(|j| j.path.parent().map(|p| wide(&p.to_string_lossy())));
+                if let Some(d) = dir { unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), d.as_ptr(), null(), null(), SW_SHOWNORMAL) }; }
             }
             Item::File => return Some(After::OpenFile),
             Item::Words => {
@@ -496,9 +514,9 @@ impl App {
     }
 
     fn transcribe(&mut self, path: PathBuf) {
-        self.status = "Transcribing the file…".into();
-        let _ = self.tx.send(Cmd::File { path, forced: self.forced(), mixed: self.cfg.mixed });
-        self.refresh();
+        let _ = self.files.send(jobs::Request { path, forced: self.forced(), mixed: self.cfg.mixed });
+        (self.tab, self.scroll) = (Tab::Files, 0.0);
+        self.show_page();
     }
 }
 
@@ -692,12 +710,16 @@ fn render(dir: &std::path::Path) {
     view.paused = true;
     let _ = overlay::draw(&mut p, &view, 1.5).0.save_png(dir.join("panel-busy.png"));
     let row = |names: &str, state| settings::PackRow { pack: 0, names: names.into(), mb: 30, state };
-    let model = settings::Model {
+    let mut model = settings::Model {
+        tab: Tab::Dictation, job: None,
         shortcut: "Ctrl + Shift + Space".into(), language: "Automatic".into(), mixed: true, paste: true, enter: false, autostart: false,
         packs: vec![row("English", settings::State::Installed), row("Turkish", settings::State::Loading(42)), row("Persian", settings::State::Missing)],
         status: String::new(),
     };
-    let _ = settings::draw(&mut p, &model, 750, 1500, 1.5, 0.0).0.save_png(dir.join("settings.png"));
+    let _ = settings::draw(&mut p, &model, 1230, 960, 1.5, 0.0).0.save_png(dir.join("settings.png"));
+    model.tab = Tab::Files;
+    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new() });
+    let _ = settings::draw(&mut p, &model, 1230, 960, 1.5, 0.0).0.save_png(dir.join("files.png"));
 }
 
 /// `--download en-fa` fetches a language without opening a window.
@@ -712,6 +734,7 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_ref().and_then(|a| a.to_str()) {
         Some("--render") => return render(args.next().unwrap_or_else(|| ".".into()).as_ref()),
+        Some("--selftest") => return jobs::selftest(args.next().unwrap_or_default().into(), args.next().unwrap_or_default().into()),
         Some("--download") => {
             let name = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
             if let Err(e) = fetch_pack(&name) {
@@ -749,8 +772,8 @@ fn main() {
         let dpi = GetDpiForSystem();
         let s = dpi as f32 / 96.0;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((760.0 * s) as i32);
-        let mut r = RECT { left: 0, top: 0, right: (500.0 * s) as i32, bottom: tall };
+        let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((640.0 * s) as i32);
+        let mut r = RECT { left: 0, top: 0, right: (820.0 * s) as i32, bottom: tall };
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
         let page = CreateWindowExW(0, page_class.as_ptr(), wide("Dictagram Settings").as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), instance, null());
         let dark = 1i32;
@@ -771,11 +794,12 @@ fn main() {
         let tx = worker::spawn(shared.clone(), move || {
             PostMessageW(target as HWND, WM_ENGINE, 0, 0);
         });
+        let files = jobs::spawn(shared.clone(), move || { PostMessageW(target as HWND, WM_ENGINE, 0, 0); });
         let mut app = App {
             main, page, painter: Painter::new(), cfg: Config::load(), shared, tx, mic: None,
             visible: false, finishing: false, session: 0, since: Instant::now(), spoken: Duration::ZERO,
             message: String::new(), target: null_mut(), centre: 0, bottom: 0, hits: Vec::new(), page_hits: Vec::new(),
-            scroll: 0.0, full: 0.0, capturing: false, down: None, tap: false, latched: false, born: Instant::now(), loading: Default::default(), status: String::new(), s,
+            scroll: 0.0, full: 0.0, files, tab: Tab::Dictation, capturing: false, down: None, tap: false, latched: false, born: Instant::now(), loading: Default::default(), status: String::new(), s,
         };
         app.register();
         if installed().is_empty() {

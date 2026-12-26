@@ -17,10 +17,12 @@ pub fn models_dir() -> PathBuf {
 }
 
 /// Transcribes an audio file the way live dictation hears it: sentence by sentence.
-pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>) -> Result<(String, Vec<tinyasr::Word>), String> {
+pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, step: &mut dyn FnMut(f32, &asr::Dictation) -> bool) -> Result<(String, Vec<tinyasr::Word>), String> {
     let audio = wav::load(path)?;
     let mut d = asr::Dictation::start(e, forced, "fa")?;
-    for chunk in audio.chunks(asr::RATE / 2) {
+    let parts = audio.len().div_ceil(asr::RATE / 2).max(1);
+    for (i, chunk) in audio.chunks(asr::RATE / 2).enumerate() {
+        if !step(i as f32 / parts as f32, &d) { return Err("stopped".into()); }
         d.push(e, chunk)?;
     }
     d.finish(e)

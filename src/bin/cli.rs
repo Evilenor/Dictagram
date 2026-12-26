@@ -37,7 +37,7 @@ fn run() -> Result<(), String> {
     for f in files {
         let ms = wav::load(&f)?.len() * 1000 / RATE;
         let t = Instant::now();
-        let (lang, words) = transcribe_file(&mut e, &f, forced.as_deref())?;
+        let (lang, words) = transcribe_file(&mut e, &f, forced.as_deref(), &mut |_, _| true)?;
         let spent = t.elapsed().as_millis();
         if save {
             export(&f, &words)?;

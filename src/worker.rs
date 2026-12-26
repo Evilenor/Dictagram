@@ -1,10 +1,10 @@
 //! The one thread that owns the models: dictation and file transcription.
-use std::path::PathBuf;
+
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use dictagram::asr::{Dictation, Engine, Kind, RATE, join};
-use dictagram::{export, models_dir, transcribe_file};
+use dictagram::models_dir;
 
 pub enum Cmd {
     Start { forced: Option<String>, mixed: bool, phrases: Vec<String> },
@@ -13,13 +13,14 @@ pub enum Cmd {
     Language(Option<String>),
     Cancel,
     Flush,
-    File { path: PathBuf, forced: Option<String>, mixed: bool },
+    
 }
 
 #[derive(Default)]
 pub struct Shared {
     /// The accurate pass is running (the panel shimmers).
     pub polishing: bool,
+    pub job: Option<crate::jobs::Job>,
     pub words: Vec<(String, Kind, bool)>,
     pub lang: String,
     pub result: Option<(u64, String)>,
@@ -103,14 +104,6 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         s.words = d.words();
                         s.lang = d.lang.clone();
                     }
-                }
-                Cmd::File { path, forced, mixed } => {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    let e = ready(&mut engine)?;
-                    e.mixed = mixed;
-                    let (_, words) = transcribe_file(e, &path, forced.as_deref())?;
-                    export(&path, &words)?;
-                    shared.lock().unwrap().notice = Some(format!("{name}: saved .txt, .srt and .lrc next to it"));
                 }
             }
             Ok(())
