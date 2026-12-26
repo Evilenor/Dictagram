@@ -34,33 +34,53 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> tiny_skia::Path {
     p.finish().unwrap()
 }
 
-/// A white voice wave on a blue-to-violet squircle; three thicker bars at tray sizes.
+/// The mark: a D made of a text caret and two waves of voice.
 fn draw(n: u32) -> Pixmap {
     let mut pix = Pixmap::new(n, n).unwrap();
     let ts = Transform::from_scale(n as f32 / 256.0, n as f32 / 256.0);
-    let gradient = |from: (f32, f32), to: (f32, f32), stops: [(f32, [u8; 4]); 2]| {
+    let gradient = |from: (f32, f32), to: (f32, f32), a: [u8; 4], b: [u8; 4]| {
         let mut paint = Paint { anti_alias: true, ..Paint::default() };
-        let stops = stops.map(|(at, c)| GradientStop::new(at, Color::from_rgba8(c[0], c[1], c[2], c[3]))).to_vec();
-        paint.shader = LinearGradient::new(Point::from_xy(from.0, from.1), Point::from_xy(to.0, to.1), stops, SpreadMode::Pad, Transform::identity()).unwrap();
+        let stop = |at, c: [u8; 4]| GradientStop::new(at, Color::from_rgba8(c[0], c[1], c[2], c[3]));
+        paint.shader = LinearGradient::new(Point::from_xy(from.0, from.1), Point::from_xy(to.0, to.1), vec![stop(0.0, a), stop(1.0, b)], SpreadMode::Pad, Transform::identity()).unwrap();
         paint
     };
-    let body = gradient((30.0, 10.0), (220.0, 250.0), [(0.0, [52, 200, 255, 255]), (1.0, [110, 82, 236, 255])]);
-    pix.fill_path(&rounded(6.0, 6.0, 244.0, 244.0, 66.0), &body, FillRule::Winding, ts, None);
-    let gloss = gradient((128.0, 6.0), (128.0, 140.0), [(0.0, [255, 255, 255, 78]), (1.0, [255, 255, 255, 0])]);
-    pix.fill_path(&rounded(6.0, 6.0, 244.0, 244.0, 66.0), &gloss, FillRule::Winding, ts, None);
-
-    let mut white = Paint { anti_alias: true, ..Paint::default() };
-    white.set_color_rgba8(255, 255, 255, 255);
-    let (width, bars): (f32, &[(f32, f32)]) = if n <= 24 {
-        (32.0, &[(70.0, 70.0), (128.0, 150.0), (186.0, 100.0)])
-    } else {
-        (21.0, &[(58.0, 38.0), (93.0, 92.0), (128.0, 150.0), (163.0, 108.0), (198.0, 56.0)])
+    let small = n <= 24;
+    let neon = gradient((60.0, 40.0), (200.0, 220.0), [70, 222, 255, 255], [172, 105, 255, 255]);
+    let white = gradient((0.0, 0.0), (0.0, 256.0), [255, 255, 255, 255], [222, 230, 255, 255]);
+    let body = rounded(6.0, 6.0, 244.0, 244.0, 68.0);
+    // tray sizes need a bright tile to be seen on a dark taskbar
+    let back = if small { gradient((30.0, 10.0), (220.0, 250.0), [44, 170, 255, 255], [120, 80, 240, 255]) } else { gradient((20.0, 0.0), (230.0, 256.0), [32, 37, 64, 255], [8, 9, 15, 255]) };
+    pix.fill_path(&body, &back, FillRule::Winding, ts, None);
+    let round = |width| Stroke { width, line_cap: LineCap::Round, ..Stroke::default() };
+    let wave = |top: f32, reach: f32| {
+        let mut p = PathBuilder::new();
+        p.move_to(112.0, top);
+        p.cubic_to(reach, top, reach, 256.0 - top, 112.0, 256.0 - top);
+        p.finish().unwrap()
     };
-    for &(x, h) in bars {
-        pix.fill_path(&rounded(x - width / 2.0, 128.0 - h / 2.0, width, h, width / 2.0), &white, FillRule::Winding, ts, None);
+    let width = if small { 34.0 } else { 22.0 };
+    pix.fill_path(&rounded(68.0 - width / 2.0, 49.0, width, 158.0, width / 2.0), &white, FillRule::Winding, ts, None);
+    if small {
+        pix.stroke_path(&wave(62.0, 236.0), &white, &round(width), ts, None);
+        pix.fill_path(&rounded(106.0, 108.0, 40.0, 40.0, 20.0), &white, FillRule::Winding, ts, None);
+        return pix;
+    }
+    pix.stroke_path(&body, &gradient((0.0, 0.0), (256.0, 256.0), [80, 215, 255, 170], [170, 105, 255, 170]), &round(4.0), ts, None);
+    for y in [49.0, 185.0] {
+        pix.fill_path(&rounded(44.0, y, 48.0, 22.0, 11.0), &white, FillRule::Winding, ts, None);
+    }
+    for (top, reach) in [(60.0, 228.0), (96.0, 162.0)] {
+        let path = wave(top, reach);
+        let mut glow = gradient((60.0, 40.0), (200.0, 220.0), [70, 222, 255, 9], [172, 105, 255, 9]);
+        glow.anti_alias = true;
+        for extra in [34.0, 27.0, 20.0, 13.0, 6.0] {
+            pix.stroke_path(&path, &glow, &round(width + extra), ts, None);
+        }
+        pix.stroke_path(&path, &neon, &round(width), ts, None);
     }
     pix
 }
+
 /// An .ico file holding one PNG per size.
 fn ico(sizes: &[u32]) -> Vec<u8> {
     let images: Vec<(u32, Vec<u8>)> = sizes.iter().map(|&n| (n, draw(n).encode_png().unwrap())).collect();

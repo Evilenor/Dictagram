@@ -505,8 +505,11 @@ impl Page<'_> {
         let s = self.s;
         fill(&mut self.pix, [0.0, 0.0, 220.0 * s, h], 0.0, [15, 16, 22, 255]);
         line(&mut self.pix, (220.0 * s, 0.0), (220.0 * s, h), EDGE, s);
-        disc(&mut self.pix, 34.0 * s, 36.0 * s, 16.0 * s, BLUE);
-        self.icon(Icon::Mic, 20.0 * s, 22.0 * s, [255, 255, 255, 255]);
+        static LOGO: std::sync::OnceLock<Pixmap> = std::sync::OnceLock::new();
+        let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
+        let k = 42.0 * s / logo.width() as f32;
+        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 12.0 * s, 15.0 * s), None);
         self.text("Dictagram", 60.0 * s, 19.0 * s, 150.0 * s, 16.5, WHITE, true, None);
         self.text("Local dictation", 60.0 * s, 41.0 * s, 150.0 * s, 11.0, GREY, false, None);
         let p = [10.0 * s, (82.0 + 42.0 * pill) * s, 200.0 * s, 38.0 * s];
