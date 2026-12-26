@@ -1,0 +1,95 @@
+//! Microphone, 16 kHz mono, through the Windows wave API (Windows resamples for us).
+use std::ptr::null_mut;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::thread::JoinHandle;
+
+use windows_sys::Win32::Media::Audio::*;
+
+use crate::worker::Cmd;
+
+/// Loudness of the last 50 ms, 0..1, as f32 bits: drives the wave around the send button.
+pub static LEVEL: AtomicU32 = AtomicU32::new(0);
+
+const BUFFERS: usize = 8;
+const SAMPLES: usize = 800;
+
+pub struct Mic {
+    stop: Arc<AtomicBool>,
+    pub paused: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Mic {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        LEVEL.store(0, Ordering::Relaxed);
+    }
+}
+
+pub fn start(tx: Sender<Cmd>) -> Result<Mic, String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let paused = Arc::new(AtomicBool::new(false));
+    let (stopping, pausing) = (stop.clone(), paused.clone());
+    let (ready_tx, ready_rx) = channel::<Result<(), String>>();
+    let thread = std::thread::spawn(move || unsafe {
+        let format = WAVEFORMATEX { wFormatTag: 1, nChannels: 1, nSamplesPerSec: 16_000, nAvgBytesPerSec: 32_000, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
+        let mut wave: HWAVEIN = null_mut();
+        let code = waveInOpen(&mut wave, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
+        if code != 0 {
+            let _ = ready_tx.send(Err(format!("Microphone is not available (error {code})")));
+            return;
+        }
+        let size = size_of::<WAVEHDR>() as u32;
+        let mut data = vec![[0i16; SAMPLES]; BUFFERS];
+        let mut headers: Vec<WAVEHDR> = (0..BUFFERS).map(|_| std::mem::zeroed()).collect();
+        for (h, d) in headers.iter_mut().zip(data.iter_mut()) {
+            h.lpData = d.as_mut_ptr().cast();
+            h.dwBufferLength = (SAMPLES * 2) as u32;
+            waveInPrepareHeader(wave, h, size);
+            waveInAddBuffer(wave, h, size);
+        }
+        waveInStart(wave);
+        let _ = ready_tx.send(Ok(()));
+        let mut next = 0;
+        loop {
+            let ending = stopping.load(Ordering::SeqCst);
+            if ending {
+                waveInReset(wave); // hands back every buffer, with what it holds
+            }
+            for _ in 0..BUFFERS {
+                if headers[next].dwFlags & WHDR_DONE == 0 {
+                    break;
+                }
+                let n = headers[next].dwBytesRecorded as usize / 2;
+                if n > 0 && !pausing.load(Ordering::Relaxed) {
+                    let chunk: Vec<f32> = data[next][..n].iter().map(|&s| s as f32 / 32768.0).collect();
+                    let rms = (chunk.iter().map(|x| x * x).sum::<f32>() / n as f32).sqrt();
+                    LEVEL.store((rms * 8.0).min(1.0).to_bits(), Ordering::Relaxed);
+                    let _ = tx.send(Cmd::Audio(chunk));
+                } else {
+                    LEVEL.store(0, Ordering::Relaxed);
+                }
+                if !ending {
+                    headers[next].dwBytesRecorded = 0;
+                    waveInAddBuffer(wave, &mut headers[next], size);
+                }
+                next = (next + 1) % BUFFERS;
+            }
+            if ending {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        for h in headers.iter_mut() {
+            waveInUnprepareHeader(wave, h, size);
+        }
+        waveInClose(wave);
+    });
+    ready_rx.recv().map_err(|_| "Microphone thread stopped".to_string())??;
+    Ok(Mic { stop, paused, thread: Some(thread) })
+}

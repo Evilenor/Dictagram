@@ -1,0 +1,49 @@
+//! Transcribe files:  cli [--lang fa] [--export] [--out result.tsv] a.wav b.mp3 ...
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use dictagram::asr::{Engine, RATE, join};
+use dictagram::{export, models_dir, transcribe_file, wav};
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), String> {
+    let (mut forced, mut save, mut out, mut mixed, mut files) = (None, false, None, true, Vec::new());
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--lang" => forced = args.next(),
+            "--export" => save = true,
+            "--no-mixed" => mixed = false,
+            "--out" => out = args.next(),
+            _ => files.push(PathBuf::from(a)),
+        }
+    }
+    if files.is_empty() {
+        return Err("usage: cli [--lang xx] [--export] [--no-mixed] [--out file.tsv] audio files".into());
+    }
+    let mut e = Engine::open(models_dir())?;
+    e.mixed = mixed;
+    let mut sink: Box<dyn Write> = match &out {
+        Some(p) => Box::new(std::fs::File::create(p).map_err(|e| e.to_string())?),
+        None => Box::new(std::io::stdout()),
+    };
+    for f in files {
+        let ms = wav::load(&f)?.len() * 1000 / RATE;
+        let t = Instant::now();
+        let (lang, words) = transcribe_file(&mut e, &f, forced.as_deref())?;
+        let spent = t.elapsed().as_millis();
+        if save {
+            export(&f, &words)?;
+        }
+        let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        writeln!(sink, "{name}\t{lang}\t1.00\t{ms}\t{spent}\t{}", join(&words).replace('\n', " ")).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

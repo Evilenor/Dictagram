@@ -1,0 +1,9 @@
+/target/
+/models/
+/dl/
+/testdata/
+/shots/
+/dist/
+*.zip
+*.wav
+*.part
