@@ -117,6 +117,68 @@ impl Painter {
         Block { buffer, width: w, height: h }
     }
 
+    /// Like `rich`, with its own line height; each run's index rides along on its glyphs for `put_fx`.
+    pub fn lines(&mut self, spans: &[(String, Rgba)], size: f32, line: f32, width: f32) -> Block {
+        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line.round()));
+        buffer.set_size(Some(width), None);
+        let base = Attrs::new().family(Family::Name("Roboto"));
+        buffer.set_rich_text(spans.iter().enumerate().map(|(i, (t, _))| (t.as_str(), base.clone().metadata(i))), &base, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.fonts, false);
+        let (mut w, mut h) = (0f32, 0f32);
+        for run in buffer.layout_runs() {
+            w = w.max(run.line_w);
+            h = h.max(run.line_top + run.line_height);
+        }
+        Block { buffer, width: w, height: h }
+    }
+
+    /// Where run `index` landed, relative to the block's corner (its first line if it wraps).
+    pub fn place(block: &Block, index: usize) -> Option<Area> {
+        block.buffer.layout_runs().find_map(|run| {
+            let (l, r) = run.glyphs.iter().filter(|g| g.metadata == index)
+                .fold((f32::MAX, f32::MIN), |(l, r), g| (l.min(g.x), r.max(g.x + g.w)));
+            (r > l).then_some([l, run.line_top, r - l, run.line_height])
+        })
+    }
+
+    /// Draws a block from `lines` glyph by glyph. `colour` paints a pixel of run `i` at screen column x;
+    /// `scale` grows a run around its own middle, so joined scripts stay joined.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_fx(&mut self, pix: &mut Pixmap, block: &Block, x: f32, y: f32, top: f32, bottom: f32,
+        colour: &dyn Fn(usize, f32) -> Rgba, scale: &dyn Fn(usize) -> f32) {
+        let (w, h) = (pix.width() as i32, pix.height() as i32);
+        let scrolled = y < top;
+        let (top, bottom) = ((top as i32).max(0), (bottom as i32).min(h));
+        let data = pix.data_mut();
+        for run in block.buffer.layout_runs() {
+            let fade = if scrolled { (run.line_height as u32).max(1) } else { 0 };
+            let base = y + run.line_y;
+            for word in run.glyphs.chunk_by(|a, b| a.metadata == b.metadata) {
+                let index = word[0].metadata;
+                let (l, r) = word.iter().fold((f32::MAX, f32::MIN), |(l, r), g| (l.min(g.x), r.max(g.x + g.w)));
+                let k = (scale(index) * 32.0).round() / 32.0;
+                let pivot = (x + (l + r) / 2.0, base - run.line_height * 0.3);
+                let offset = (x * k + pivot.0 * (1.0 - k), base * k + pivot.1 * (1.0 - k));
+                for glyph in word {
+                    let at = glyph.physical(offset, k);
+                    self.cache.with_pixels(&mut self.fonts, at.cache_key, Color::rgb(255, 255, 255), |gx, gy, c| {
+                        let (px, py) = (at.x + gx, at.y + gy);
+                        if px < 0 || px >= w || py < top || py >= bottom { return; }
+                        let paint = colour(index, px as f32);
+                        if [paint[0], paint[1], paint[2]] == [BLANK[0], BLANK[1], BLANK[2]] { return; }
+                        let mut a = c.a() as u32 * paint[3] as u32 / 255;
+                        if fade > 0 { a = a * ((py - top) as u32).min(fade) / fade; }
+                        if a == 0 { return; }
+                        let i = ((py * w + px) * 4) as usize;
+                        for (n, s) in [paint[0], paint[1], paint[2], 255].into_iter().enumerate() {
+                            data[i + n] = ((s as u32 * a + data[i + n] as u32 * (255 - a)) / 255) as u8;
+                        }
+                    });
+                }
+            }
+        }
+    }
+
     /// Draws a block at (x, y), only between the rows `top` and `bottom`.
     pub fn put(&mut self, pix: &mut Pixmap, block: &mut Block, x: f32, y: f32, top: f32, bottom: f32) {
         let (w, h) = (pix.width() as i32, pix.height() as i32);
@@ -417,6 +479,30 @@ pub fn glass(pix: &mut Pixmap, behind: Option<(&Backdrop, f32, f32)>, a: Area, r
             over(&mut data[i..i + 4], c, cover * solid);
         }
     }
+}
+
+/// Telegram's paper plane (res/drawable/send_plane_24.xml, GPL), `size` wide, centred on (x, y).
+pub fn plane(pix: &mut Pixmap, x: f32, y: f32, size: f32, c: Rgba) {
+    const D: &str = "M6.232,35.046C22.115,28.147 32.706,23.599 38.006,21.401C53.136,15.126 56.28,14.036 58.329,14C58.78,13.992 59.788,14.104 60.441,14.632C60.992,15.078 61.143,15.68 61.216,16.103C61.289,16.526 61.379,17.489 61.307,18.241C60.487,26.831 56.939,47.675 55.134,57.295C54.371,61.366 52.867,62.731 51.411,62.865C48.247,63.155 45.844,60.78 42.78,58.777C37.985,55.643 35.276,53.692 30.621,50.634C25.242,47.1 28.729,45.157 31.795,41.983C32.597,41.152 46.537,28.51 46.807,27.363C46.841,27.22 46.872,26.685 46.554,26.403C46.235,26.12 45.765,26.217 45.426,26.294C44.945,26.402 37.284,31.451 22.444,41.438C20.27,42.927 18.3,43.652 16.536,43.614C14.591,43.572 10.849,42.518 8.067,41.616C4.655,40.51 2.448,39.938 2.684,38.06C2.807,37.082 3.99,36.077 6.232,35.046Z";
+    let mut path = PathBuilder::new();
+    let k = size / 59.0;
+    for command in D.split_inclusive(|ch: char| ch.is_ascii_alphabetic()).scan('Z', |last, part| {
+        let letter = part.chars().last().filter(char::is_ascii_alphabetic);
+        let numbers = part.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
+        let run = (*last, numbers);
+        *last = letter.unwrap_or(*last);
+        Some(run)
+    }) {
+        let v: Vec<f32> = command.1.split([',', ' ']).filter_map(|n| n.parse().ok()).collect();
+        let at = |i: usize| (x + (v[i] - 32.0) * k, y + (v[i + 1] - 38.5) * k);
+        match command.0 {
+            'M' if v.len() == 2 => path.move_to(at(0).0, at(0).1),
+            'C' if v.len() == 6 => path.cubic_to(at(0).0, at(0).1, at(2).0, at(2).1, at(4).0, at(4).1),
+            _ => {}
+        }
+    }
+    path.close();
+    fill_path(pix, path.finish(), c);
 }
 
 /// A Telegram icon mask, tinted, `size` wide and centred on (x, y).

@@ -1,14 +1,15 @@
-//! The dictation panel, measured from Telegram's (dp), in liquid glass.
+//! The dictation panel: Telegram's, laid out from its source and from a recording of it (all in dp).
 
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 use cosmic_text::Align;
-use tiny_skia::Pixmap;
+use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 use dictagram::asr::Kind;
 
 use crate::canvas::*;
+use crate::glow;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Hit { Gear, Language, Send, Copy, Pause, Cancel }
@@ -19,7 +20,6 @@ pub struct View {
     pub was: String,
     pub swap: f32,
     /// Seconds the panel has been open.
-    #[allow(dead_code)]
     pub age: f32,
     pub copied: bool,
     pub words: Vec<(String, Kind, bool)>,
@@ -29,6 +29,7 @@ pub struct View {
     pub finishing: bool,
     pub polishing: bool,
     /// Seconds since the last state change; drives the animations.
+    #[allow(dead_code)]
     pub clock: f32,
     pub message: String,
 }
@@ -37,175 +38,295 @@ pub struct View {
 pub type Behind<'a> = Option<(&'a Backdrop, i32, i32)>;
 
 /// Width of the panel and its height at the tallest, in dp.
-pub const WIDTH: f32 = 396.0;
-pub const TALLEST: f32 = 338.0;
+pub const WIDTH: f32 = 476.0;
+pub const TALLEST: f32 = 312.0;
 
-const WHITE: Rgba = [250, 245, 235, 255];
-const BLUE: Rgba = [250, 245, 235, 255];
-const LINK: Rgba = [219, 212, 196, 255];
-const PILL: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.2 };
-const BAR: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.2 };
-const FIELD: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.0 };
-const PAUSE: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.2 };
-const NOTE: Glass = Glass { tint: [17, 17, 20], body: 0.95, shadow: 0.2 };
+const LEFT: f32 = 28.0; // room for the glow
+const FIELD_WIDE: f32 = 346.0;
+const FIELD_TOP: f32 = 52.0;
+const LINE: f32 = 22.0;
 
-fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> Rgba {
-    let m = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t.clamp(0.0, 1.0)) as u8;
-    [m(0), m(1), m(2), 255]
+const WHITE: Rgba = [255, 255, 255, 255];
+const ACCENT: Rgba = [88, 168, 243, 255];
+const GREY: Rgba = [142, 145, 152, 255];
+const PILL: [u8; 3] = [30, 31, 34];
+const BAR: [u8; 3] = [29, 29, 29];
+const FIELD: [u8; 3] = [29, 29, 31];
+const NOTE: Glass = Glass { tint: [29, 29, 31], body: 0.95, shadow: 0.2 };
+
+struct Word { text: String, born: Instant, pops: bool, sparked: bool, draft: bool, settled: Option<Instant> }
+
+struct Motion { words: Vec<Word>, send: Option<Instant>, height: f32, level: f32, last: Instant }
+
+static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), send: None, height: 0.0, level: 0.0, last: Instant::now() }));
+static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-/// The screen position of a `w` by `h` window standing on the anchor of `behind`.
-fn placed<'a>(behind: Behind<'a>, w: u32, h: u32) -> Option<(&'a Backdrop, f32, f32)> {
-    behind.map(|(b, centre, bottom)| (b, (centre - w as i32 / 2) as f32, (bottom - h as i32) as f32))
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+}
+
+fn ease_back(t: f32) -> f32 {
+    let u = t.clamp(0.0, 1.0) - 1.0;
+    1.0 + 2.4 * u * u * u + 1.4 * u * u
+}
+
+fn blend(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    std::array::from_fn(|k| (a[k] as f32 + (b[k] as f32 - a[k] as f32) * t.clamp(0.0, 1.0)) as u8)
+}
+
+/// Telegram's flat glass: a soft shadow, a dark fill and a faint rim.
+fn slab(pix: &mut Pixmap, a: Area, r: f32, tint: [u8; 3], shadow: bool, s: f32) {
+    if shadow {
+        for (grow, alpha) in [(6.0, 10), (3.5, 16), (1.5, 24)] {
+            let g = grow * s;
+            fill(pix, [a[0] - g, a[1] - g + 2.0 * s, a[2] + 2.0 * g, a[3] + 2.0 * g], r + g, [0, 0, 0, alpha]);
+        }
+    }
+    fill(pix, a, r, [tint[0], tint[1], tint[2], 244]);
+    let w = s.floor().max(1.0);
+    outline(pix, [a[0] + w / 2.0, a[1] + w / 2.0, a[2] - w, a[3] - w], r - w / 2.0, [255, 255, 255, 30], w);
+}
+
+/// The chat bubble with two lines on the "Send as text" pill.
+fn bubble(pix: &mut Pixmap, x: f32, y: f32, s: f32) {
+    let k = |v: f32| v * s;
+    ring(pix, x, y, k(7.6), WHITE, k(1.5));
+    line(pix, (x - k(5.4), y + k(5.4)), (x - k(7.8), y + k(8.2)), WHITE, k(1.5));
+    line(pix, (x - k(3.4), y - k(2.0)), (x + k(3.4), y - k(2.0)), WHITE, k(1.4));
+    line(pix, (x - k(3.4), y + k(1.8)), (x + k(1.0), y + k(1.8)), WHITE, k(1.4));
 }
 
 /// Draws the panel at scale `s` and returns it with the places that can be clicked.
-pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(Area, Hit)>) {
+pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<(Area, Hit)>) {
     let k = |x: f32| x * s;
-    // while the accurate pass runs, a band of light sweeps over the words
+    let now = Instant::now();
+    let t = EPOCH.elapsed().as_secs_f32();
     let busy = v.polishing || v.finishing;
-    // Telegram's arrival colour and blue-violet shimmer, widened to a soft rainbow
-    const HUES: [[u8; 3]; 5] = [[91, 139, 255], [162, 124, 255], [255, 122, 200], [255, 184, 107], [94, 214, 196]];
-    static BORN: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
-    let mut born = BORN.lock().unwrap_or_else(|e| e.into_inner());
-    if v.words.is_empty() { born.clear(); }
-    let mut spans: Vec<(String, Rgba)> = v.words.iter().enumerate().map(|(i, (word, kind, join))| {
-        if born.len() <= i { born.push((word.clone(), Instant::now())); }
-        else if born[i].0 != *word { born[i] = (word.clone(), Instant::now()); }
-        let age = born[i].1.elapsed().as_secs_f32();
-        let settle = (age / 1.5).min(1.0);
-        let mut colour = mix(HUES[i % 5], [250, 245, 235], settle * settle);
-        if busy {
-            let f = (i as f32 * 0.35 - v.clock * 5.0).rem_euclid(5.0);
-            colour = mix(HUES[f as usize % 5], HUES[(f as usize + 1) % 5], f.fract());
-        } else if matches!(kind, Kind::Tail) { colour[3] = 170; }
-        colour[3] = (colour[3] as f32 * (0.35 + 0.65 * (age / 0.32).min(1.0))) as u8;
-        let space = if i > 0 && !join { " " } else { "" };
-        (format!("{space}{word}"), colour)
-    }).collect();
-    if !v.message.is_empty() {
-        spans = vec![(v.message.clone(), [255, 170, 150, 255])];
-    } else if spans.is_empty() {
-        let hint = if v.paused { "Paused" } else if v.finishing { "Writing\u{2026}" } else { "Listening\u{2026}" };
-        spans = vec![(hint.to_string(), [170, 180, 204, 255])];
-    } else if !v.finishing {
-        let on = (v.ms / 500) % 2 == 0;
-        spans.push(("|".to_string(), if on { [219, 212, 196, 184] } else { BLANK }));
+    let mut motion = MOTION.lock().unwrap_or_else(|e| e.into_inner());
+    let m = &mut *motion;
+    let dt = now.duration_since(m.last).as_secs_f32();
+    m.last = now;
+
+    // the voice, smoothed as Telegram does: quick to rise, slow to fall
+    let loud = if v.paused { 0.0 } else if busy { 0.55 } else { v.level.clamp(0.0, 1.0) };
+    let tau = if loud > m.level { 0.12 } else { 0.40 };
+    m.level += (loud - m.level) * (1.0 - (-dt.min(0.1) / tau).exp());
+    let level = m.level;
+
+    // new words form one after another; a revised word only turns blue again
+    if v.words.is_empty() { m.words.clear(); }
+    m.words.truncate(v.words.len());
+    let mut wait = 0.0f32;
+    for (i, (text, kind, _)) in v.words.iter().enumerate() {
+        let draft = matches!(kind, Kind::Tail);
+        if i >= m.words.len() {
+            let born = now + std::time::Duration::from_secs_f32(wait);
+            wait = (wait + 0.022 * text.chars().count() as f32).min(0.9);
+            m.words.push(Word { text: text.clone(), born, pops: true, sparked: false, draft, settled: None });
+            continue;
+        }
+        let w = &mut m.words[i];
+        if w.text != *text {
+            (w.text, w.born, w.pops) = (text.clone(), now, false);
+        }
+        if w.draft && !draft { w.settled = Some(now); }
+        w.draft = draft;
     }
-    let mut text = p.rich(&spans, k(16.0), k(270.0), false, None);
-    let box_h = (text.height + k(18.0)).clamp(k(38.0), k(200.0));
-    let box_y = k(50.0);
+
+    // what the field says, and how each run of it looks
+    let mut spans: Vec<(String, Rgba)> = Vec::new();
+    let mut looks: Vec<(Rgba, f32)> = Vec::new();
+    if !v.message.is_empty() {
+        spans.push((v.message.clone(), WHITE));
+        looks.push(([255, 170, 150, 255], 1.0));
+    } else if v.words.is_empty() {
+        let hint = if v.paused { "Paused" } else if v.finishing { "Writing\u{2026}" } else { "Listening\u{2026}" };
+        spans.push((hint.to_string(), WHITE));
+        looks.push((GREY, 1.0));
+    } else {
+        for (i, ((word, _, join), w)) in v.words.iter().zip(&m.words).enumerate() {
+            let space = if i > 0 && !join { " " } else { "" };
+            spans.push((format!("{space}{word}"), WHITE));
+            let age = now.checked_duration_since(w.born).map(|d| d.as_secs_f32());
+            let (mut colour, mut size) = (ACCENT, 1.0);
+            match age {
+                None => colour[3] = 0,
+                Some(age) => {
+                    colour = blend(ACCENT, WHITE, ease_in_out((age - 0.45) / 0.75));
+                    let mut alpha = if w.pops { ease_out(age / 0.2) } else { 1.0 };
+                    if w.draft {
+                        alpha *= 0.5;
+                    } else if let Some(at) = w.settled {
+                        alpha *= 0.5 + 0.5 * ease_in_out(at.elapsed().as_secs_f32() / 0.3);
+                    }
+                    colour[3] = (255.0 * alpha) as u8;
+                    if w.pops && age < 0.32 { size = 0.6 + 0.4 * ease_back(age / 0.32); }
+                }
+            }
+            looks.push((colour, size));
+        }
+        if !v.finishing {
+            let on = (v.ms / 500) % 2 == 0;
+            spans.push(("|".to_string(), WHITE));
+            looks.push((if on { ACCENT } else { BLANK }, 1.0));
+        }
+    }
+    let text = p.lines(&spans, k(18.0), k(LINE), k(FIELD_WIDE - 34.0));
+
+    // the field grows and shrinks smoothly
+    let target = (text.height + k(22.0)).clamp(k(44.0), k(22.0 + 6.0 * LINE));
+    if m.height <= 0.0 || v.age < 0.05 { m.height = target; }
+    m.height += (target - m.height) * (1.0 - (-dt / 0.06).exp());
+    let box_h = m.height.round();
+    let box_y = k(FIELD_TOP);
     let mid = box_y + box_h + k(30.0);
-    let height = mid + k(58.0);
+    let height = mid + k(74.0);
     let mut pix = Pixmap::new(k(WIDTH) as u32, height.ceil() as u32).expect("panel size");
-    let seen = placed(behind, pix.width(), pix.height());
     let mut hits = Vec::new();
-    let cy = k(23.0);
+    let left = k(LEFT);
+    let cy = box_y - k(26.0);
+
+    // the field and its light
+    let field = [left.round(), box_y.round(), k(FIELD_WIDE).round(), box_h];
+    slab(&mut pix, field, k(22.0), FIELD, false, s);
+    glow::draw(&mut pix, field, k(22.0), s, t, level, busy);
+
+    // bottom bar: the red dot, the time, Cancel
+    slab(&mut pix, [left, mid - k(22.0), k(392.0), k(44.0)], k(22.0), BAR, true, s);
+    let pulse = if v.paused { 1.0 } else { 0.62 + 0.38 * (t * 3.6).cos() };
+    disc(&mut pix, left + k(26.0), mid, k(5.0), [229, 78, 70, (255.0 * pulse) as u8]);
+    let timer = format!("{}:{:02},{}", v.ms / 60_000, v.ms / 1000 % 60, v.ms / 100 % 10);
+    p.text(&mut pix, &timer, left + k(46.0), mid - k(12.0), k(90.0), k(16.0), WHITE, true, None);
+    p.text(&mut pix, "Cancel", left + k(148.0), mid - k(12.0), k(100.0), k(16.0), ACCENT, true, Some(Align::Center));
+    hits.push(([left + k(158.0), mid - k(20.0), k(80.0), k(40.0)], Hit::Cancel));
+
+    // the words, with a few sparks where each one starts to form
+    let (text_x, text_y) = (left + k(17.0), box_y + box_h - k(11.0) - text.height);
+    if !v.words.is_empty() {
+        for (i, w) in m.words.iter_mut().enumerate() {
+            if w.sparked || now < w.born { continue; }
+            w.sparked = true;
+            if let Some([wx, wy, ww, wh]) = Painter::place(&text, i).filter(|_| w.pops) {
+                glow::word(field, [text_x + wx, text_y + wy, ww, wh], level, s);
+            }
+        }
+    }
+    glow::sparks(&mut pix, field, k(22.0), level, s);
+    // the accurate pass: blue and violet drift through the letters
+    let band = k(150.0);
+    let (near, far) = (blend(WHITE, [91, 140, 255, 255], 0.6), blend(WHITE, [162, 124, 255, 255], 0.6));
+    let shimmer = busy && !v.words.is_empty();
+    let paint = |i: usize, x: f32| {
+        let (colour, _) = looks[i];
+        if !shimmer || colour == BLANK { return colour; }
+        let mut u = ((x - t * k(190.0)) / band).rem_euclid(2.0);
+        if u > 1.0 { u = 2.0 - u; }
+        let mut c = if u < 0.3 {
+            blend(WHITE, near, u / 0.3)
+        } else if u < 0.7 {
+            blend(near, far, (u - 0.3) / 0.4)
+        } else {
+            blend(far, WHITE, (u - 0.7) / 0.3)
+        };
+        c[3] = colour[3];
+        c
+    };
+    p.put_fx(&mut pix, &text, text_x, text_y, box_y + k(3.0), box_y + box_h - k(3.0), &paint, &|i| looks[i].1);
 
     // gear
-    let gx = k(25.0);
-    glass(&mut pix, seen, [gx - k(17.0), cy - k(17.0), k(34.0), k(34.0)], k(17.0), &PILL, s);
+    let gx = left + k(20.0);
+    let gear = [gx - k(18.0), cy - k(18.0), k(36.0), k(36.0)];
+    slab(&mut pix, gear, k(18.0), PILL, true, s);
     stamp(&mut pix, include_bytes!("../assets/telegram/settings.png"), gx, cy, k(22.0), WHITE);
-    hits.push(([gx - k(17.0), cy - k(17.0), k(34.0), k(34.0)], Hit::Gear));
+    hits.push((gear, Hit::Gear));
 
     // language pill: globe, name, chevron; a new language rolls in from below
-    let t = 1.0 - v.swap.clamp(0.0, 1.0);
-    let ease = 1.0 - t * t * t;
-    let from = [70, 76, 92];
-    let mut new = p.rich(&[(v.language.clone(), mix(from, [255, 255, 255], ease))], k(14.5), k(220.0), true, None);
-    let mut old = p.rich(&[(v.was.clone(), mix(from, [255, 255, 255], 1.0 - ease))], k(14.5), k(220.0), true, None);
-    let label_w = if v.was.is_empty() { new.width } else { old.width + (new.width - old.width) * ease };
-    let pill = [k(49.0), k(6.0), label_w + k(62.0), k(34.0)];
-    glass(&mut pix, seen, pill, k(17.0), &PILL, s);
-    let ix = pill[0] + k(19.0);
-    stamp(&mut pix, include_bytes!("../assets/telegram/globe.png"), ix, cy, k(20.0), WHITE);
-    let (clip_top, clip_bottom) = (pill[1] + k(3.0), pill[1] + pill[3] - k(3.0));
+    let swap = ease_out(v.swap);
+    let shade = |name: &str, a: f32| {
+        let dim = if name.ends_with('\u{2026}') { 128.0 } else { 255.0 };
+        [255, 255, 255, (dim * a.clamp(0.0, 1.0)) as u8]
+    };
+    let new = p.rich(&[(v.language.clone(), shade(&v.language, swap))], k(15.0), k(220.0), true, None);
+    let old = p.rich(&[(v.was.clone(), shade(&v.was, 1.0 - swap))], k(15.0), k(220.0), true, None);
+    let label_w = if v.was.is_empty() { new.width } else { old.width + (new.width - old.width) * swap };
+    let pill = [left + k(46.0), cy - k(18.0), label_w + k(65.0), k(36.0)];
+    slab(&mut pix, pill, k(18.0), PILL, true, s);
+    stamp(&mut pix, include_bytes!("../assets/telegram/globe.png"), pill[0] + k(21.0), cy, k(19.0), WHITE);
+    let (clip_top, clip_bottom) = (pill[1] + k(4.0), pill[1] + pill[3] - k(4.0));
     let label_y = cy - new.height / 2.0;
-    p.put(&mut pix, &mut new, pill[0] + k(33.0), label_y + k(20.0) * (1.0 - ease), clip_top, clip_bottom);
+    let fade_in = shade(&v.language, (swap - 0.2) / 0.8);
+    p.put_fx(&mut pix, &new, pill[0] + k(36.0), label_y + k(11.0) * (1.0 - swap), clip_top, clip_bottom, &|_, _| fade_in, &|_| 1.0);
     if v.swap < 1.0 && !v.was.is_empty() {
-        p.put(&mut pix, &mut old, pill[0] + k(33.0), label_y - k(20.0) * ease, clip_top, clip_bottom);
-        outline(&mut pix, pill, k(17.0), [90, 190, 255, (230.0 * t) as u8], k(1.6));
+        let fade_out = shade(&v.was, 1.0 - swap * 1.8);
+        // never above the resting line, so the scrolled-text fade stays out of it
+        p.put_fx(&mut pix, &old, pill[0] + k(36.0), label_y - k(11.0) * swap, clip_top.min(label_y - k(11.0)), clip_bottom, &|_, _| fade_out, &|_| 1.0);
     }
     let ax = pill[0] + pill[2] - k(18.0);
-    line(&mut pix, (ax - k(4.0), cy + k(2.0)), (ax, cy - k(2.0)), WHITE, k(1.6));
-    line(&mut pix, (ax, cy - k(2.0)), (ax + k(4.0), cy + k(2.0)), WHITE, k(1.6));
+    line(&mut pix, (ax - k(4.5), cy + k(2.0)), (ax, cy - k(2.5)), WHITE, k(1.7));
+    line(&mut pix, (ax, cy - k(2.5)), (ax + k(4.5), cy + k(2.0)), WHITE, k(1.7));
     hits.push((pill, Hit::Language));
 
-    // send-as-text pill and copy button
-    if !v.words.is_empty() && !v.finishing {
-        // a long language name squeezes this pill down to its icon
-        let room = k(WIDTH) - (pill[0] + pill[2]) - k(56.0);
-        let full = room >= k(84.0);
-        let send = [pill[0] + pill[2] + k(7.0), k(6.0), if full { k(84.0) } else { k(34.0) }, k(34.0)];
-        glass(&mut pix, seen, send, k(17.0), &PILL, s);
-        let bx = send[0] + if full { k(21.0) } else { k(17.0) };
-        ring(&mut pix, bx, cy, k(8.0), WHITE, k(1.5));
-        line(&mut pix, (bx - k(6.0), cy + k(5.0)), (bx - k(8.0), cy + k(9.0)), WHITE, k(1.5));
-        line(&mut pix, (bx - k(3.5), cy - k(2.0)), (bx + k(3.5), cy - k(2.0)), WHITE, k(1.3));
-        line(&mut pix, (bx - k(3.5), cy + k(2.0)), (bx + k(1.0), cy + k(2.0)), WHITE, k(1.3));
-        if full {
-            p.text(&mut pix, "Send", send[0] + k(37.0), cy - k(10.0), k(46.0), k(14.5), WHITE, true, None);
-        }
-        hits.push((send, Hit::Send));
-
-        let c = send[0] + send[2] + k(24.0);
-        let area = [c - k(17.0), cy - k(17.0), k(34.0), k(34.0)];
-        glass(&mut pix, seen, area, k(17.0), &PILL, s);
+    // "Send" as text springs in with the first words, with our copy button beside it
+    if v.words.is_empty() || v.finishing {
+        m.send = None;
+    } else {
+        let born = *m.send.get_or_insert(now);
+        let at = born.elapsed().as_secs_f32();
+        let grow = 0.6 + 0.4 * ease_back(at / 0.28);
+        let margin = k(10.0);
+        let send = [pill[0] + pill[2] + k(8.0), cy - k(18.0), k(92.0), k(36.0)];
+        let copy = [send[0] + send[2] + k(8.0), cy - k(18.0), k(36.0), k(36.0)];
+        let whole = copy[0] + copy[2] - send[0];
+        let mut row = Pixmap::new((whole + 2.0 * margin) as u32, (k(36.0) + 2.0 * margin) as u32).expect("pill row");
+        let (mx, my) = (margin, margin + k(18.0));
+        slab(&mut row, [mx, margin, send[2], send[3]], k(18.0), PILL, true, s);
+        bubble(&mut row, mx + k(22.0), my, s);
+        p.text(&mut row, "Send", mx + k(38.0), my - k(11.5), k(60.0), k(15.0), WHITE, true, None);
+        let cx = mx + copy[0] - send[0] + k(18.0);
+        slab(&mut row, [cx - k(18.0), margin, k(36.0), k(36.0)], k(18.0), PILL, true, s);
         if v.copied {
             let green = [70, 215, 120, 255];
-            line(&mut pix, (c - k(6.0), cy), (c - k(2.0), cy + k(4.0)), green, k(2.0));
-            line(&mut pix, (c - k(2.0), cy + k(4.0)), (c + k(6.0), cy - k(4.0)), green, k(2.0));
+            line(&mut row, (cx - k(6.0), my), (cx - k(2.0), my + k(4.0)), green, k(2.0));
+            line(&mut row, (cx - k(2.0), my + k(4.0)), (cx + k(6.0), my - k(4.0)), green, k(2.0));
         } else {
-            stamp(&mut pix, include_bytes!("../assets/telegram/copy.png"), c, cy, k(20.0), WHITE);
+            stamp(&mut row, include_bytes!("../assets/telegram/copy.png"), cx, my, k(19.0), WHITE);
         }
-        hits.push((area, Hit::Copy));
+        let look = PixmapPaint { opacity: ease_out(at / 0.18), quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+        let (px, py) = (send[0] - margin, send[1] - margin);
+        let at_row = Transform::from_row(grow, 0.0, 0.0, grow, px * grow + send[0] * (1.0 - grow), py * grow + cy * (1.0 - grow));
+        pix.draw_pixmap(0, 0, row.as_ref(), &look, at_row, None);
+        hits.push((send, Hit::Send));
+        hits.push((copy, Hit::Copy));
     }
 
-    let frame = [k(8.0), box_y, k(304.0), box_h];
-    let voice = if v.paused { 0.0 } else { v.level.clamp(0.0, 1.0) };
-    glass(&mut pix, seen, frame, k(19.0), &FIELD, s);
-    let rim = if busy { 30 + (60.0 * ((v.clock * 4.0).sin() * 0.5 + 0.5)) as u8 } else { 28 };
-    outline(&mut pix, frame, k(19.0), [255, 255, 255, rim], s);
-    let view_h = box_h - k(18.0);
-    let y = if text.height > view_h { box_y + k(9.0) - (text.height - view_h) } else { box_y + (box_h - text.height) / 2.0 };
-    p.put(&mut pix, &mut text, k(25.0), y, box_y + k(4.0), box_y + box_h - k(4.0));
-
-    // pause sits a fixed step above the frame's bottom, as in Telegram
-    let (px, py) = (k(334.0), box_y + box_h - k(42.0).min(box_h - k(17.0)));
-    glass(&mut pix, seen, [px - k(16.0), py - k(16.0), k(32.0), k(32.0)], k(16.0), &PAUSE, s);
+    // pause sits a fixed step above the field's bottom
+    let (px, py) = (left + k(374.0), box_y + box_h - k(48.0));
+    let pause = [px - k(18.0), py - k(18.0), k(36.0), k(36.0)];
+    slab(&mut pix, pause, k(18.0), PILL, true, s);
+    let dim = [205, 208, 214, 255];
     if v.paused {
-        polygon(&mut pix, &[(px - k(4.0), py - k(7.0)), (px + k(7.0), py), (px - k(4.0), py + k(7.0))], WHITE);
+        polygon(&mut pix, &[(px - k(4.0), py - k(7.0)), (px + k(7.0), py), (px - k(4.0), py + k(7.0))], dim);
     } else {
-        fill(&mut pix, [px - k(5.0), py - k(6.0), k(3.5), k(12.0)], k(1.5), WHITE);
-        fill(&mut pix, [px + k(1.5), py - k(6.0), k(3.5), k(12.0)], k(1.5), WHITE);
+        fill(&mut pix, [px - k(5.5), py - k(6.5), k(4.0), k(13.0)], k(1.5), dim);
+        fill(&mut pix, [px + k(1.5), py - k(6.5), k(4.0), k(13.0)], k(1.5), dim);
     }
-    hits.push(([px - k(18.0), py - k(18.0), k(36.0), k(36.0)], Hit::Pause));
+    hits.push((pause, Hit::Pause));
 
-    // bottom bar
-    glass(&mut pix, seen, [k(8.0), mid - k(20.0), k(310.0), k(40.0)], k(20.0), &BAR, s);
-    let blink = if v.paused || (v.ms / 600) % 2 == 0 { 255 } else { 90 };
-    disc(&mut pix, k(31.0), mid, k(5.5), [240, 90, 82, blink]);
-    let timer = format!("{}:{:02},{}", v.ms / 60_000, v.ms / 1000 % 60, v.ms / 100 % 10);
-    p.text(&mut pix, &timer, k(48.0), mid - k(10.0), k(80.0), k(14.5), WHITE, true, None);
-    p.text(&mut pix, "Cancel", k(228.0), mid - k(10.0), k(72.0), k(15.0), LINK, true, Some(Align::Center));
-    hits.push(([k(230.0), mid - k(20.0), k(68.0), k(40.0)], Hit::Cancel));
-
-    // Dictator's dot scope: 43 by 9 dots, lit by the voice
-    let (bx, t) = (k(338.0), v.ms as f32 / 1000.0);
-    for i in 0..43 {
-        let n = i as f32;
-        let env = (n / 42.0 * std::f32::consts::PI).sin();
-        let wave = (0.55 + 0.35 * (n * 0.55 - t * 7.0).sin() + 0.25 * (n * 0.23 + t * 4.0).sin()).clamp(0.0, 1.0);
-        let lit = 4.5 * env * wave * voice.sqrt();
-        for j in 0..9 {
-            let d = j as f32 - 4.0;
-            let a = if d.abs() <= lit + 0.25 { 255 } else { 34 };
-            disc(&mut pix, k(112.0 + 2.6 * n), mid + k(2.6 * d), k(0.95), [219, 212, 196, a]);
-        }
+    // the big send button, its two halos breathing with the voice
+    let bx = left + k(374.0);
+    let r = k(41.0 + 9.0 * level);
+    for (extra, reach, alpha, speed) in [(14.0, 8.0, 46, 2.3f32), (8.0, 6.0, 92, -3.1)] {
+        let (wx, wy) = ((t * speed).cos() * k(2.5) * level, (t * speed).sin() * k(2.5) * level);
+        disc(&mut pix, bx + wx, mid + wy, r + k(extra + reach * level), [34, 153, 240, alpha]);
     }
-    disc(&mut pix, bx, mid, k(35.0), BLUE);
-    stamp(&mut pix, include_bytes!("../assets/telegram/send.png"), bx + k(2.0), mid, k(56.0), [17, 17, 20, 255]);
-    hits.push(([bx - k(35.0), mid - k(35.0), k(70.0), k(70.0)], Hit::Send));
+    disc(&mut pix, bx, mid, r, [34, 153, 240, 255]);
+    plane(&mut pix, bx - k(1.0), mid + k(0.5), k(29.0), WHITE);
+    hits.push(([bx - k(41.0), mid - k(41.0), k(82.0), k(82.0)], Hit::Send));
 
     let open = (0.2 + v.age / 0.18).min(1.0); // the panel fades in
     if open < 1.0 { for b in pix.data_mut() { *b = (*b as f32 * open) as u8; } }
@@ -218,7 +339,7 @@ pub fn toast(p: &mut Painter, message: &str, s: f32, behind: Behind) -> Pixmap {
     let mut text = p.rich(&[(message.to_string(), WHITE)], k(13.5), k(420.0), true, None);
     let body = [k(14.0), k(12.0), text.width + k(58.0), k(40.0)];
     let mut pix = Pixmap::new((body[2] + k(28.0)).ceil() as u32, k(68.0) as u32).expect("toast size");
-    let seen = placed(behind, pix.width(), pix.height());
+    let seen = behind.map(|(b, centre, bottom)| (b, (centre - pix.width() as i32 / 2) as f32, (bottom - pix.height() as i32) as f32));
     glass(&mut pix, seen, body, k(20.0), &NOTE, s);
     let (cx, cy) = (body[0] + k(21.0), body[1] + k(20.0));
     disc(&mut pix, cx, cy, k(10.0), [52, 199, 89, 255]);

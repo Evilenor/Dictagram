@@ -5,6 +5,7 @@ mod audio;
 mod canvas;
 mod download;
 mod jobs;
+mod glow;
 mod overlay;
 mod page;
 mod popup;
@@ -339,7 +340,7 @@ impl App {
             self.heard = lang;
         }
         let name = match (self.cfg.lang.as_str(), self.heard.as_str()) {
-            ("", "") => "Auto",
+            ("", "") => "Detecting\u{2026}",
             ("", heard) => language_name(heard),
             (chosen, _) => language_name(chosen),
         };

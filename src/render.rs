@@ -52,14 +52,26 @@ pub fn render(dir: &Path) {
     words.push(word("\u{6A9}\u{646}\u{645}", Kind::Tail));
     let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new() };
     let panel = |name: &str, view: &overlay::View, p: &mut Painter| {
+        overlay::draw(p, view, 1.5, None);
+        std::thread::sleep(std::time::Duration::from_millis(2200));
         let (pix, _) = overlay::draw(p, view, 1.5, Some((&back, centre, bottom)));
         save(dir, name, &desk, &pix, centre - pix.width() as i32 / 2, bottom - pix.height() as i32);
     };
     panel("panel.png", &view, &mut p);
+    let bench = |v: &overlay::View, p: &mut Painter| {
+        let t = std::time::Instant::now();
+        for _ in 0..60 {
+            overlay::draw(p, v, 1.5, Some((&back, centre, bottom)));
+        }
+        t.elapsed().as_secs_f32() * 1000.0 / 60.0
+    };
+    let listening = bench(&view, &mut p);
     view.swap = 0.45;
     panel("panel-switching.png", &view, &mut p);
     (view.swap, view.polishing, view.paused) = (1.0, true, true);
     panel("panel-busy.png", &view, &mut p);
+    let checking = bench(&view, &mut p);
+    let _ = std::fs::write(dir.join("bench.txt"), format!("listening {listening:.1} ms, checking {checking:.1} ms"));
     // other scripts, a long language name and the longest the box gets
     (view.polishing, view.paused, view.language) = (false, false, "Azerbaijani".into());
     let many = "\u{4f60}\u{597d}\u{4e16}\u{754c} \u{3053}\u{3093}\u{306b}\u{3061}\u{306f} \u{c548}\u{b155} \u{0e2a}\u{0e27}\u{0e31}\u{0e2a}\u{0e14}\u{0e35} \u{0928}\u{092e}\u{0938}\u{094d}\u{0924}\u{0947} S\u{0259}lam d\u{00fc}nya";
