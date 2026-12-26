@@ -36,6 +36,7 @@ pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
             DwmSetWindowAttribute(page, attribute as _, (&colour as *const u32).cast(), 4);
         }
         let glass = false;
+        SetWindowPos(page, null_mut(), 0, 0, 0, 0, 0x0037);
         DragAcceptFiles(page, 1);
         (page, glass, s)
     }
@@ -229,6 +230,13 @@ impl App {
         let item = self.page_hits.iter().rev().find(|h| inside(h.0, x, y))?.1;
         self.status.clear();
         match item {
+            Item::Win(n) => unsafe {
+                if n == 2 {
+                    PostMessageW(self.page, WM_CLOSE, 0, 0);
+                } else {
+                    ShowWindow(self.page, if n == 0 { 6 } else if IsZoomed(self.page) != 0 { 9 } else { 3 });
+                }
+            },
             Item::Shortcut => {
                 self.capturing = true;
                 unsafe { UnregisterHotKey(self.main, TOGGLE) };
@@ -372,6 +380,33 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             None
         },
         WM_ERASEBKGND => return 1,
+        WM_NCCALCSIZE if wp != 0 => unsafe {
+            if IsZoomed(hwnd) != 0 {
+                let r = &mut *(lp as *mut RECT);
+                let b = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(92);
+                (r.left, r.top, r.right, r.bottom) = (r.left + b, r.top + b, r.right - b, r.bottom - b);
+            }
+            return 0;
+        },
+        WM_NCHITTEST => unsafe {
+            let mut p = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            ScreenToClient(hwnd, &mut p);
+            let mut c: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut c);
+            let (l, r, t, b) = (p.x < 6, p.x >= c.right - 6, p.y < 6, p.y >= c.bottom - 6);
+            let edge = match (t, b, l, r) {
+                (true, _, true, _) => 13, (true, _, _, true) => 14, (_, true, true, _) => 16, (_, true, _, true) => 17,
+                (true, ..) => 12, (_, true, ..) => 15, (_, _, true, _) => 10, (_, _, _, true) => 11,
+                _ => 0,
+            };
+            if edge != 0 && IsZoomed(hwnd) == 0 { return edge; }
+            let mut free = false;
+            with(|a| {
+                free = (p.y as f32) < 52.0 * a.s && !a.page_hits.iter().any(|h| inside(h.0, p.x as f32, p.y as f32));
+                None
+            });
+            return if free { 2 } else { 1 };
+        },
         WM_DPICHANGED => {
             let r = unsafe { &*(lp as *const RECT) };
             with(|a| {

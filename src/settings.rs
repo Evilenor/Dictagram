@@ -10,7 +10,7 @@ use crate::jobs::{Job, JobState};
 pub enum Tab { Dictation, Files, Languages, Models, History }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Item {
+pub enum Item { Win(u8),
     Tab(Tab), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
     File, Stop, Copy, Folder, Close, Auto, Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
@@ -79,8 +79,8 @@ pub struct Model {
 
 const WHITE: Rgba = [244,245,248,255];
 const GREY: Rgba = [138,138,138,255];
-const BLUE: Rgba = [255,255,255,255];
-const LINK: Rgba = [165,165,165,255];
+const BLUE: Rgba = [88,168,243,255];
+const LINK: Rgba = [88,168,243,255];
 const GREEN: Rgba = [76,190,110,255];
 const RED: Rgba = [232,115,122,255];
 const PURPLE: Rgba = [160,130,230,255];
@@ -140,12 +140,12 @@ enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap,
 
 fn hue(i: Icon) -> Rgba {
     match i {
-        Icon::Mic | Icon::Check => [42,139,232,255],
-        Icon::Page | Icon::Folder => [240,150,55,255],
-        Icon::Globe | Icon::Swap => [150,105,230,255],
-        Icon::Box | Icon::Enter => [52,185,110,255],
-        Icon::Clock | Icon::Power => [230,92,100,255],
-        Icon::Key | Icon::Lines => [40,175,200,255],
+        Icon::Mic | Icon::Check => [88,168,243,255],
+        Icon::Page | Icon::Folder => [84,214,236,255],
+        Icon::Globe | Icon::Swap => [162,124,255,255],
+        Icon::Box | Icon::Enter => [84,214,236,255],
+        Icon::Clock | Icon::Power => [162,124,255,255],
+        Icon::Key | Icon::Lines => [88,168,243,255],
     }
 }
 
@@ -195,8 +195,7 @@ impl Page<'_> {
     }
 
     fn card(&mut self, a: Area, r: f32) {
-        fill(&mut self.pix, a, r * self.s, CARD);
-        outline(&mut self.pix, a, r * self.s, EDGE, self.s);
+        crate::overlay::slab(&mut self.pix, a, (r + 6.0) * self.s, [29, 29, 31], true, self.s);
     }
 
     /// Telegram's own icon masks, tinted.
@@ -248,9 +247,8 @@ impl Page<'_> {
     /// A rounded colour tile with a white glyph.
     fn tile(&mut self, i: Icon, x: f32, y: f32) {
         let s = self.s;
-        let h = [236, 236, 236, 255];
-        let _ = hue;
-        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 8.0 * s, [46, 46, 46, 255]);
+        let h = hue(i);
+        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 8.0 * s, [h[0], h[1], h[2], 38]);
         self.icon(i, x + s, y + s, h);
     }
 
@@ -340,7 +338,7 @@ impl Page<'_> {
                 Right::Pill(t) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
                     fill(&mut self.pix, a, 15.0 * s, if over { [210,210,210,255] } else { BLUE });
-                    self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, [18,18,18,255], true, Some(Align::Center));
+                    self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, [255,255,255,255], true, Some(Align::Center));
                 }
                 Right::Chosen => {
                     let (cx, cy) = (x + w - 32.0 * s, y + h / 2.0);
@@ -493,31 +491,27 @@ impl Page<'_> {
 
     fn sidebar(&mut self, tab: Tab, h: f32, pill: f32) {
         let s = self.s;
-        fill(&mut self.pix, [0.0, 0.0, 220.0 * s, h], 0.0, [10, 10, 10, 255]);
-        line(&mut self.pix, (220.0 * s, 0.0), (220.0 * s, h), EDGE, s);
+        crate::overlay::slab(&mut self.pix, [8.0 * s, 8.0 * s, 204.0 * s, h - 16.0 * s], 22.0 * s, [30, 31, 34], true, s);
         static LOGO: std::sync::OnceLock<Pixmap> = std::sync::OnceLock::new();
         let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
         let k = 42.0 * s / logo.width() as f32;
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 12.0 * s, 15.0 * s), None);
-        self.text("Dictagram", 60.0 * s, 19.0 * s, 150.0 * s, 16.5, WHITE, true, None);
-        self.text("Local dictation", 60.0 * s, 41.0 * s, 150.0 * s, 11.0, GREY, false, None);
-        let p = [10.0 * s, (82.0 + 42.0 * pill) * s, 200.0 * s, 38.0 * s];
-        fill(&mut self.pix, p, 10.0 * s, [38, 38, 38, 255]);
+        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 20.0 * s, 17.0 * s), None);
+        self.text("Dictagram", 70.0 * s, 19.0 * s, 150.0 * s, 16.5, WHITE, true, None);
+        self.text("Local dictation", 70.0 * s, 41.0 * s, 150.0 * s, 11.0, GREY, false, None);
+        let p = [18.0 * s, (82.0 + 42.0 * pill) * s, 184.0 * s, 38.0 * s];
+        fill(&mut self.pix, p, 19.0 * s, [88, 168, 243, 48]);
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
-            let a = [10.0 * s, (82.0 + 42.0 * i as f32) * s, 200.0 * s, 38.0 * s];
+            let a = [18.0 * s, (82.0 + 42.0 * i as f32) * s, 184.0 * s, 38.0 * s];
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
             if !on && self.hover == Some(Item::Tab(t)) {
-                fill(&mut self.pix, a, 10.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
+                fill(&mut self.pix, a, 19.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
             }
-            self.icon(icon, a[0] + 10.0 * s, a[1] + 5.0 * s, if on { WHITE } else { GREY });
+            self.icon(icon, a[0] + 10.0 * s, a[1] + 5.0 * s, if on { BLUE } else { GREY });
             self.text(name, a[0] + 46.0 * s, a[1] + 9.0 * s, 140.0 * s, 13.5, if on { WHITE } else { [190, 193, 204, 255] }, on, None);
             self.hits.push((a, Item::Tab(t)));
         }
-        disc(&mut self.pix, 24.0 * s, h - 55.0 * s, 4.0 * s, GREEN);
-        self.text("Ready, fully offline", 36.0 * s, h - 65.0 * s, 170.0 * s, 12.0, WHITE, false, None);
-        self.text("tinyasr by Telegram, GPL-3.0.\nNot affiliated with Telegram.", 20.0 * s, h - 42.0 * s, 190.0 * s, 10.0, GREY, false, None);
     }
 
     fn files(&mut self, job: &Option<Job>) {
@@ -660,5 +654,21 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         fill(&mut g.pix, [w as f32 - 7.0 * s, top, 4.0 * s, bar], 2.0 * s, [255, 255, 255, 60]);
     }
     g.sidebar(m.tab, height, pill);
+    // the window buttons float together, on the popup's own surface
+    let left = w as f32 - 130.0 * s;
+    crate::overlay::slab(&mut g.pix, [left, 10.0 * s, 118.0 * s, 36.0 * s], 18.0 * s, [30, 31, 34], true, s);
+    for n in 0..3u8 {
+        let a = [left + (5.0 + 36.0 * n as f32) * s, 12.0 * s, 36.0 * s, 32.0 * s];
+        let (cx, cy, d) = (a[0] + 18.0 * s, a[1] + 16.0 * s, 5.0 * s);
+        if m.hover == Some(Item::Win(n)) {
+            disc(&mut g.pix, cx, cy, 14.0 * s, if n == 2 { [229, 78, 70, 255] } else { [255, 255, 255, 28] });
+        }
+        match n {
+            0 => line(&mut g.pix, (cx - d, cy), (cx + d, cy), WHITE, 1.6 * s),
+            1 => outline(&mut g.pix, [cx - d, cy - d, 2.0 * d, 2.0 * d], 3.0 * s, WHITE, 1.6 * s),
+            _ => for k in [-1.0f32, 1.0] { line(&mut g.pix, (cx - d, cy - d * k), (cx + d, cy + d * k), WHITE, 1.6 * s) },
+        }
+        g.hits.push((a, Item::Win(n)));
+    }
     (g.pix, g.hits, full)
 }
