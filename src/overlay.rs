@@ -204,7 +204,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, behind: Behind) -> (Pixmap, Vec<(
         }
     }
     disc(&mut pix, bx, mid, k(35.0), BLUE);
-    stamp(&mut pix, include_bytes!("../assets/telegram/send.png"), bx + k(2.0), mid, k(30.0), [17, 17, 20, 255]);
+    stamp(&mut pix, include_bytes!("../assets/telegram/send.png"), bx + k(2.0), mid, k(56.0), [17, 17, 20, 255]);
     hits.push(([bx - k(35.0), mid - k(35.0), k(70.0), k(70.0)], Hit::Send));
 
     let open = (0.2 + v.age / 0.18).min(1.0); // the panel fades in
