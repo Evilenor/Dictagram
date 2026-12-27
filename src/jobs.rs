@@ -30,7 +30,7 @@ pub struct Job {
     pub saved: String,
 }
 
-pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style }
+pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style, pub only: Vec<String>, pub formats: String }
 
 pub fn plain(words: &[(String, Kind, bool)]) -> String {
     let mut s = String::new();
@@ -78,7 +78,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                     engine = Some(Engine::open(models_dir())?);
                 }
                 let e = engine.as_mut().ok_or("engine")?;
-                (e.mixed, e.only) = (r.mixed, crate::sys::languages());
+                (e.mixed, e.only) = (r.mixed, if r.only.is_empty() { crate::sys::languages() } else { r.only.clone() });
                 (e.phrases, e.rules) = crate::sys::phrases();
                 let (_, words) = transcribe_file(e, &r.path, r.forced.as_deref(), &mut |p, words| {
                     let text = join(words);
@@ -91,7 +91,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                     set(&|j| (j.progress, j.state, j.text) = (p, JobState::Running, text.clone()));
                     !STOP.load(SeqCst)
                 })?;
-                let written = export(&r.path, &words, r.style)?;
+                let written = export(&r.path, &words, r.style, &r.formats)?;
                 let saved: Vec<String> = written.iter().filter_map(|p| p.extension()).map(|x| format!(".{}", x.to_string_lossy())).collect();
                 let cues = subs::cues(&words, r.style).iter().map(|c| (c.start, c.text())).collect();
                 Ok((join(&words), cues, saved.join(" ")))
@@ -118,7 +118,7 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let tx = spawn(shared.clone(), || {});
     let get = || shared.lock().unwrap().job.as_ref().map(|j| (j.state, j.progress, j.text.len(), j.error.clone()));
-    let send = || drop(tx.send(Request { path: audio.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard }));
+    let send = || drop(tx.send(Request { path: audio.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt".into() }));
     let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
     let finish = || {
         for _ in 0..600 {

@@ -357,6 +357,19 @@ pub fn lrc(cues: &[Cue]) -> String {
         .collect()
 }
 
+pub fn json(cues: &[Cue]) -> String {
+    let quoted = |t: &str| {
+        let body: String = t.chars().map(|c| match c {
+            '"' | '\\' => format!("\\{c}"),
+            c if c < ' ' => format!("\\u{:04x}", c as u32),
+            c => c.to_string(),
+        }).collect();
+        format!("\"{body}\"")
+    };
+    let rows: Vec<String> = cues.iter().map(|c| format!("  {{\"start\": {:.3}, \"end\": {:.3}, \"text\": {}}}", c.start, c.end, quoted(&c.text()))).collect();
+    format!("[\n{}\n]\n", rows.join(",\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

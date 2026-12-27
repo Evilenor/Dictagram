@@ -37,9 +37,12 @@ pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, s
     };
     let mut words: Vec<tinyasr::Word> = Vec::new();
     let mut heard_to = 0;
-    for (a, b) in e.segments(&audio) {
+    for (a, b) in e.stretches(&audio, true) {
         if !step(a as f32 / audio.len() as f32, &words) {
             return Err("stopped".into());
+        }
+        if forced.is_some_and(|l| e.foreign(&audio[a..b], l)) {
+            continue;
         }
         let (now, mut found) = e.sentence(&audio[a..b], &lang, forced.is_some(), false)?;
         lang = now;
@@ -61,15 +64,15 @@ pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, s
 pub const VIDEO: [&str; 12] = ["mp4", "mkv", "mov", "webm", "avi", "m4v", "wmv", "flv", "ts", "mpg", "mpeg", "3gp"];
 
 /// Writes the transcript and subtitles beside the file (lyrics too for audio), and says where.
-pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style) -> Result<Vec<PathBuf>, String> {
+pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style, formats: &str) -> Result<Vec<PathBuf>, String> {
     let cues = subs::cues(words, style);
     if cues.is_empty() {
         return Err("No speech was found in this file".into());
     }
-    let video = path.extension().and_then(|x| x.to_str()).is_some_and(|x| VIDEO.contains(&x.to_lowercase().as_str()));
-    let mut files = vec![("txt", asr::join(words)), ("srt", subs::srt(&cues)), ("vtt", subs::vtt(&cues))];
-    if !video {
-        files.push(("lrc", subs::lrc(&cues)));
+    let all = [("srt", subs::srt(&cues)), ("vtt", subs::vtt(&cues)), ("txt", asr::join(words)), ("lrc", subs::lrc(&cues)), ("json", subs::json(&cues))];
+    let mut files: Vec<_> = all.into_iter().filter(|f| formats.split(',').any(|x| x == f.0)).collect();
+    if files.is_empty() {
+        files.push(("srt", subs::srt(&cues)));
     }
     let mut written = Vec::new();
     for (ext, text) in files {

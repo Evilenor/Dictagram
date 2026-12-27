@@ -1,4 +1,4 @@
-//! Transcribe files:  cli [--lang fa] [--export] [--out result.tsv] a.wav b.mp3 ...
+//! Transcribe files:  cli [--lang fa] [--export] [--formats srt,vtt,txt,lrc,json] [--only fa,en] [--out result.tsv] a.wav b.mp3 ...
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -18,6 +18,7 @@ fn run() -> Result<(), String> {
     let (mut forced, mut save, mut out, mut mixed, mut files) = (None, false, None, true, Vec::new());
     let mut only = Vec::new();
     let mut style = Style::Standard;
+    let mut formats = String::from("srt");
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -25,6 +26,7 @@ fn run() -> Result<(), String> {
             // the languages automatic detection may answer with, as the app limits them
             "--only" => only = args.next().unwrap_or_default().split(',').map(String::from).collect(),
             "--export" => save = true,
+            "--formats" => (save, formats) = (true, args.next().unwrap_or_default()),
             "--style" => style = Style::from_name(&args.next().unwrap_or_default()),
             "--no-mixed" => mixed = false,
             "--out" => out = args.next(),
@@ -47,7 +49,7 @@ fn run() -> Result<(), String> {
         let (lang, words) = transcribe_file(&mut e, &f, forced.as_deref(), &mut |_, _| true)?;
         let spent = t.elapsed().as_millis();
         if save {
-            export(&f, &words, style)?;
+            export(&f, &words, style, &formats)?;
         }
         let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
         writeln!(sink, "{name}\t{lang}\t1.00\t{ms}\t{spent}\t{}", join(&words).replace('\n', " ")).map_err(|e| e.to_string())?;

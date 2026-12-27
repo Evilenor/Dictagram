@@ -302,6 +302,20 @@ impl Engine {
         Ok(t.flatten().collect())
     }
 
+    fn hear(&self, audio: &[f32]) -> Option<(String, f32)> {
+        if self.only.len() != 1 {
+            return self.detect(audio);
+        }
+        let all = self.langs();
+        self.detect_among(audio, &all.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    /// Clearly another language than the locked one.
+    pub fn foreign(&self, audio: &[f32], lang: &str) -> bool {
+        let sure = if audio.len() < RATE * 5 / 4 { 0.9 } else { 0.8 };
+        audio.len() >= RATE / 2 && self.hear(audio).is_some_and(|(l, p)| l != lang && p >= sure)
+    }
+
     /// A first guess at the language of a whole recording, for its sentences to start from.
     pub fn guess(&self, audio: &[f32]) -> Result<String, String> {
         if let Some((lang, p)) = self.detect(audio)
@@ -309,19 +323,31 @@ impl Engine {
         {
             return Ok(lang);
         }
-        self.judge().or_else(|| self.langs().first().cloned()).ok_or_else(|| "No language model installed".into())
+        self.judge().or_else(|| self.allowed().first().cloned()).ok_or_else(|| "No language model installed".into())
     }
 
     /// Where to cut a recording: at its pauses, into stretches short enough for one accurate pass.
     pub fn segments(&self, audio: &[f32]) -> Vec<(usize, usize)> {
+        self.stretches(audio, false)
+    }
+
+    /// `segments` that, with `by_language`, also cuts where the language changes.
+    pub fn stretches(&self, audio: &[f32], by_language: bool) -> Vec<(usize, usize)> {
         const LONGEST: usize = RATE * 20;
         let ranges = self.lid.speech_ranges(audio).unwrap_or_else(|| vec![(0, audio.len())]);
         let mut joined: Vec<(usize, usize)> = Vec::new();
+        let mut before: Option<String> = None;
         for (s, e) in ranges {
+            let now = (by_language && e - s >= RATE * 5 / 4).then(|| self.hear(&audio[s..e])).flatten().filter(|x| x.1 >= 0.7).map(|x| x.0);
+            let changed = now.is_some() && before.is_some() && now != before;
+            if now.is_some() { before = now.clone(); }
             match joined.last_mut() {
                 // a breath inside a sentence, or a few words too short to judge on their own
-                Some(last) if e - last.0 <= LONGEST && (s.saturating_sub(last.1) < RATE * 6 / 10 || (last.1 - last.0 < RATE * 3 && s.saturating_sub(last.1) < RATE * 3 / 2)) => last.1 = e,
-                _ => joined.push((s, e)),
+                Some(last) if !changed && e - last.0 <= LONGEST && (s.saturating_sub(last.1) < RATE * 6 / 10 || (last.1 - last.0 < RATE * 3 && s.saturating_sub(last.1) < RATE * 3 / 2)) => last.1 = e,
+                _ => {
+                    before = now; // after a pause, start over
+                    joined.push((s, e));
+                }
             }
         }
         // no pause for too long: cut where it is quietest

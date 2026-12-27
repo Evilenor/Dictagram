@@ -98,7 +98,7 @@ pub fn render(dir: &Path) {
 
     let lang = |code: &'static str, state, selected, suggested| Lang { code, pack: 0, name: language_name(code), native: native_name(code), mb: 33, with: if code == "tr" { "Azerbaijani".into() } else { String::new() }, state, suggested, selected };
     let mut model = settings::Model {
-        tab: Tab::Dictation, job: None, queue: Vec::new(), subtitles: Default::default(),
+        tab: Tab::Dictation, job: None, queue: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
         shortcut: "Right Ctrl / Ctrl + Shift + Space".into(), language: "Automatic".into(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),

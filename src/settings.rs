@@ -13,7 +13,7 @@ pub enum Tab { Dictation, Files, Languages, Models, History }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Item { Win(u8),
     Tab(Tab), Subs(Style), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
-    File, Stop, Copy, Folder, Close, Auto, Select(&'static str), Download(usize), Remove(usize),
+    File, FileLang(&'static str), Format(&'static str), Stop, Copy, Folder, Close, Auto, Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
 }
@@ -123,6 +123,8 @@ pub struct Model {
     pub job: Option<Job>,
     pub queue: Vec<String>,
     pub subtitles: Style,
+    pub file_langs: Vec<(&'static str, bool)>,
+    pub formats: String,
     pub shortcut: String,
     pub language: String,
     pub mixed: bool,
@@ -607,6 +609,34 @@ impl Page<'_> {
         self.y += 110.0 * s;
     }
 
+    /// Switches in rows that wrap; the ones that are on are blue.
+    fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        let (mut cx, mut cy) = (0.0, 0.0);
+        let places: Vec<[f32; 3]> = items.iter().map(|i| {
+            let cw = (i.0.chars().count() as f32 * 7.5 + 30.0) * s;
+            if cx > 0.0 && cx + cw > w - 32.0 * s {
+                (cx, cy) = (0.0, cy + 38.0 * s);
+            }
+            cx += cw + 8.0 * s;
+            [cx - cw - 8.0 * s, cy, cw]
+        }).collect();
+        let h = cy + 102.0 * s;
+        self.card([x, y, w, h], 16.0);
+        self.text(title, x + 16.0 * s, y + 12.0 * s, w - 32.0 * s, 14.5, WHITE, true, None);
+        self.text(note, x + 16.0 * s, y + 35.0 * s, w - 32.0 * s, 12.0, GREY, false, None);
+        for (&(label, on, item), [left, top, cw]) in items.iter().zip(places) {
+            let a = [x + 16.0 * s + left, y + 58.0 * s + top, cw, 30.0 * s];
+            fill(&mut self.pix, a, 15.0 * s, if on { BLUE } else { [44, 44, 46, 255] });
+            if self.hover == Some(item) {
+                fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, 28]);
+            }
+            self.text(label, a[0], a[1] + 5.0 * s, cw, 13.0, WHITE, on, Some(Align::Center));
+            self.hits.push((a, item));
+        }
+        self.y += h + 10.0 * s;
+    }
+
     fn waiting(&mut self, queue: &[String]) {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let shown = queue.len().min(4);
@@ -644,7 +674,7 @@ impl Page<'_> {
         self.y += h + 8.0 * s;
     }
 
-    fn files(&mut self, job: &Option<Job>, style: Style, queue: &[String]) {
+    fn files(&mut self, job: &Option<Job>, style: Style, queue: &[String], langs: &[(&'static str, bool)], formats: &str) {
         let (s, x, w) = (self.s, self.x, self.w);
         let y = self.y;
         self.card([x, y, w, 96.0 * s], 18.0);
@@ -654,9 +684,20 @@ impl Page<'_> {
         }
         outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, if over { 200 } else { 80 }], 1.3 * s);
         self.text("Drop videos or audio here, or click to choose", x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
-        self.text("Subtitles in the language spoken, saved next to each file", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
+        self.text("Subtitles are saved next to each file", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
         self.hits.push(([x, y, w, 96.0 * s], Item::File));
         self.y += 108.0 * s;
+        let auto = !langs.iter().any(|l| l.1);
+        let mut speech = vec![("Auto", auto, Item::FileLang(""))];
+        speech.extend(langs.iter().map(|&(c, on)| (dictagram::asr::language_name(c), on, Item::FileLang(c))));
+        let note = match langs.iter().filter(|l| l.1).count() {
+            0 => "Every downloaded language, switching as the speaker does",
+            1 => "Locked: speech in other languages is left out",
+            _ => "Switches between the chosen ones only",
+        };
+        self.chips("Spoken language", note, &speech);
+        let kinds = [("SRT", "srt"), ("VTT", "vtt"), ("Text", "txt"), ("Lyrics LRC", "lrc"), ("JSON", "json")].map(|(n, k)| (n, formats.split(',').any(|x| x == k), Item::Format(k)));
+        self.chips("Save as", "One or several", &kinds);
         self.styles(style);
         if !queue.is_empty() {
             self.waiting(queue);
@@ -803,7 +844,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             g.group(vec![row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
             ]);
         }
-        Tab::Files => g.files(&m.job, m.subtitles, &m.queue),
+        Tab::Files => g.files(&m.job, m.subtitles, &m.queue, &m.file_langs, &m.formats),
         Tab::Languages | Tab::Models => {
             g.languages(m);
             if m.query.is_empty() {

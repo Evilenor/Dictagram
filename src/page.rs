@@ -135,6 +135,14 @@ impl App {
             job,
             queue,
             subtitles: dictagram::subs::Style::from_name(&self.cfg.subtitles),
+            file_langs: if self.tab != Tab::Files { Vec::new() } else {
+                let have = sys::languages();
+                let mut codes: Vec<&'static str> = download::PACKS.iter().flat_map(|p| p.0.trim_end_matches(".tzf").split('-')).filter(|c| have.iter().any(|h| h == c)).collect();
+                codes.sort_unstable();
+                codes.dedup();
+                codes.into_iter().map(|c| (c, self.cfg.file_langs.split(',').any(|o| o == c))).collect()
+            },
+            formats: self.cfg.formats.clone(),
             shortcut: if self.capturing { "Press keys\u{2026}".into() } else { format!("Right Ctrl / {}", self.cfg.shortcut_name()) },
             language: if self.cfg.lang.is_empty() { "Automatic".into() } else { language_name(&self.cfg.lang).to_string() },
             mixed: self.cfg.mixed,
@@ -279,6 +287,28 @@ impl App {
             Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
             Item::Subs(style) => {
                 self.cfg.subtitles = style.name().into();
+                self.cfg.save();
+                self.refresh();
+            }
+            Item::FileLang(code) => {
+                let mut on: Vec<&str> = self.cfg.file_langs.split(',').filter(|c| !c.is_empty() && !code.is_empty()).collect();
+                match on.iter().position(|c| *c == code) {
+                    Some(i) => drop(on.remove(i)),
+                    None if !code.is_empty() => on.push(code),
+                    None => {}
+                }
+                self.cfg.file_langs = on.join(",");
+                self.cfg.save();
+                self.refresh();
+            }
+            Item::Format(kind) => {
+                let mut on: Vec<&str> = self.cfg.formats.split(',').filter(|c| !c.is_empty()).collect();
+                match on.iter().position(|c| *c == kind) {
+                    Some(i) if on.len() > 1 => drop(on.remove(i)),
+                    Some(_) => {}
+                    None => on.push(kind),
+                }
+                self.cfg.formats = on.join(",");
                 self.cfg.save();
                 self.refresh();
             }

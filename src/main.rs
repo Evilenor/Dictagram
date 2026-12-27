@@ -748,7 +748,11 @@ impl App {
         for path in paths {
             self.shared.lock().unwrap().queue.push(path.clone());
             let style = dictagram::subs::Style::from_name(&self.cfg.subtitles);
-            let _ = self.files.send(jobs::Request { path, forced: self.forced(), mixed: self.cfg.mixed, style });
+            let have = crate::sys::languages();
+            let only: Vec<String> = self.cfg.file_langs.split(',').filter(|c| have.iter().any(|h| h == c)).map(String::from).collect();
+            // one chosen language is a lock: nothing else is written
+            let forced = (only.len() == 1).then(|| only[0].clone());
+            let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone() });
         }
         (self.tab, self.scroll) = (Tab::Files, 0.0);
         self.show_page();

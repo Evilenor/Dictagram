@@ -32,6 +32,8 @@ pub struct Config {
     pub history: bool,
     /// Subtitle style for files: standard, short or words.
     pub subtitles: String,
+    pub file_langs: String,
+    pub formats: String,
 }
 
 pub fn data_dir() -> PathBuf {
@@ -43,7 +45,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     pub fn load() -> Config {
         // Ctrl+Shift+Space
-        let mut c = Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new() };
+        let mut c = Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), formats: "srt".into() };
         for line in std::fs::read_to_string(data_dir().join("settings.txt")).unwrap_or_default().lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k {
@@ -59,6 +61,8 @@ impl Config {
                 "mic" => c.mic = v.to_string(),
                 "history" => c.history = v == "true",
                 "subtitles" => c.subtitles = v.to_string(),
+            "file_langs" => c.file_langs = v.to_string(),
+            "formats" => c.formats = v.to_string(),
                 _ => {}
             }
         }
@@ -66,7 +70,7 @@ impl Config {
     }
 
     pub fn save(&self) {
-        let text = format!("mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\n", self.mods, self.vk, self.lang, self.mixed, self.paragraphs, self.paste, self.enter, self.autostart, self.auto_stop, self.mic, self.history, self.subtitles);
+        let text = format!("mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\nfile_langs={}\nformats={}\n", self.mods, self.vk, self.lang, self.mixed, self.paragraphs, self.paste, self.enter, self.autostart, self.auto_stop, self.mic, self.history, self.subtitles, self.file_langs, self.formats);
         let _ = std::fs::write(data_dir().join("settings.txt"), text);
     }
 
