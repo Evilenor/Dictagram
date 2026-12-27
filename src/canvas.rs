@@ -38,7 +38,7 @@ fn rounded(a: Area, r: f32) -> Option<Path> {
     p.finish()
 }
 
-fn fill_path(pix: &mut Pixmap, path: Option<Path>, c: Rgba) {
+pub fn fill_path(pix: &mut Pixmap, path: Option<Path>, c: Rgba) {
     if let Some(p) = path {
         pix.fill_path(&p, &paint(c), FillRule::Winding, Transform::identity(), None);
     }

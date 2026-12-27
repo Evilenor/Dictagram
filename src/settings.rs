@@ -304,16 +304,21 @@ impl Page<'_> {
         crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7 + self.entered.min(4.0), 0.45, false);
         let key = keys.split('/').next().unwrap_or(keys).trim();
         self.text(&format!("Hold {key} and speak"), x, y + 18.0 * s, w, 17.0, WHITE, true, Some(Align::Center));
+        // one path for each colour: hundreds of separate discs cost more than the rest of the page
+        let mut unlit = tiny_skia::PathBuilder::new();
         for i in 0..54 {
+            let mut column = tiny_skia::PathBuilder::new();
             let n = i as f32 / 53.0;
             let heard = (i as f32 * 0.55 + self.entered.min(4.0) * 4.0).sin().abs() * (n * std::f32::consts::PI).sin();
             let mix = |a: f32, b: f32| (a + (b - a) * n) as u8;
             for j in -4i32..=4 {
                 let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
-                let c = if lit { [mix(84.0, 162.0), mix(214.0, 124.0), mix(236.0, 255.0), 235] } else { [255, 255, 255, 14] };
-                disc(&mut self.pix, x + w / 2.0 + (i as f32 - 26.5) * 5.0 * s, y + (72.0 + 4.2 * j as f32) * s, 1.4 * s, c);
+                let into = if lit { &mut column } else { &mut unlit };
+                into.push_circle(x + w / 2.0 + (i as f32 - 26.5) * 5.0 * s, y + (72.0 + 4.2 * j as f32) * s, 1.4 * s);
             }
+            crate::canvas::fill_path(&mut self.pix, column.finish(), [mix(84.0, 162.0), mix(214.0, 124.0), mix(236.0, 255.0), 235]);
         }
+        crate::canvas::fill_path(&mut self.pix, unlit.finish(), [255, 255, 255, 14]);
         self.y += 134.0 * s;
     }
 
