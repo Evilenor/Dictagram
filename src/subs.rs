@@ -3,7 +3,7 @@ use tinyasr::Word;
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub enum Style {
-    /// Films and YouTube: up to two lines of about 42 characters.
+    /// Films and YouTube: one line of about 42 characters at a time.
     #[default]
     Standard,
     /// One short line, for vertical video.
@@ -25,9 +25,9 @@ impl Style {
     fn times(self) -> (f32, f32, f32) {
         match self { Style::Standard => (7.0, 1.0, 0.8), Style::Short => (3.0, 0.6, 0.5), Style::Words => (1.0, 0.2, 0.5) }
     }
-    /// (columns in a line, columns in a cue). Chinese, Japanese and Korean read slower per column.
-    fn columns(self, wide: bool) -> (usize, usize) {
-        match (self, wide) { (Style::Standard, false) => (42, 80), (Style::Standard, true) => (32, 60), (Style::Short, false) => (18, 18), (Style::Short, true) => (20, 20), (Style::Words, _) => (0, 0) }
+    /// Columns in a cue, which is always one line. Chinese, Japanese and Korean read slower per column.
+    fn columns(self, wide: bool) -> usize {
+        match (self, wide) { (Style::Standard, false) => 42, (Style::Standard, true) => 32, (Style::Short, false) => 18, (Style::Short, true) => 20, (Style::Words, _) => 0 }
     }
 }
 
@@ -35,13 +35,11 @@ pub struct Cue {
     pub start: f32,
     pub end: f32,
     pub lines: Vec<String>,
-    /// The two lines were written without a space between them.
-    joined: bool,
 }
 
 impl Cue {
     pub fn text(&self) -> String {
-        self.lines.join(if self.joined { "" } else { " " })
+        self.lines.concat()
     }
 }
 
@@ -220,25 +218,10 @@ fn comma(word: &str) -> bool {
     word.ends_with([',', '،', '؛', ';', ':', '，', '、', '：', '；', '՝', '፣', '၊'])
 }
 
-/// Where to cut in two: as even as possible, gladly after a comma, not after a word that leans
-/// on the next one.
-fn cut(units: &[Unit]) -> usize {
-    let total = length(units) as i64;
-    (1..units.len())
-        .min_by_key(|&i| {
-            let before = &units[i - 1].text;
-            let even = (2 * length(&units[..i]) as i64 - total).abs();
-            let comma = comma(before);
-            let leans = LEANS.contains(&before.to_lowercase().as_str());
-            even - if comma { total / 4 } else { 0 } + if leans { total / 4 } else { 0 }
-        })
-        .unwrap_or(1)
-}
-
 /// A sentence too long for one cue becomes as few as fit, as even as they can be, so no word is
 /// left alone: gladly after a comma, not after a word that leans on the next one.
 fn split<'a>(units: &'a [Unit], style: Style, out: &mut Vec<&'a [Unit]>) {
-    let most = style.columns(wide(units)).1;
+    let most = style.columns(wide(units));
     let longest = style.times().0;
     let m = most as i64;
     // for the first i words: the cheapest way to cue them, and where its last cue starts
@@ -297,13 +280,8 @@ pub fn cues(words: &[Word], style: Style) -> Vec<Cue> {
     let mut out: Vec<Cue> = parts
         .into_iter()
         .map(|p| {
-            let (mut lines, mut joined) = (vec![text(p)], false);
-            if style == Style::Standard && length(p) > style.columns(wide(p)).0 && p.len() > 1 {
-                let at = cut(p);
-                (lines, joined) = (vec![text(&p[..at]), text(&p[at..])], p[at].join);
-            }
             let start = p[0].start;
-            Cue { start, end: (p[p.len() - 1].end + 0.3).max(start + shortest), lines, joined }
+            Cue { start, end: (p[p.len() - 1].end + 0.3).max(start + shortest), lines: vec![text(p)] }
         })
         .collect();
     for i in 1..out.len() {
@@ -387,7 +365,7 @@ mod tests {
             let all: Vec<String> = cues.iter().flat_map(|c| c.lines.clone()).collect();
             assert_eq!(all.join(" "), crate::asr::join(&words), "no word lost or moved");
             match style {
-                Style::Standard => assert!(cues.iter().all(|c| c.lines.len() <= 2 && c.lines.iter().all(|l| (12..=46).contains(&l.chars().count())))),
+                Style::Standard => assert!(cues.iter().all(|c| c.lines.len() == 1 && (12..=42).contains(&c.lines[0].chars().count()))),
                 Style::Short => assert!(cues.iter().all(|c| c.lines.len() == 1 && c.lines[0].chars().count() <= 18)),
                 Style::Words => assert_eq!(cues.len(), words.len()),
             }

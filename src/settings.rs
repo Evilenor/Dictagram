@@ -590,7 +590,7 @@ impl Page<'_> {
         self.card([x, y, w, 100.0 * s], 16.0);
         self.text("Subtitle style", x + 16.0 * s, y + 12.0 * s, w - 32.0 * s, 14.5, WHITE, true, None);
         let note = match style {
-            Style::Standard => "Up to two lines, for films and YouTube",
+            Style::Standard => "One line at a time, for films and YouTube",
             Style::Short => "One short line, for Reels and Shorts",
             Style::Words => "One word at a time, for captions that follow the voice",
         };
