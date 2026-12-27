@@ -151,13 +151,16 @@ struct Run {
 
 fn units(words: &[Word]) -> Vec<Unit> {
     let mut runs: Vec<Run> = Vec::new();
+    let mut broke = false;
     for w in words {
         let (pause, text) = (w.text.starts_with('\n'), w.text.trim());
         if text.is_empty() {
+            broke |= pause;
             continue;
         }
+        let pause = pause || std::mem::take(&mut broke);
         if !w.join || pause || runs.is_empty() {
-            runs.push(Run { text: String::new(), at: Vec::new(), join: w.join, pause });
+            runs.push(Run { text: String::new(), at: Vec::new(), join: w.join && !pause, pause });
         }
         let run = runs.last_mut().unwrap();
         let (n, lasts) = (text.chars().count() as f32, w.end - w.start);
@@ -243,9 +246,10 @@ fn split<'a>(units: &'a [Unit], style: Style, out: &mut Vec<&'a [Unit]>) {
             if j + 1 < i && (len > most || units[i - 1].end - units[j].start > longest) {
                 break;
             }
+            let brief = (j > 0 || i < units.len()) && units[i - 1].end - units[j].start < 0.7;
             let slack = m - len as i64;
             // one cue more costs more than any unevenness
-            let cost = best[j].0 + 1000 * (m * m + 1) + slack * slack + end;
+            let cost = best[j].0 + 1000 * (m * m + 1) + slack * slack + end + if brief { m * m } else { 0 };
             if cost < best[i].0 {
                 best[i] = (cost, j);
             }
@@ -280,8 +284,10 @@ pub fn cues(words: &[Word], style: Style) -> Vec<Cue> {
     let mut out: Vec<Cue> = parts
         .into_iter()
         .map(|p| {
-            let start = p[0].start;
-            Cue { start, end: (p[p.len() - 1].end + 0.3).max(start + shortest), lines: vec![text(p)] }
+            let (start, said, line) = (p[0].start, p[p.len() - 1].end, text(p));
+            // about 17 letters a second to read it, staying at most 1.5 s after the voice
+            let read = if style == Style::Words { 0.0 } else { (start + width(&line) as f32 / 17.0).min(said + 1.5) };
+            Cue { start, end: (said + 0.3).max(start + shortest).max(read), lines: vec![line] }
         })
         .collect();
     for i in 1..out.len() {
@@ -385,6 +391,14 @@ mod tests {
 
     fn one(text: &str, seconds: f32) -> Vec<Word> {
         vec![Word { text: text.into(), start: 0.0, end: seconds, join: false }]
+    }
+
+    #[test]
+    fn a_paragraph_mark_never_glues_two_sentences() {
+        let word = |t: &str, at: f32, join: bool| Word { text: t.into(), start: at, end: at + 0.3, join };
+        let words = [word("Ken.", 0.0, false), word("\n\n", 0.4, true), word("Moving", 0.4, true), word("on.", 0.8, false)];
+        let lines: Vec<String> = cues(&words, Style::Standard).iter().map(Cue::text).collect();
+        assert_eq!(lines, ["Ken.", "Moving on."]);
     }
 
     #[test]

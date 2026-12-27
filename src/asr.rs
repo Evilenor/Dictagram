@@ -15,6 +15,8 @@ const SWITCH: f32 = 0.8;
 /// tinylid this sure is believed without asking the script.
 const SURE: f32 = 0.9;
 /// A hole this long (s) between two words may be speech the first ear could not write.
+/// Seconds without a word that are worth a second reading.
+const LOST: f32 = 2.5;
 const HOLE: f32 = 0.7;
 
 const NAMES: &str = "af:Afrikaans am:Amharic ar:Arabic as:Assamese az:Azerbaijani ba:Bashkir be:Belarusian bg:Bulgarian bn:Bengali \
@@ -350,18 +352,9 @@ impl Engine {
                 }
             }
         }
-        // no pause for too long: cut where it is quietest
-        let energy = |i: usize| audio[i..i + RATE / 10].iter().map(|x| x * x).sum::<f32>();
-        let mut out = Vec::new();
-        for (mut s, e) in joined {
-            while e - s > LONGEST {
-                let cut = (s + LONGEST * 3 / 4..s + LONGEST - RATE / 10).step_by(RATE / 100).min_by(|&a, &b| energy(a).total_cmp(&energy(b))).unwrap_or(s + LONGEST);
-                out.push((s, cut));
-                s = cut;
-            }
-            out.push((s, e));
-        }
-        out
+        // Speech with no pause stays whole: a cut inside it makes the model miss the seconds that
+        // follow, and the engine splits long audio itself, at sentence ends and with context.
+        joined
     }
 
     /// Which language a finished stretch is in, with its words.
@@ -406,10 +399,53 @@ impl Engine {
         if !latin_script(&lang) {
             self.home = lang.clone();
         }
+        self.read_again(audio, &lang, &mut words)?;
         if self.mixed {
             self.second_ear(audio, &lang, &mut words)?;
         }
         Ok((lang, replaced_words(words, &self.rules)))
+    }
+
+    /// Now and then the model writes nothing for seconds of clear speech, because of where its
+    /// piece happened to begin. Those seconds are read again, starting a moment later.
+    fn read_again(&mut self, audio: &[f32], lang: &str, words: &mut Vec<Word>) -> Result<(), String> {
+        let total = audio.len() as f32 / RATE as f32;
+        let mut holes = Vec::new();
+        let mut from = 0.0f32;
+        for (i, w) in words.iter().enumerate() {
+            if w.start - from > LOST {
+                holes.push((i, from, w.start));
+            }
+            from = w.end + 0.2;
+        }
+        if total - from > LOST {
+            holes.push((words.len(), from, total));
+        }
+        for (at, a, b) in holes.into_iter().rev() {
+            let j = ((b * RATE as f32) as usize).min(audio.len());
+            for later in [0.4, 1.0] {
+                let start = a + later;
+                let i = (start * RATE as f32) as usize;
+                let spoken = if i < j { self.speech_ms(&audio[i..j]) } else { 0 };
+                if spoken < 1200 {
+                    break;
+                }
+                let mut extra = self.words(&audio[i..j], lang)?;
+                // a few stray letters over a long stretch are noise, not the lost sentence
+                if letters(&extra) * 200 < spoken {
+                    continue;
+                }
+                for w in &mut extra {
+                    w.start += start;
+                    w.end += start;
+                }
+                // the word that ends the hole must not come twice
+                extra.retain(|w| w.start < b - 0.15);
+                words.splice(at..at, extra);
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// A model that cannot write the other script (an English one, or the bilingual Persian one)

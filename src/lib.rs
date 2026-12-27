@@ -81,6 +81,7 @@ pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style, formats:
         if out.exists() {
             out = path.with_extension(format!("dictagram.{ext}"));
         }
+        let text = if ext == "srt" { format!("\u{feff}{}", text.replace('\n', "\r\n")) } else { text };
         std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
         written.push(out);
     }
