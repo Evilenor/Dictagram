@@ -128,6 +128,8 @@ impl App {
         settings::Model {
             tab: self.tab,
             job: self.shared.lock().unwrap().job.clone(),
+            queue: self.shared.lock().unwrap().queue.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect(),
+            subtitles: dictagram::subs::Style::from_name(&self.cfg.subtitles),
             shortcut: if self.capturing { "Press keys\u{2026}".into() } else { format!("Right Ctrl / {}", self.cfg.shortcut_name()) },
             language: if self.cfg.lang.is_empty() { "Automatic".into() } else { language_name(&self.cfg.lang).to_string() },
             mixed: self.cfg.mixed,
@@ -269,6 +271,11 @@ impl App {
             Item::Auto => self.set_language(String::new()),
             Item::Select(code) => self.set_language(code.to_string()),
             Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
+            Item::Subs(style) => {
+                self.cfg.subtitles = style.name().into();
+                self.cfg.save();
+                self.refresh();
+            }
             Item::Close => self.shared.lock().unwrap().job = None,
             Item::Copy => {
                 let text = self.shared.lock().unwrap().job.as_ref().map(|j| j.text.clone()).unwrap_or_default();
@@ -502,11 +509,17 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }),
         WM_DROPFILES => {
             let drop = wp as HDROP;
-            let mut buf = [0u16; 1024];
-            let len = unsafe { DragQueryFileW(drop, 0, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+            let count = unsafe { DragQueryFileW(drop, u32::MAX, null_mut(), 0) };
+            let paths: Vec<std::path::PathBuf> = (0..count)
+                .map(|i| {
+                    let mut buf = [0u16; 1024];
+                    let len = unsafe { DragQueryFileW(drop, i, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+                    String::from_utf16_lossy(&buf[..len]).into()
+                })
+                .collect();
             unsafe { DragFinish(drop) };
             with(|a| {
-                a.transcribe(String::from_utf16_lossy(&buf[..len]).into());
+                a.transcribe(paths);
                 None
             })
         }

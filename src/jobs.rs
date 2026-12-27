@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use dictagram::asr::{Engine, Kind, join};
+use dictagram::subs::{self, Style};
 use dictagram::{export, models_dir, transcribe_file};
 
 use crate::worker::Shared;
@@ -17,9 +18,19 @@ pub static STOP: AtomicBool = AtomicBool::new(false);
 pub enum JobState { Running, Waiting, Done, Stopped, Failed }
 
 #[derive(Clone)]
-pub struct Job { pub path: PathBuf, pub progress: f32, pub text: String, pub state: JobState, pub error: String }
+pub struct Job {
+    pub path: PathBuf,
+    pub progress: f32,
+    pub text: String,
+    pub state: JobState,
+    pub error: String,
+    /// The subtitles as written: when each starts, and its text.
+    pub cues: Vec<(f32, String)>,
+    /// The kinds of file saved, as ".srt .vtt".
+    pub saved: String,
+}
 
-pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool }
+pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style }
 
 pub fn plain(words: &[(String, Kind, bool)]) -> String {
     let mut s = String::new();
@@ -54,9 +65,15 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 }
                 notify();
             };
-            shared.lock().unwrap().job = Some(Job { path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new() });
+            {
+                let mut s = shared.lock().unwrap();
+                if let Some(i) = s.queue.iter().position(|p| *p == r.path) {
+                    s.queue.remove(i);
+                }
+                s.job = Some(Job { path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new() });
+            }
             notify();
-            let out = (|| -> Result<String, String> {
+            let out = (|| -> Result<(String, Vec<(f32, String)>, String), String> {
                 if engine.is_none() {
                     engine = Some(Engine::open(models_dir())?);
                 }
@@ -74,14 +91,19 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                     set(&|j| (j.progress, j.state, j.text) = (p, JobState::Running, text.clone()));
                     !STOP.load(SeqCst)
                 })?;
-                export(&r.path, &words)?;
-                Ok(join(&words))
+                let written = export(&r.path, &words, r.style)?;
+                let saved: Vec<String> = written.iter().filter_map(|p| p.extension()).map(|x| format!(".{}", x.to_string_lossy())).collect();
+                let cues = subs::cues(&words, r.style).iter().map(|c| (c.start, c.text())).collect();
+                Ok((join(&words), cues, saved.join(" ")))
             })();
             match out {
-                Ok(text) => {
+                Ok((text, cues, saved)) => {
                     let name = r.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    shared.lock().unwrap().notice = Some(format!("{name}: saved .txt, .srt and .lrc next to it"));
-                    set(&|j| (j.progress, j.state, j.text) = (1.0, JobState::Done, text.clone()));
+                    shared.lock().unwrap().notice = Some(format!("{name}: saved {saved} next to it"));
+                    set(&|j| {
+                        (j.progress, j.state, j.text) = (1.0, JobState::Done, text.clone());
+                        (j.cues, j.saved) = (cues.clone(), saved.clone());
+                    });
                 }
                 Err(_) if STOP.load(SeqCst) => set(&|j| j.state = JobState::Stopped),
                 Err(e) => set(&|j| (j.state, j.error) = (JobState::Failed, e.clone())),
@@ -96,7 +118,7 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let tx = spawn(shared.clone(), || {});
     let get = || shared.lock().unwrap().job.as_ref().map(|j| (j.state, j.progress, j.text.len(), j.error.clone()));
-    let send = || drop(tx.send(Request { path: audio.clone(), forced: Some("en".into()), mixed: false }));
+    let send = || drop(tx.send(Request { path: audio.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard }));
     let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
     let finish = || {
         for _ in 0..600 {

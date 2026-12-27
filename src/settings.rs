@@ -5,13 +5,14 @@ use tiny_skia::{Color, Pixmap};
 use crate::canvas::*;
 
 use crate::jobs::{Job, JobState};
+use dictagram::subs::{STYLES, Style};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab { Dictation, Files, Languages, Models, History }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Item { Win(u8),
-    Tab(Tab), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
+    Tab(Tab), Subs(Style), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
     File, Stop, Copy, Folder, Close, Auto, Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
@@ -120,6 +121,8 @@ pub struct Lang {
 pub struct Model {
     pub tab: Tab,
     pub job: Option<Job>,
+    pub queue: Vec<String>,
+    pub subtitles: Style,
     pub shortcut: String,
     pub language: String,
     pub mixed: bool,
@@ -579,7 +582,69 @@ impl Page<'_> {
         }
     }
 
-    fn files(&mut self, job: &Option<Job>) {
+    /// How the subtitles are cut: three choices, and what the chosen one is for.
+    fn styles(&mut self, style: Style) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        self.card([x, y, w, 100.0 * s], 16.0);
+        self.text("Subtitle style", x + 16.0 * s, y + 12.0 * s, w - 32.0 * s, 14.5, WHITE, true, None);
+        let note = match style {
+            Style::Standard => "Up to two lines, for films and YouTube",
+            Style::Short => "One short line, for Reels and Shorts",
+            Style::Words => "One word at a time, for captions that follow the voice",
+        };
+        self.text(note, x + 16.0 * s, y + 35.0 * s, w - 32.0 * s, 12.0, GREY, false, None);
+        let each = (w - 32.0 * s - 16.0 * s) / 3.0;
+        for (i, choice) in STYLES.into_iter().enumerate() {
+            let a = [x + 16.0 * s + i as f32 * (each + 8.0 * s), y + 58.0 * s, each, 32.0 * s];
+            fill(&mut self.pix, a, 16.0 * s, if choice == style { BLUE } else { [44, 44, 46, 255] });
+            if self.hover == Some(Item::Subs(choice)) {
+                fill(&mut self.pix, a, 16.0 * s, [255, 255, 255, 28]);
+            }
+            let name = match choice { Style::Standard => "Standard", Style::Short => "Short", Style::Words => "Word by word" };
+            self.text(name, a[0], a[1] + 6.0 * s, a[2], 13.0, WHITE, choice == style, Some(Align::Center));
+            self.hits.push((a, Item::Subs(choice)));
+        }
+        self.y += 110.0 * s;
+    }
+
+    fn waiting(&mut self, queue: &[String]) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        let shown = queue.len().min(4);
+        let h = (40.0 + 24.0 * shown as f32) * s;
+        self.card([x, y, w, h], 16.0);
+        let title = if queue.len() > shown { format!("Up next: {} files", queue.len()) } else { "Up next".into() };
+        self.text(&title, x + 16.0 * s, y + 10.0 * s, w - 32.0 * s, 13.0, LINK, true, None);
+        for (i, name) in queue.iter().take(shown).enumerate() {
+            let name = self.fit(name, w - 32.0 * s, 12.5);
+            self.text(&name, x + 16.0 * s, y + (32.0 + 24.0 * i as f32) * s, w - 32.0 * s, 12.5, WHITE, false, None);
+        }
+        self.y += h + 10.0 * s;
+    }
+
+    /// The subtitles with their times. Only the rows in view are laid out, so a film stays smooth.
+    fn preview(&mut self, cues: &[(f32, String)]) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        let (row, bottom) = (30.0 * s, self.pix.height() as f32);
+        let h = cues.len() as f32 * row + 16.0 * s;
+        let (top, end) = (y.max(-40.0 * s), (y + h).min(bottom + 40.0 * s));
+        if end > top {
+            fill(&mut self.pix, [x, top, w, end - top], 16.0 * s, [12, 12, 15, 255]);
+        }
+        for (i, (start, line)) in cues.iter().enumerate() {
+            let at = y + 8.0 * s + i as f32 * row;
+            if at + row < 0.0 || at > bottom {
+                continue;
+            }
+            let t = *start as u32;
+            let time = if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) };
+            self.text(&time, x + 16.0 * s, at + 6.0 * s, 70.0 * s, 12.0, LINK, false, None);
+            let line = self.fit(line, w - 110.0 * s, 13.0);
+            self.text(&line, x + 90.0 * s, at + 5.0 * s, w - 106.0 * s, 13.0, WHITE, false, None);
+        }
+        self.y += h + 8.0 * s;
+    }
+
+    fn files(&mut self, job: &Option<Job>, style: Style, queue: &[String]) {
         let (s, x, w) = (self.s, self.x, self.w);
         let y = self.y;
         self.card([x, y, w, 96.0 * s], 18.0);
@@ -588,16 +653,21 @@ impl Page<'_> {
             fill(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, 22]);
         }
         outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, if over { 200 } else { 80 }], 1.3 * s);
-        self.text("Drop an audio file here, or click to choose", x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
-        self.text("Saves .txt, .srt and timed lyrics (.lrc) next to it", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
+        self.text("Drop videos or audio here, or click to choose", x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
+        self.text("Subtitles in the language spoken, saved next to each file", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
         self.hits.push(([x, y, w, 96.0 * s], Item::File));
         self.y += 108.0 * s;
+        self.styles(style);
+        if !queue.is_empty() {
+            self.waiting(queue);
+        }
         let Some(j) = job else { return };
         let active = matches!(j.state, JobState::Running | JobState::Waiting);
         let (status, c) = match j.state {
+            JobState::Running if j.progress == 0.0 && j.text.is_empty() => ("Reading the sound\u{2026}".into(), LINK),
             JobState::Running => (format!("Transcribing  {}%", (j.progress * 100.0) as u32), LINK),
             JobState::Waiting => ("Paused while you dictate".into(), PURPLE),
-            JobState::Done => ("Done. Files saved next to the audio".into(), GREEN),
+            JobState::Done => (format!("Done. Saved {} next to the file", j.saved), GREEN),
             JobState::Stopped => ("Stopped. Nothing was saved".into(), GREY),
             JobState::Failed => (j.error.clone(), RED),
         };
@@ -618,6 +688,10 @@ impl Page<'_> {
             }
         }
         self.y += 128.0 * s;
+        if j.state == JobState::Done {
+            self.preview(&j.cues);
+            return;
+        }
         if j.text.is_empty() {
             return;
         }
@@ -728,7 +802,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             g.group(vec![row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
             ]);
         }
-        Tab::Files => g.files(&m.job),
+        Tab::Files => g.files(&m.job, m.subtitles, &m.queue),
         Tab::Languages | Tab::Models => {
             g.languages(m);
             if m.query.is_empty() {

@@ -23,7 +23,7 @@ path = "src/bin/cli.rs"
 [dependencies]
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 miniz_oxide = "0.8"
-symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "flac", "ogg", "vorbis", "wav", "pcm"] }
+symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "mkv", "flac", "ogg", "vorbis", "wav", "pcm"] }
 tiny-skia = "0.12"
 tinyasr = { path = "engine" }
 

@@ -744,8 +744,12 @@ impl App {
         self.refresh();
     }
 
-    fn transcribe(&mut self, path: PathBuf) {
-        let _ = self.files.send(jobs::Request { path, forced: self.forced(), mixed: self.cfg.mixed });
+    fn transcribe(&mut self, paths: Vec<PathBuf>) {
+        for path in paths {
+            self.shared.lock().unwrap().queue.push(path.clone());
+            let style = dictagram::subs::Style::from_name(&self.cfg.subtitles);
+            let _ = self.files.send(jobs::Request { path, forced: self.forced(), mixed: self.cfg.mixed, style });
+        }
         (self.tab, self.scroll) = (Tab::Files, 0.0);
         self.show_page();
     }
@@ -774,12 +778,16 @@ fn add_tray(hwnd: HWND) {
     unsafe { Shell_NotifyIconW(NIM_ADD, &tray) };
 }
 
-const AUDIO: &str = "Audio\0*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus;*.mp4\0All files\0*.*\0";
+const AUDIO: &str = "Video and audio\0*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.mpg;*.mpeg;*.3gp;*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus\0All files\0*.*\0";
 const MODELS: &str = "Model files\0*.gz;*.tzf\0All files\0*.*\0";
 
 fn pick_file(owner: HWND, filter: &str) -> Option<PathBuf> {
+    pick_files(owner, filter, false).into_iter().next()
+}
+
+fn pick_files(owner: HWND, filter: &str, many: bool) -> Vec<PathBuf> {
     let filter = wide(filter);
-    let mut buf = [0u16; 1024];
+    let mut buf = vec![0u16; 32 * 1024];
     let mut o: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     o.lStructSize = size_of::<OPENFILENAMEW>() as u32;
     o.hwndOwner = owner;
@@ -787,11 +795,19 @@ fn pick_file(owner: HWND, filter: &str) -> Option<PathBuf> {
     o.lpstrFile = buf.as_mut_ptr();
     o.nMaxFile = buf.len() as u32;
     o.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-    if unsafe { GetOpenFileNameW(&mut o) } == 0 {
-        return None;
+    if many {
+        o.Flags |= OFN_ALLOWMULTISELECT | OFN_EXPLORER;
     }
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
-    Some(String::from_utf16_lossy(&buf[..len]).into())
+    if unsafe { GetOpenFileNameW(&mut o) } == 0 {
+        return Vec::new();
+    }
+    // one file: its path. Several: the folder, then each name, then an empty one.
+    let parts: Vec<String> = buf.split(|&c| c == 0).take_while(|p| !p.is_empty()).map(String::from_utf16_lossy).collect();
+    match parts.split_first() {
+        Some((dir, names)) if !names.is_empty() => names.iter().map(|n| PathBuf::from(dir).join(n)).collect(),
+        Some((one, _)) => vec![one.into()],
+        None => Vec::new(),
+    }
 }
 
 /// Dialogs run their own message loop, so the app is not borrowed while one is open.
@@ -803,9 +819,10 @@ fn after(what: After) {
     });
     match what {
         After::OpenFile => {
-            if let Some(p) = pick_file(owner, AUDIO) {
+            let chosen = pick_files(owner, AUDIO, true);
+            if !chosen.is_empty() {
                 with(|a| {
-                    a.transcribe(p);
+                    a.transcribe(chosen);
                     None
                 });
             }

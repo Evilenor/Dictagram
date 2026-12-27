@@ -21,6 +21,8 @@ pub struct Shared {
     /// The accurate pass is running (the panel shimmers).
     pub polishing: bool,
     pub job: Option<crate::jobs::Job>,
+    /// Files waiting their turn.
+    pub queue: Vec<std::path::PathBuf>,
     /// The dictation the words belong to.
     pub words_of: u64,
     pub words: Vec<(String, Kind, bool)>,

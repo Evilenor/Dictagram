@@ -98,7 +98,7 @@ pub fn render(dir: &Path) {
 
     let lang = |code: &'static str, state, selected, suggested| Lang { code, pack: 0, name: language_name(code), native: native_name(code), mb: 33, with: if code == "tr" { "Azerbaijani".into() } else { String::new() }, state, suggested, selected };
     let mut model = settings::Model {
-        tab: Tab::Dictation, job: None,
+        tab: Tab::Dictation, job: None, queue: Vec::new(), subtitles: Default::default(),
         shortcut: "Right Ctrl / Ctrl + Shift + Space".into(), language: "Automatic".into(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
@@ -120,8 +120,16 @@ pub fn render(dir: &Path) {
     *settings::OPEN.lock().unwrap() = "fa";
     page("languages.png", &model, &mut p, 0.0);
     model.tab = Tab::Files;
-    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new() });
+    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new() });
+    model.queue = vec!["interview.mkv".into(), "lecture.mp4".into()];
     page("files.png", &model, &mut p, 0.0);
+    model.queue.clear();
+    if let Some(j) = model.job.as_mut() {
+        (j.state, j.progress, j.saved) = (jobs::JobState::Done, 1.0, ".txt .srt .vtt".into());
+        j.cues = vec![(0.0, "این فایل رو push کردم روی GitHub.".into()), (3.0, "هذا التقرير يعتمد على الوثائق.".into()), (6.0, "הדוח מבוסס על המסמכים.".into()), (9.0, "यह रिपोर्ट दस्तावेज़ों पर आधारित है।".into()), (12.0, "এই প্রতিবেদন নথির উপর ভিত্তি করে।".into()), (15.0, "这份报告基于泄露的文件。".into()), (18.0, "この報告は文書に基づいています。".into()), (21.0, "이 보고서는 문서를 바탕으로 합니다.".into()), (24.0, "รายงานนี้อ้างอิงจากเอกสาร".into()), (27.0, "របាយការណ៍នេះផ្អែកលើឯកសារ".into()), (30.0, "ဤအစီရင်ခံစာသည် မှတ်တမ်းများ".into()), (33.0, "Այս զեկույցը հիմնված է։".into()), (36.0, "ეს ანგარიში ეფუძნება.".into()), (39.0, "ይህ ዘገባ የተመሠረተ ነው።".into()), (42.0, "Этот отчёт основан на документах.".into())];
+    }
+    page("files_done.png", &model, &mut p, 0.0);
+    let _ = settings::draw(&mut p, &model, 885, 1500, 1.5, 0.0, false).0.save_png(dir.join("scripts.png"));
     model.tab = Tab::Models;
     model.hover = Some(settings::Item::Row(0));
     page("models.png", &model, &mut p, 0.0);

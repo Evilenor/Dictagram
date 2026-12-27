@@ -58,16 +58,28 @@ pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, s
     Ok((lang, words))
 }
 
-/// Writes .txt, .srt and .lrc beside the audio file.
-pub fn export(path: &Path, words: &[tinyasr::Word]) -> Result<(), String> {
-    let cues = subs::cues(words);
-    for (ext, text) in [("txt", asr::join(words)), ("srt", subs::srt(&cues)), ("lrc", subs::lrc(&cues))] {
+pub const VIDEO: [&str; 12] = ["mp4", "mkv", "mov", "webm", "avi", "m4v", "wmv", "flv", "ts", "mpg", "mpeg", "3gp"];
+
+/// Writes the transcript and subtitles beside the file (lyrics too for audio), and says where.
+pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style) -> Result<Vec<PathBuf>, String> {
+    let cues = subs::cues(words, style);
+    if cues.is_empty() {
+        return Err("No speech was found in this file".into());
+    }
+    let video = path.extension().and_then(|x| x.to_str()).is_some_and(|x| VIDEO.contains(&x.to_lowercase().as_str()));
+    let mut files = vec![("txt", asr::join(words)), ("srt", subs::srt(&cues)), ("vtt", subs::vtt(&cues))];
+    if !video {
+        files.push(("lrc", subs::lrc(&cues)));
+    }
+    let mut written = Vec::new();
+    for (ext, text) in files {
         // never overwrite a file that is already there (your own lyrics or subtitles)
         let mut out = path.with_extension(ext);
         if out.exists() {
             out = path.with_extension(format!("dictagram.{ext}"));
         }
         std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+        written.push(out);
     }
-    Ok(())
+    Ok(written)
 }

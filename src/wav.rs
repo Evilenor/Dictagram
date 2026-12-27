@@ -1,5 +1,6 @@
 //! Audio files to 16 kHz mono. WAV is read here, mp3/m4a/flac/ogg by symphonia;
 //! anything else (Opus voice notes) goes through ffmpeg if it is installed.
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
@@ -18,8 +19,10 @@ fn to_16k(mono: Vec<f32>, rate: u32) -> Result<Vec<f32>, String> {
 }
 
 pub fn load(path: &Path) -> Result<Vec<f32>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+    let mut head = [0u8; 12];
+    let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if file.read_exact(&mut head).is_ok() && &head[0..4] == b"RIFF" && &head[8..12] == b"WAVE" {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if let Ok(a) = parse(&bytes) {
             return Ok(a);
         }
@@ -76,7 +79,7 @@ fn ffmpeg(path: &Path) -> Result<Vec<f32>, String> {
     let out = cmd
         .args(["-v", "error", "-i"])
         .arg(path)
-        .args(["-ac", "1", "-ar", "16000", "-f", "f32le", "-"])
+        .args(["-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"])
         .output()
         .map_err(|_| "install ffmpeg for this format")?;
     if !out.status.success() {
