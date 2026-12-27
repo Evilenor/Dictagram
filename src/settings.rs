@@ -233,12 +233,12 @@ impl Page<'_> {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let a = [x.round(), y.round(), w.round(), (108.0 * s).round()];
         crate::overlay::slab(&mut self.pix, a, 24.0 * s, [30, 31, 34], true, s);
-        crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7, 0.45, false);
+        crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7 + self.entered.min(4.0), 0.45, false);
         let key = keys.split('/').next().unwrap_or(keys).trim();
         self.text(&format!("Hold {key} and speak"), x, y + 18.0 * s, w, 17.0, WHITE, true, Some(Align::Center));
         for i in 0..54 {
             let n = i as f32 / 53.0;
-            let heard = (i as f32 * 0.55).sin().abs() * (n * std::f32::consts::PI).sin();
+            let heard = (i as f32 * 0.55 + self.entered.min(4.0) * 4.0).sin().abs() * (n * std::f32::consts::PI).sin();
             let mix = |a: f32, b: f32| (a + (b - a) * n) as u8;
             for j in -4i32..=4 {
                 let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
@@ -259,10 +259,10 @@ impl Page<'_> {
         self.y += rise;
         let title = self.pending.take();
         if let Some(t) = title {
-            let a = [x, self.y, (t.chars().count() as f32 * 7.4 + 30.0) * s, 28.0 * s];
-            crate::overlay::slab(&mut self.pix, a, 14.0 * s, [30, 31, 34], true, s);
-            self.text(&t, a[0], a[1] + 5.0 * s, a[2], 12.5, WHITE, true, Some(Align::Center));
-            self.y += 36.0 * s;
+            let a = [x, self.y + 4.0 * s, (t.chars().count() as f32 * 7.0 + 22.0) * s, 22.0 * s];
+            crate::overlay::slab(&mut self.pix, a, 11.0 * s, [30, 31, 34], false, s);
+            self.text(&t, a[0], a[1] + 2.0 * s, a[2], 12.0, LINK, true, Some(Align::Center));
+            self.y += 34.0 * s;
         }
         let screen = self.pix.height() as f32;
         for (i, r) in rows.iter().enumerate() {
@@ -292,6 +292,7 @@ impl Page<'_> {
             }
             // one line each: what does not fit ends in an ellipsis
             let free = w - if matches!(r.right, Right::Nothing) && r.extra.is_none() { 32.0 * s } else { 214.0 * s } - lead;
+            let free = if let Right::Value(t) = &r.right { w - lead - (t.chars().count() as f32 * 6.5 + 92.0) * s } else { free };
             let label = self.fit(&r.label, free, 14.5);
             self.text(&label, x + 16.0 * s + lead, y + top * s, free, 14.5, WHITE, false, None);
             if !r.note.is_empty() && peek > 0.05 {
@@ -301,10 +302,11 @@ impl Page<'_> {
             match &r.right {
                 Right::Switch(on) => self.switch(x + w - 58.0 * s, y + h / 2.0 - 12.0 * s, *on, r.item),
                 Right::Value(t) => {
-                    let wide = (t.chars().count() as f32 * 7.2 + 30.0).min(270.0) * s;
+                    let wide = (t.chars().count() as f32 * 6.5 + 46.0).min(290.0) * s;
                     let a = [x + w - 9.0 * s - wide, y + h / 2.0 - 14.0 * s, wide, 28.0 * s];
                     fill(&mut self.pix, a, 14.0 * s, [255, 255, 255, 20]);
-                    self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
+                    self.text(t, a[0], a[1] + 5.0 * s, a[2] - 16.0 * s, 13.0, WHITE, true, Some(Align::Center));
+                    self.p.glyph(&mut self.pix, '\u{E76C}', a[0] + wide - 15.0 * s, y + h / 2.0, 9.0 * s, GREY);
                 }
                 Right::Pill(t) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
@@ -322,7 +324,7 @@ impl Page<'_> {
                     fill(&mut self.pix, [a[0], a[1], (a[2] * *pc as f32 / 100.0).max(30.0 * s), a[3]], 15.0 * s, [255, 255, 255, 100]);
                     self.text(&format!("{pc}%"), a[0], a[1] + 5.0 * s, a[2], 13.0, [255, 255, 255, 255], true, Some(Align::Center));
                 }
-                Right::Nothing => {}
+                Right::Nothing => if r.item == Some(Item::Words) { self.p.glyph(&mut self.pix, '\u{E76C}', x + w - 24.0 * s, y + h / 2.0, 10.0 * s, GREY); }
             }
             if let Some(item) = r.item {
                 self.hits.push(([x, y, w, h], item));
@@ -386,7 +388,7 @@ impl Page<'_> {
         if !installed.is_empty() {
             self.title("Downloaded");
             let auto = if m.languages.iter().any(|l| l.selected) { Right::Pill("Select") } else { Right::Chosen };
-            let mut rows = vec![row("Auto-Detect", "Picks among your downloaded languages, sentence by sentence", auto, Item::Auto)];
+            let mut rows = vec![row("Auto-Detect", "Picks among your downloaded languages", auto, Item::Auto)];
             rows.extend(installed);
             self.group(rows);
         }
@@ -468,21 +470,23 @@ impl Page<'_> {
         let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
         let k = 44.0 * s / logo.width() as f32;
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 14.0 * s, 62.0 * s), None);
+        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 14.0 * s, 9.0 * s), None);
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
-            let o = open[i].max(0.0);
-            let a = [14.0 * s, (120.0 + 52.0 * i as f32) * s, (44.0 + 96.0 * o) * s, 44.0 * s];
-            slab(&mut self.pix, a, 22.0 * s, [30, 31, 34], true, s);
-            // the accent passes from circle to circle as the page changes
+            let o = open[i].clamp(0.0, 1.2);
+            let (cx, cy) = (36.0 * s, (100.0 + 72.0 * i as f32) * s);
+            let r = (21.0 + 3.0 * o) * s;
+            let a = [cx - r, cy - r, 2.0 * r, 2.0 * r];
+            slab(&mut self.pix, a, r, [30, 31, 34], true, s);
             let lit = (1.0 - (pill - i as f32).abs()).max(0.0);
-            fill(&mut self.pix, a, 22.0 * s, [BLUE[0], BLUE[1], BLUE[2], (255.0 * lit) as u8]);
+            fill(&mut self.pix, a, r, [BLUE[0], BLUE[1], BLUE[2], (255.0 * lit) as u8]);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
-            self.icon(icon, a[0] + 8.0 * s, a[1] + 8.0 * s, if on || o > 0.5 { WHITE } else { GREY });
-            if o > 0.05 {
-                self.text(name, a[0] + 44.0 * s, a[1] + 12.0 * s, 96.0 * s, 13.0, [244, 245, 248, (255.0 * o.min(1.0)) as u8], true, None);
-            }
-            self.hits.push((a, Item::Tab(t)));
+            self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { GREY });
+            let wide = (name.len() as f32 * 6.2 + 12.0) * s;
+            let tag = [cx - wide / 2.0, cy + 26.0 * s, wide, 18.0 * s];
+            slab(&mut self.pix, tag, 9.0 * s, [30, 31, 34], false, s);
+            self.text(name, tag[0], tag[1] + s, tag[2], 10.5, if on { WHITE } else { GREY }, true, Some(Align::Center));
+            self.hits.push(([0.0, cy - 26.0 * s, 72.0 * s, 70.0 * s], Item::Tab(t)));
         }
     }
 
@@ -565,7 +569,7 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 4]) {
     o.pill += (index - o.pill) * k;
     o.scroll += (scroll - o.scroll) * k;
     o.glow += (1.0 - o.glow) * k;
-    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98;
+    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || (m.tab == Tab::Dictation && m.entered < 4.0);
     if !o.moving { (o.pill, o.scroll, o.glow) = (index, scroll, 1.0); }
     // a spring with a little overshoot
     for i in 0..4 {
@@ -587,10 +591,10 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let _ = glass;
     let s = s * 0.9;
     let (pill, scroll, glow, open) = step(m, scroll);
-    let column = (w as f32 - 86.0 * s).min(620.0 * s);
+    let column = (w as f32 - 94.0 * s).min(620.0 * s);
     let slide = 0.0;
-    let x = 72.0 * s + (w as f32 - 86.0 * s - column) / 2.0;
-    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: m.tab == Tab::Dictation, entered: m.entered, card_no: 0 };
+    let x = 80.0 * s + (w as f32 - 94.0 * s - column) / 2.0;
+    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: false, entered: m.entered, card_no: 0 };
     if !m.status.is_empty() {
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
@@ -599,7 +603,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             g.hero(&m.shortcut);
             g.title("Speaking");
             g.group(vec![
-                row("Shortcut", "Hold to talk, double-tap for hands-free", Right::Value(m.shortcut.clone()), Item::Shortcut),
+                row("Shortcut", "Hold to talk, tap twice for hands-free", Right::Value(m.shortcut.clone()), Item::Shortcut),
                 row("Spoken language", "Automatic picks it sentence by sentence", Right::Value(m.language.clone()), Item::Language),
                 row("Mixed speech", "Fill gaps with your other language", Right::Switch(m.mixed), Item::Mixed),
                 ]);
@@ -645,6 +649,10 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     g.hits.retain(|(a, _)| a[1] + a[3] / 2.0 > 62.0 * s);
     let column_right = g.x + g.w;
     g.sidebar(m.tab, pill, open);
+    let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Files", Tab::History => "History", _ => "Languages" };
+    let a = [g.x, 16.0 * s, (name.len() as f32 * 8.4 + 34.0) * s, 30.0 * s];
+    crate::overlay::slab(&mut g.pix, a, 15.0 * s, [30, 31, 34], true, s);
+    g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));
     // the window buttons float together, on the popup's own surface
     let left = column_right - 106.0 * s;
     for n in 0..3u8 {
