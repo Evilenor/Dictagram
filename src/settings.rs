@@ -196,7 +196,7 @@ impl Page<'_> {
     }
 
     fn card(&mut self, a: Area, r: f32) {
-        crate::overlay::slab(&mut self.pix, a, (r + 6.0) * self.s, [29, 29, 31], true, self.s);
+        crate::overlay::slab(&mut self.pix, a, (r + 6.0) * self.s, [12, 12, 15], true, self.s);
     }
 
     fn icon(&mut self, kind: Icon, x: f32, y: f32, c: Rgba) {
@@ -232,7 +232,7 @@ impl Page<'_> {
     fn hero(&mut self, keys: &str) {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let a = [x.round(), y.round(), w.round(), (108.0 * s).round()];
-        crate::overlay::slab(&mut self.pix, a, 24.0 * s, [30, 31, 34], true, s);
+        crate::overlay::slab(&mut self.pix, a, 24.0 * s, [12, 12, 15], true, s);
         crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7 + self.entered.min(4.0), 0.45, false);
         let key = keys.split('/').next().unwrap_or(keys).trim();
         self.text(&format!("Hold {key} and speak"), x, y + 18.0 * s, w, 17.0, WHITE, true, Some(Align::Center));
@@ -260,7 +260,7 @@ impl Page<'_> {
         let title = self.pending.take();
         if let Some(t) = title {
             let a = [x, self.y + 4.0 * s, (t.chars().count() as f32 * 7.0 + 22.0) * s, 22.0 * s];
-            crate::overlay::slab(&mut self.pix, a, 11.0 * s, [30, 31, 34], false, s);
+            crate::overlay::slab(&mut self.pix, a, 11.0 * s, [12, 12, 15], false, s);
             self.text(&t, a[0], a[1] + 2.0 * s, a[2], 12.0, LINK, true, Some(Align::Center));
             self.y += 34.0 * s;
         }
@@ -273,7 +273,7 @@ impl Page<'_> {
             if y + h < 0.0 || y > screen {
                 continue;
             }
-            crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [30, 31, 34], true, s);
+            crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [12, 12, 15], true, s);
             let over = (r.item.is_some() && self.hover == r.item) || r.extra.is_some_and(|e| self.hover == Some(e.1));
             if over {
                 fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], (h - 6.0 * s) / 2.0, [255, 255, 255, (16.0 * self.glow) as u8]);
@@ -477,14 +477,14 @@ impl Page<'_> {
             let (cx, cy) = (36.0 * s, (100.0 + 72.0 * i as f32) * s);
             let r = (21.0 + 3.0 * o) * s;
             let a = [cx - r, cy - r, 2.0 * r, 2.0 * r];
-            slab(&mut self.pix, a, r, [30, 31, 34], true, s);
+            slab(&mut self.pix, a, r, [12, 12, 15], true, s);
             let lit = (1.0 - (pill - i as f32).abs()).max(0.0);
             fill(&mut self.pix, a, r, [BLUE[0], BLUE[1], BLUE[2], (255.0 * lit) as u8]);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
             self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { GREY });
             let wide = (name.len() as f32 * 6.2 + 12.0) * s;
             let tag = [cx - wide / 2.0, cy + 26.0 * s, wide, 18.0 * s];
-            slab(&mut self.pix, tag, 9.0 * s, [30, 31, 34], false, s);
+            slab(&mut self.pix, tag, 9.0 * s, [12, 12, 15], false, s);
             self.text(name, tag[0], tag[1] + s, tag[2], 10.5, if on { WHITE } else { GREY }, true, Some(Align::Center));
             self.hits.push(([0.0, cy - 26.0 * s, 72.0 * s, 70.0 * s], Item::Tab(t)));
         }
@@ -651,14 +651,14 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     g.sidebar(m.tab, pill, open);
     let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Files", Tab::History => "History", _ => "Languages" };
     let a = [g.x, 16.0 * s, (name.len() as f32 * 8.4 + 34.0) * s, 30.0 * s];
-    crate::overlay::slab(&mut g.pix, a, 15.0 * s, [30, 31, 34], true, s);
+    crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));
     // the window buttons float together, on the popup's own surface
     let left = column_right - 106.0 * s;
     for n in 0..3u8 {
         let a = [left + 38.0 * n as f32 * s, 16.0 * s, 30.0 * s, 30.0 * s];
         let (cx, cy) = (a[0] + 15.0 * s, a[1] + 15.0 * s);
-        crate::overlay::slab(&mut g.pix, a, 15.0 * s, [30, 31, 34], true, s);
+        crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
         if m.hover == Some(Item::Win(n)) {
             disc(&mut g.pix, cx, cy, 14.0 * s, if n == 2 { [229, 78, 70, 255] } else { [255, 255, 255, 28] });
         }

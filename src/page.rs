@@ -134,7 +134,7 @@ impl App {
             paragraphs: self.cfg.paragraphs,
             paste: self.cfg.paste,
             enter: self.cfg.enter,
-            autostart: self.cfg.autostart,
+            autostart: self.cfg.autostart && !sys::autostart_blocked(),
             languages: if self.tab == Tab::Languages { self.languages() } else { Vec::new() },
             mic: if self.cfg.mic.is_empty() { "Windows default".into() } else { self.cfg.mic.clone() },
             silence: crate::silence_name(self.cfg.auto_stop),
@@ -219,7 +219,7 @@ impl App {
             Item::Enter => self.cfg.enter = !self.cfg.enter,
             Item::KeepHistory => self.cfg.history = !self.cfg.history,
             Item::Autostart => {
-                self.cfg.autostart = !self.cfg.autostart;
+                self.cfg.autostart = !(self.cfg.autostart && !sys::autostart_blocked());
                 sys::set_autostart(self.cfg.autostart);
             }
             _ => return,

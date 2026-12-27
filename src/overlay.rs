@@ -48,10 +48,10 @@ const LINE: f32 = 22.0;
 const WHITE: Rgba = [255, 255, 255, 255];
 const ACCENT: Rgba = [88, 168, 243, 255];
 const GREY: Rgba = [142, 145, 152, 255];
-const PILL: [u8; 3] = [30, 31, 34];
-const BAR: [u8; 3] = [29, 29, 29];
-const FIELD: [u8; 3] = [29, 29, 31];
-const NOTE: Glass = Glass { tint: [29, 29, 31], body: 0.95, shadow: 0.2 };
+const PILL: [u8; 3] = [12, 12, 15];
+const BAR: [u8; 3] = [12, 12, 15];
+const FIELD: [u8; 3] = [12, 12, 15];
+const NOTE: Glass = Glass { tint: [12, 12, 15], body: 0.95, shadow: 0.2 };
 
 struct Word { text: String, born: Instant, pops: bool, sparked: bool, draft: bool, settled: Option<Instant> }
 
