@@ -125,10 +125,15 @@ impl App {
     }
 
     fn model(&self) -> settings::Model {
+        // one lock, released here: a second `lock()` inside the struct below would wait on the first forever
+        let (job, queue) = {
+            let s = self.shared.lock().unwrap();
+            (s.job.clone(), s.queue.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect())
+        };
         settings::Model {
             tab: self.tab,
-            job: self.shared.lock().unwrap().job.clone(),
-            queue: self.shared.lock().unwrap().queue.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect(),
+            job,
+            queue,
             subtitles: dictagram::subs::Style::from_name(&self.cfg.subtitles),
             shortcut: if self.capturing { "Press keys\u{2026}".into() } else { format!("Right Ctrl / {}", self.cfg.shortcut_name()) },
             language: if self.cfg.lang.is_empty() { "Automatic".into() } else { language_name(&self.cfg.lang).to_string() },
@@ -149,7 +154,8 @@ impl App {
             status: self.status.clone(),
             hover: self.page_hover,
             flip: self.flip.map(|(i, t)| (i, (t.elapsed().as_secs_f32() / 0.18).min(1.0))),
-            entered: (self.entered.elapsed().as_secs_f32() / 0.22).min(1.0),
+            // seconds since the tab opened: the cards rise and the header dots move by it, then rest
+            entered: self.entered.elapsed().as_secs_f32().min(4.0),
         }
     }
 

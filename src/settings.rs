@@ -732,7 +732,8 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 4]) {
     o.pill += (index - o.pill) * k;
     o.scroll += (scroll - o.scroll) * k;
     o.glow += (1.0 - o.glow) * k;
-    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || (m.tab == Tab::Dictation && m.entered < 4.0);
+    // cards are still rising for the first moment on every tab; only Dictation's header keeps moving longer
+    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || m.entered < 1.6 || (m.tab == Tab::Dictation && m.entered < 4.0);
     if !o.moving { (o.pill, o.scroll, o.glow) = (index, scroll, 1.0); }
     // a spring with a little overshoot
     for i in 0..4 {
