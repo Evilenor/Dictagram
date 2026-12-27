@@ -173,6 +173,9 @@ struct Page<'a> {
     flip: Option<(Item, f32)>,
     glow: f32,
     pending: Option<String>,
+    terse: bool,
+    entered: f32,
+    card_no: usize,
 }
 
 impl Page<'_> {
@@ -228,13 +231,18 @@ impl Page<'_> {
 
     fn group(&mut self, rows: Vec<Row>) {
         let (s, x, w) = (self.s, self.x, self.w);
-        let height = |r: &Row| if r.note.is_empty() { 44.0 * s } else { 52.0 * s };
+        let terse = self.terse;
+        let height = |r: &Row| if r.note.is_empty() || terse { 42.0 * s } else { 50.0 * s };
+        // cards rise into place one after another
+        let rise = (1.0 - ease((self.entered * 1.8 - self.card_no as f32 * 0.2).clamp(0.0, 1.0))) * 24.0 * s;
+        self.card_no += 1;
+        self.y += rise;
         let title = self.pending.take();
-        let head = if title.is_some() { 34.0 * s } else { 6.0 * s };
+        let head = if title.is_some() { 30.0 * s } else { 6.0 * s };
         let total = head + rows.iter().map(height).sum::<f32>() + 6.0 * s;
         self.card([x, self.y, w, total], 14.0);
         if let Some(t) = title {
-            self.text(&t, x + 18.0 * s, self.y + 11.0 * s, w - 36.0 * s, 12.5, LINK, true, None);
+            self.text(&t, x + 18.0 * s, self.y + 9.0 * s, w - 36.0 * s, 12.5, LINK, true, None);
         }
         self.y += head;
         let screen = self.pix.height() as f32;
@@ -254,7 +262,8 @@ impl Page<'_> {
             if i > 0 {
                 line(&mut self.pix, (x + 18.0 * s + lead, y), (x + w - 18.0 * s, y), [255, 255, 255, 18], s);
             }
-            let top = if r.note.is_empty() { 11.0 } else { 6.0 };
+            let peek = if !self.terse { 1.0 } else if over { self.glow } else { 0.0 };
+            let top = if r.note.is_empty() { 10.0 } else { 10.0 - 7.0 * peek };
             if let Some(code) = r.badge {
                 const HUES: [Rgba; 6] = [[52,52,52,255]; 6];
                 let n = code.bytes().map(|b| b as usize).sum::<usize>() % 6;
@@ -267,9 +276,9 @@ impl Page<'_> {
             let free = w - if matches!(r.right, Right::Nothing) && r.extra.is_none() { 32.0 * s } else { 214.0 * s } - lead;
             let label = self.fit(&r.label, free, 14.5);
             self.text(&label, x + 16.0 * s + lead, y + top * s, free, 14.5, WHITE, false, None);
-            if !r.note.is_empty() {
+            if !r.note.is_empty() && peek > 0.05 {
                 let note = self.fit(&format!("\u{200e}{}", r.note), free, 12.0);
-                self.text(&note, x + 16.0 * s + lead, y + 28.0 * s, free, 12.0, GREY, false, None);
+                self.text(&note, x + 16.0 * s + lead, y + (if self.terse { 22.0 } else { 27.0 }) * s, free, 11.5, [138, 138, 138, (255.0 * peek) as u8], false, None);
             }
             match &r.right {
                 Right::Switch(on) => self.switch(x + w - 58.0 * s, y + h / 2.0 - 12.0 * s, *on, r.item),
@@ -305,7 +314,7 @@ impl Page<'_> {
                 self.hits.push((a, item));
             }
         }
-        self.y += 18.0 * s;
+        self.y += 14.0 * s - rise;
     }
 
     fn search(&mut self, query: &str) {
@@ -430,31 +439,28 @@ impl Page<'_> {
         self.hits.push((a, item));
     }
 
-    fn sidebar(&mut self, tab: Tab, _h: f32, pill: f32) {
+    /// Circles that spring open under the pointer to say their name.
+    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 4]) {
         use crate::overlay::slab;
         let s = self.s;
-        slab(&mut self.pix, [14.0 * s, 62.0 * s, 188.0 * s, 56.0 * s], 20.0 * s, [30, 31, 34], true, s);
         static LOGO: std::sync::OnceLock<Pixmap> = std::sync::OnceLock::new();
         let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
-        let k = 40.0 * s / logo.width() as f32;
+        let k = 44.0 * s / logo.width() as f32;
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 22.0 * s, 70.0 * s), None);
-        self.text("Dictagram", 72.0 * s, 71.0 * s, 124.0 * s, 15.5, WHITE, true, None);
-        self.text("Local dictation", 72.0 * s, 92.0 * s, 124.0 * s, 11.0, GREY, false, None);
-        let area = |i: f32| [14.0 * s, (130.0 + 48.0 * i) * s, 188.0 * s, 40.0 * s];
-        for i in 0..4 {
-            slab(&mut self.pix, area(i as f32), 20.0 * s, [30, 31, 34], true, s);
-        }
-        fill(&mut self.pix, area(pill), 20.0 * s, BLUE);
+        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 14.0 * s, 62.0 * s), None);
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
-            let a = area(i as f32);
+            let o = open[i].max(0.0);
+            let a = [14.0 * s, (120.0 + 52.0 * i as f32) * s, (44.0 + 96.0 * o) * s, 44.0 * s];
+            slab(&mut self.pix, a, 22.0 * s, [30, 31, 34], true, s);
+            // the accent passes from circle to circle as the page changes
+            let lit = (1.0 - (pill - i as f32).abs()).max(0.0);
+            fill(&mut self.pix, a, 22.0 * s, [BLUE[0], BLUE[1], BLUE[2], (255.0 * lit) as u8]);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
-            if !on && self.hover == Some(Item::Tab(t)) {
-                fill(&mut self.pix, a, 20.0 * s, [255, 255, 255, (20.0 * self.glow) as u8]);
+            self.icon(icon, a[0] + 8.0 * s, a[1] + 8.0 * s, if on || o > 0.5 { WHITE } else { GREY });
+            if o > 0.05 {
+                self.text(name, a[0] + 44.0 * s, a[1] + 12.0 * s, 96.0 * s, 13.0, [244, 245, 248, (255.0 * o.min(1.0)) as u8], true, None);
             }
-            self.icon(icon, a[0] + 10.0 * s, a[1] + 6.0 * s, if on { [255, 255, 255, 255] } else { GREY });
-            self.text(name, a[0] + 46.0 * s, a[1] + 10.0 * s, 130.0 * s, 13.5, WHITE, on, None);
             self.hits.push((a, Item::Tab(t)));
         }
     }
@@ -513,7 +519,7 @@ impl Page<'_> {
     }
 }
 
-struct Motion { last: std::time::Instant, tab: Tab, pill: f32, scroll: f32, hover: Option<Item>, glow: f32, moving: bool }
+struct Motion { last: std::time::Instant, tab: Tab, pill: f32, scroll: f32, hover: Option<Item>, glow: f32, moving: bool, open: [f32; 4], speed: [f32; 4] }
 static MOTION: std::sync::Mutex<Option<Motion>> = std::sync::Mutex::new(None);
 
 /// Whether something on the page is still easing into place.
@@ -522,16 +528,17 @@ pub fn moving() -> bool {
 }
 
 /// One frame of the sliding selection, the smooth scroll and the hover fade.
-fn step(m: &Model, scroll: f32) -> (f32, f32, f32) {
+fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 4]) {
     let index = match m.tab { Tab::Dictation => 0.0, Tab::Files => 1.0, Tab::Languages | Tab::Models => 2.0, Tab::History => 3.0 };
+    let wanted = [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History].map(|t| if m.hover == Some(Item::Tab(t)) { 1.0f32 } else { 0.0 });
     let now = std::time::Instant::now();
     let mut lock = MOTION.lock().unwrap();
-    let o = lock.get_or_insert(Motion { last: now, tab: m.tab, pill: index, scroll, hover: m.hover, glow: 1.0, moving: false });
-    let k = 1.0 - (-18.0 * (now - o.last).as_secs_f32().min(0.03)).exp();
+    let o = lock.get_or_insert(Motion { last: now, tab: m.tab, pill: index, scroll, hover: m.hover, glow: 1.0, moving: false, open: wanted, speed: [0.0; 4] });
+    let dt = (now - o.last).as_secs_f32().min(0.03);
+    let k = 1.0 - (-18.0 * dt).exp();
     o.last = now;
     if o.tab != m.tab {
         (o.tab, o.scroll) = (m.tab, scroll);
-        if m.entered >= 1.0 { o.pill = index; }
     }
     if o.hover != m.hover { (o.hover, o.glow) = (m.hover, 0.0); }
     o.pill += (index - o.pill) * k;
@@ -539,7 +546,17 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32) {
     o.glow += (1.0 - o.glow) * k;
     o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98;
     if !o.moving { (o.pill, o.scroll, o.glow) = (index, scroll, 1.0); }
-    (o.pill, o.scroll, o.glow)
+    // a spring with a little overshoot
+    for i in 0..4 {
+        o.speed[i] = (o.speed[i] + (wanted[i] - o.open[i]) * 380.0 * dt) * (-24.0 * dt).exp();
+        o.open[i] += o.speed[i] * dt;
+        if (wanted[i] - o.open[i]).abs() < 0.004 && o.speed[i].abs() < 0.05 {
+            (o.open[i], o.speed[i]) = (wanted[i], 0.0);
+        } else {
+            o.moving = true;
+        }
+    }
+    (o.pill, o.scroll, o.glow, o.open)
 }
 
 /// Draws the window; returns it with the clickable places and the full height of the page.
@@ -547,11 +564,12 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let mut pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
     // on acrylic the page is a tint, so the desktop shows through, blurred
     let _ = glass;
-    let (pill, scroll, glow) = step(m, scroll);
-    let column = (w as f32 - 232.0 * s).min(720.0 * s);
-    let slide = (1.0 - ease(m.entered)) * 14.0 * s;
-    let x = 218.0 * s + (w as f32 - 232.0 * s - column) / 2.0;
-    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 62.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None };
+    let s = s * 0.9;
+    let (pill, scroll, glow, open) = step(m, scroll);
+    let column = (w as f32 - 86.0 * s).min(620.0 * s);
+    let slide = 0.0;
+    let x = 72.0 * s + (w as f32 - 86.0 * s - column) / 2.0;
+    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 62.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: m.tab == Tab::Dictation, entered: m.entered, card_no: 0 };
     if !m.status.is_empty() {
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
@@ -603,17 +621,17 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         }
     }
     let column_right = g.x + g.w;
-    g.sidebar(m.tab, height, pill);
+    g.sidebar(m.tab, pill, open);
     // the window buttons float together, on the popup's own surface
-    let left = column_right - 124.0 * s;
+    let left = column_right - 106.0 * s;
     for n in 0..3u8 {
-        let a = [left + 44.0 * n as f32 * s, 14.0 * s, 36.0 * s, 36.0 * s];
-        let (cx, cy) = (a[0] + 18.0 * s, a[1] + 18.0 * s);
-        crate::overlay::slab(&mut g.pix, a, 18.0 * s, [30, 31, 34], true, s);
+        let a = [left + 38.0 * n as f32 * s, 16.0 * s, 30.0 * s, 30.0 * s];
+        let (cx, cy) = (a[0] + 15.0 * s, a[1] + 15.0 * s);
+        crate::overlay::slab(&mut g.pix, a, 15.0 * s, [30, 31, 34], true, s);
         if m.hover == Some(Item::Win(n)) {
             disc(&mut g.pix, cx, cy, 14.0 * s, if n == 2 { [229, 78, 70, 255] } else { [255, 255, 255, 28] });
         }
-        g.p.glyph(&mut g.pix, ['\u{E921}', '\u{E922}', '\u{E8BB}'][n as usize], cx, cy, 11.0 * s, WHITE);
+        g.p.glyph(&mut g.pix, ['\u{E921}', '\u{E922}', '\u{E8BB}'][n as usize], cx, cy, 10.0 * s, WHITE);
         g.hits.push((a, Item::Win(n)));
     }
     (g.pix, g.hits, full)

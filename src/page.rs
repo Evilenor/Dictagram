@@ -26,8 +26,8 @@ pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
         let dpi = GetDpiForSystem();
         let s = dpi as f32 / 96.0;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | 0x0005_0000;
-        let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((660.0 * s) as i32);
-        let mut r = RECT { left: 0, top: 0, right: (840.0 * s) as i32, bottom: tall };
+        let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((560.0 * s) as i32);
+        let mut r = RECT { left: 0, top: 0, right: (590.0 * s) as i32, bottom: tall };
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
         let page = CreateWindowExW(WS_EX_LAYERED, class.as_ptr(), wide("Dictagram Settings").as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), instance, null());
         let dark = 1i32;
@@ -434,7 +434,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         0x0024 => {
             let s = unsafe { GetDpiForSystem() } as f32 / 96.0;
             let info = unsafe { &mut *(lp as *mut windows_sys::Win32::UI::WindowsAndMessaging::MINMAXINFO) };
-            (info.ptMinTrackSize.x, info.ptMinTrackSize.y) = ((760.0 * s) as i32, (520.0 * s) as i32);
+            (info.ptMinTrackSize.x, info.ptMinTrackSize.y) = ((500.0 * s) as i32, (420.0 * s) as i32);
             return 0;
         }
         WM_MOUSEWHEEL => with(|a| {
@@ -476,12 +476,8 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }),
         WM_TIMER if wp == 6 => with(|a| {
             a.refresh();
-            let alive = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == a.page;
-            if alive && !settings::moving() {
-                unsafe { SetTimer(a.page, 6, 33, None) };
-            }
             let done = Duration::from_millis(260);
-            if !alive && !settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done) {
+            if !settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done) {
                 unsafe { KillTimer(a.page, 6) };
             }
             None

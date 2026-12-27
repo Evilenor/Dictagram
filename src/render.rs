@@ -112,8 +112,9 @@ pub fn render(dir: &Path) {
             .into_iter().enumerate().map(|(pack, (file, title, state))| settings::Pack { pack, file, title: title.into(), bytes: 31_300_000, state }).collect(),
     };
     let page = |name: &str, model: &settings::Model, p: &mut Painter, scroll: f32| {
-        let _ = settings::draw(p, model, 1260, 990, 1.5, scroll, false).0.save_png(dir.join(name));
+        let _ = settings::draw(p, model, 885, 840, 1.5, scroll, false).0.save_png(dir.join(name));
     };
+    model.hover = Some(settings::Item::Tab(Tab::Files));
     page("settings.png", &model, &mut p, 0.0);
     model.tab = Tab::Languages;
     page("languages.png", &model, &mut p, 0.0);
