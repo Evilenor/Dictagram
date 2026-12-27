@@ -60,8 +60,12 @@ fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
         if let Some(p) = packs.iter().find(|p| used == Some(stem(p))) {
             r.note = r.note.replace("Downloaded", &format!("Model: {}", p.file));
         }
+        if !have.is_empty() {
+            r.right = Right::Nothing;
+            r.item = None;
+        }
         out.push(r);
-        if open != code {
+        if have.is_empty() && open != code {
             continue;
         }
         for p in &packs {
@@ -539,7 +543,7 @@ impl Page<'_> {
             let r = (21.0 + 3.0 * o) * s;
             let a = [cx - r, cy - r, 2.0 * r, 2.0 * r];
             slab(&mut self.pix, a, r, [12, 12, 15], true, s);
-            let lit = (1.0 - (pill - i as f32).abs()).max(0.0);
+            let lit: f32 = if t == tab || (t == Tab::Languages && tab == Tab::Models) { 1.0 } else { 0.0 };
             fill(&mut self.pix, a, r, [BLUE[0], BLUE[1], BLUE[2], (255.0 * lit) as u8]);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
             self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { GREY });
