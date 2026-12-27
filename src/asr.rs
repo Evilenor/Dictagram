@@ -431,6 +431,9 @@ pub struct Dictation {
     /// Changes of language the script caused in this sentence; few, so it cannot go back and forth.
     switches: u8,
     listened_at: usize,
+    /// Where the last stretch was judged on its own, and the other language it then sounded like.
+    recent_at: usize,
+    other: String,
     rules: Rules,
 }
 
@@ -449,7 +452,7 @@ impl Dictation {
         let mut d = Dictation {
             audio: Vec::new(), offset: 0.0, session: None, model: None, lang: String::new(), forced: forced.is_some(), sure: false,
             done: Vec::new(), committed: Vec::new(), open: Vec::new(), tail: Vec::new(),
-            checked_at: 0, step: 0, prev_ms: 0, answered_ms: 0, switches: 0, listened_at: 0, rules: e.rules.clone(),
+            checked_at: 0, step: 0, prev_ms: 0, answered_ms: 0, switches: 0, listened_at: 0, recent_at: 0, other: String::new(), rules: e.rules.clone(),
         };
         d.restart(e, &lang)?;
         Ok(d)
@@ -488,6 +491,8 @@ impl Dictation {
     fn reset_checks(&mut self) {
         (self.checked_at, self.step, self.prev_ms, self.answered_ms) = (0, 0, 0, 0);
         (self.sure, self.switches, self.listened_at) = (false, 0, 0);
+        self.recent_at = 0;
+        self.other.clear();
     }
 
     /// True when the session made a sentence final.
@@ -518,7 +523,7 @@ impl Dictation {
         if self.apply(events) {
             return self.close(e);
         }
-        if !self.forced && !self.by_script(e)? && self.audio.len() >= self.checked_at + RATE * 7 / 10 {
+        if !self.forced && !self.by_script(e)? && !self.moved_on(e)? && self.audio.len() >= self.checked_at + RATE * 7 / 10 {
             self.identify(e)?;
         }
         Ok(())
@@ -558,6 +563,91 @@ impl Dictation {
         self.restart(e, &to)?;
         self.sure = latin_script(&to);
         Ok(true)
+    }
+
+    /// Someone changed language without stopping: the model in use falls silent, or writes noise,
+    /// while the sentence as a whole still sounds like its first half. So the last stretch is judged
+    /// on its own; if it is plainly another language, what came before is finished and the rest
+    /// starts again in that one.
+    fn moved_on(&mut self, e: &mut Engine) -> Result<bool, String> {
+        const RECENT: usize = RATE * 5 / 2;
+        let len = self.audio.len();
+        if len < RATE * 2 || len > RATE * 40 || len < self.recent_at + RATE / 2 {
+            return Ok(false);
+        }
+        self.recent_at = len;
+        let recent = &self.audio[len.saturating_sub(RECENT)..];
+        // a model that writes next to nothing while speech goes on is half the proof
+        let since = len as f32 / RATE as f32 - 2.5;
+        let written: Vec<Word> = self.heard().into_iter().filter(|w| w.end > since).collect();
+        let starved = letters(&written) * 180 < e.speech_ms(recent);
+        // a sentence that has only just begun has no earlier half: only an empty page tells
+        let young = len < RECENT + RATE;
+        if young && !starved {
+            self.other.clear();
+            return Ok(false);
+        }
+        let (speech, sure) = match (starved, young) {
+            (true, false) => (1200, 0.55),
+            (true, true) => (1200, 0.75),
+            _ => (1500, SURE),
+        };
+        let heard = if e.speech_ms(recent) >= speech { e.detect(recent) } else { None };
+        let Some((lang, _)) = heard.filter(|(l, p)| *p >= sure && *l != self.lang) else {
+            self.other.clear();
+            return Ok(false);
+        };
+        if self.other != lang {
+            self.other = lang; // twice in a row before anything is cut
+            return Ok(false);
+        }
+        if young {
+            self.restart(e, &lang)?; // all of it is in the new language
+            self.sure = true;
+            return Ok(true);
+        }
+        let cut = self.turn(e, &lang);
+        // the first part never sounded like the old language: it was a wrong first guess
+        if e.detect(&self.audio[..cut]).is_none_or(|(l, _)| l != self.lang) {
+            self.restart(e, &lang)?;
+            self.sure = true;
+            return Ok(true);
+        }
+        let rest = self.audio.split_off(cut);
+        let head = std::mem::replace(&mut self.audio, rest);
+        let end = cut as f32 / RATE as f32;
+        let mut before = self.heard();
+        before.retain(|w| w.start < end);
+        self.take(e, &head, before)?;
+        self.reset_checks();
+        self.restart(e, &lang)?;
+        self.sure = true;
+        Ok(true)
+    }
+
+    /// Where in the open sentence `to` began: of its quietest moments, the one with the old
+    /// language plainest before it and the new one after it.
+    fn turn(&self, e: &Engine, to: &str) -> usize {
+        let len = self.audio.len();
+        let frame = RATE / 10;
+        let energy = |i: usize| self.audio[i..i + frame].iter().map(|x| x * x).sum::<f32>();
+        let mut quiet: Vec<(f32, usize)> = (len.saturating_sub(RATE * 5)..len - RATE * 3 / 2).step_by(frame / 2).map(|i| (energy(i), i)).collect();
+        quiet.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut places: Vec<usize> = Vec::new();
+        for (_, i) in quiet {
+            if places.len() < 6 && places.iter().all(|&p| p.abs_diff(i) > RATE * 3 / 10) {
+                places.push(i + frame / 2);
+            }
+        }
+        let sounds = |a: &[f32], lang: &str| e.detect(a).filter(|x| x.0 == lang).map_or(0.0, |x| x.1);
+        let mut best = (f32::MIN, len - RATE * 5 / 2);
+        for at in places {
+            let score = sounds(&self.audio[at.saturating_sub(RATE * 2)..at], &self.lang) + sounds(&self.audio[at..(at + RATE * 2).min(len)], to);
+            if score > best.0 + 0.05 {
+                best = (score, at); // quieter places come first and win a near tie
+            }
+        }
+        best.1
     }
 
     /// The open sentence ended: give it the accurate pass and start the next one.
