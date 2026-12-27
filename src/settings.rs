@@ -569,7 +569,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let column = (w as f32 - 86.0 * s).min(620.0 * s);
     let slide = 0.0;
     let x = 72.0 * s + (w as f32 - 86.0 * s - column) / 2.0;
-    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 62.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: m.tab == Tab::Dictation, entered: m.entered, card_no: 0 };
+    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: m.tab == Tab::Dictation, entered: m.entered, card_no: 0 };
     if !m.status.is_empty() {
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
@@ -615,11 +615,12 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     // pieces melt away at the window's edges instead of being cut
     let (wide, high) = (g.pix.width() as usize, g.pix.height() as usize);
     for (row, pixels) in g.pix.data_mut().chunks_mut(wide * 4).enumerate() {
-        let edge = row.min(high - 1 - row) as f32 / (36.0 * s);
+        let edge = ((row as f32 - 54.0 * s) / (22.0 * s)).min((high - 1 - row) as f32 / (36.0 * s)).max(0.0);
         if edge < 1.0 {
             pixels.iter_mut().for_each(|v| *v = (*v as f32 * edge) as u8);
         }
     }
+    g.hits.retain(|(a, _)| a[1] + a[3] / 2.0 > 62.0 * s);
     let column_right = g.x + g.w;
     g.sidebar(m.tab, pill, open);
     // the window buttons float together, on the popup's own surface
