@@ -297,9 +297,29 @@ impl Page<'_> {
         disc(&mut self.pix, x + (12.0 + 18.0 * at) * s, y + 12.0 * s, 10.0 * s, [255, 255, 255, 255]);
     }
 
+    /// The lit header. It only moves for a moment after the window opens, so it is painted into a
+    /// picture of its own and copied until something about it changes: scrolling costs nothing.
     fn hero(&mut self, keys: &str) {
-        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let a = [x.round(), y.round(), w.round(), (108.0 * s).round()];
+        type Kept = Option<((u32, u32, u32, String), Pixmap)>;
+        thread_local!(static KEPT: std::cell::RefCell<Kept> = Default::default());
+        let (s, wide, high) = (self.s, self.w.round(), (108.0 * self.s).round());
+        let pad = (28.0 * s).ceil() + 1.0; // as far as the light reaches
+        let wanted = (wide as u32, s.to_bits(), self.entered.min(4.0).to_bits(), keys.to_string());
+        KEPT.with_borrow_mut(|kept| {
+            if kept.as_ref().is_none_or(|k| k.0 != wanted) {
+                let empty = Pixmap::new((wide + 2.0 * pad) as u32, (high + 2.0 * pad) as u32).expect("header size");
+                let page = std::mem::replace(&mut self.pix, empty);
+                self.paint_hero(keys, [pad, pad, wide, high]);
+                *kept = Some((wanted, std::mem::replace(&mut self.pix, page)));
+            }
+            let picture = &kept.as_ref().expect("just made").1;
+            lay(&mut self.pix, picture, (self.x.round() - pad) as i32, (self.y.round() - pad) as i32);
+        });
+        self.y += 134.0 * s;
+    }
+
+    fn paint_hero(&mut self, keys: &str, a: Area) {
+        let (s, [x, y, w, _]) = (self.s, a);
         crate::overlay::slab(&mut self.pix, a, 24.0 * s, [12, 12, 15], true, s);
         crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7 + self.entered.min(4.0), 0.45, false);
         let key = keys.split('/').next().unwrap_or(keys).trim();
@@ -319,7 +339,6 @@ impl Page<'_> {
             crate::canvas::fill_path(&mut self.pix, column.finish(), [mix(84.0, 162.0), mix(214.0, 124.0), mix(236.0, 255.0), 235]);
         }
         crate::canvas::fill_path(&mut self.pix, unlit.finish(), [255, 255, 255, 14]);
-        self.y += 134.0 * s;
     }
 
     fn group(&mut self, rows: Vec<Row>) {
