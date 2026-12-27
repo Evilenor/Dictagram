@@ -297,6 +297,13 @@ impl App {
             Item::ModelsMove => return Some(After::ChooseFolder),
             Item::Import => return Some(After::Import),
             Item::Row(_) => {}
+            Item::Expand(code) => {
+                let mut open = settings::OPEN.lock().unwrap();
+                *open = if *open == code { "" } else { code };
+            }
+            Item::Use(code, i) => {
+                let _ = std::fs::write(models_dir().join(format!("{code}.use")), download::PACKS[i].0.trim_end_matches(".tzf"));
+            }
             Item::Entry(i) => {
                 if let Some(e) = self.history.iter().rev().nth(i)
                     && sys::deliver(self.main, &e.text, false, false)

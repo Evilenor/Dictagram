@@ -14,7 +14,7 @@ pub enum Item { Win(u8),
     Tab(Tab), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
     File, Stop, Copy, Folder, Close, Auto, Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
-    Mic, Silence, KeepHistory, ClearHistory, Entry(usize),
+    Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
 }
 
 pub enum State {
@@ -27,6 +27,59 @@ pub enum State {
 }
 
 /// One downloadable model file, as the Models page lists it.
+/// The language whose list of models is open.
+pub static OPEN: std::sync::Mutex<&str> = std::sync::Mutex::new("");
+
+/// Languages with several models get a drop-down that lists each one.
+fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
+    let open = *OPEN.lock().unwrap();
+    let mut out = Vec::new();
+    for mut r in rows {
+        let Some(code) = r.badge else { out.push(r); continue };
+        let stem = |p: &Pack| p.file.trim_end_matches(".tzf");
+        let packs: Vec<&Pack> = m.packs.iter().filter(|p| stem(p).split('-').any(|c| c == code)).collect();
+        if packs.len() < 2 {
+            out.push(r);
+            continue;
+        }
+        let name = r.label.clone();
+        r.right = Right::Value(if open == code { "Hide".into() } else { format!("{} models", packs.len()) });
+        r.item = Some(Item::Expand(code));
+        r.extra = None;
+        out.push(r);
+        if open != code {
+            continue;
+        }
+        let order: &[&str] = match code { "en" => &["en-ru-uk", "en-es-it-pt", "en-fa"], "fa" => &["fa", "en-fa"], "bn" => &["bn"], _ => &[] };
+        let have: Vec<&str> = packs.iter().filter(|p| matches!(p.state, State::Installed)).map(|p| stem(p)).collect();
+        let saved = std::fs::read_to_string(std::path::Path::new(&m.folder).join(format!("{code}.use"))).unwrap_or_default();
+        let used = have.iter().find(|h| **h == saved.trim()).or_else(|| order.iter().find_map(|o| have.iter().find(|h| *h == o))).or(have.first()).copied();
+        for p in &packs {
+            let size = mb(p.bytes as u64);
+            let (right, item, extra) = match p.state {
+                State::Installed if used == Some(stem(p)) => (Right::Chosen, Some(Item::Use(code, p.pack)), None),
+                State::Installed => (Right::Pill("Use"), Some(Item::Use(code, p.pack)), None),
+                _ => actions(&p.state, p.pack),
+            };
+            let note = match &p.state {
+                State::Installed => format!("Downloaded  \u{b7}  {}", p.file),
+                State::Missing => format!("{size}  \u{b7}  {}", p.file),
+                State::Partial(done) => format!("Paused, {} of {size} kept", mb(*done)),
+                State::Failed(e) => e.clone(),
+                state => progress_note(state),
+            };
+            let label = if stem(p).contains('-') { p.title.clone() } else { format!("{} only", p.title) };
+            out.push(Row { label, note, right, item, extra, badge: Some("sub") });
+        }
+        if !have.is_empty() {
+            let chosen = m.languages.iter().any(|l| l.code == code && l.selected);
+            let right = if chosen { Right::Chosen } else { Right::Pill("Select") };
+            out.push(Row { label: format!("Always dictate in {name}"), note: "Instead of Auto-Detect".into(), right, item: Some(Item::Select(code)), extra: None, badge: Some("sub") });
+        }
+    }
+    out
+}
+
 pub struct Pack {
     pub pack: usize,
     pub file: &'static str,
@@ -269,6 +322,7 @@ impl Page<'_> {
             let (y, h) = (self.y, height(r));
             self.y += h;
             let h = h - 8.0 * s;
+            let (x, w) = if r.badge == Some("sub") { (self.x + 30.0 * s, self.w - 30.0 * s) } else { (self.x, self.w) };
             // only what is on screen is laid out: the language list is long
             if y + h < 0.0 || y > screen {
                 continue;
@@ -279,10 +333,10 @@ impl Page<'_> {
                 fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], (h - 6.0 * s) / 2.0, [255, 255, 255, (16.0 * self.glow) as u8]);
             }
             let icon = r.item.and_then(icon_of);
-            let lead = if icon.is_some() || r.badge.is_some() { 44.0 * s } else { 0.0 };
+            let lead = if icon.is_some() || r.badge.filter(|b| *b != "sub").is_some() { 44.0 * s } else { 0.0 };
                         let peek = if !self.terse { 1.0 } else if over { self.glow } else { 0.0 };
             let top = if r.note.is_empty() { 10.0 } else { 10.0 - 7.0 * peek };
-            if let Some(code) = r.badge {
+            if let Some(code) = r.badge.filter(|b| *b != "sub") {
                 const HUES: [Rgba; 6] = [[52,52,52,255]; 6];
                 let n = code.bytes().map(|b| b as usize).sum::<usize>() % 6;
                 disc(&mut self.pix, x + 31.0 * s, y + h / 2.0, 17.0 * s, HUES[n]);
@@ -380,7 +434,7 @@ impl Page<'_> {
                 self.title("No language by that name");
             } else {
                 self.title("Results");
-                self.group(found);
+                self.group(with_models(m, found));
             }
             return;
         }
@@ -390,42 +444,22 @@ impl Page<'_> {
             let auto = if m.languages.iter().any(|l| l.selected) { Right::Pill("Select") } else { Right::Chosen };
             let mut rows = vec![row("Auto-Detect", "Picks among your downloaded languages", auto, Item::Auto)];
             rows.extend(installed);
-            self.group(rows);
+            self.group(with_models(m, rows));
         }
         let mine: Vec<Row> = m.languages.iter().filter(|l| l.suggested && !matches!(l.state, State::Installed)).map(row_of).collect();
         if !mine.is_empty() {
             self.title("For your keyboards");
-            self.group(mine);
+            self.group(with_models(m, mine));
         }
         let mut others: Vec<&Lang> = m.languages.iter().filter(|l| !l.suggested && !matches!(l.state, State::Installed)).collect();
         others.sort_by_key(|l| l.name);
         if !others.is_empty() {
             self.title("All languages");
-            self.group(others.into_iter().map(row_of).collect());
+            self.group(with_models(m, others.into_iter().map(row_of).collect()));
         }
     }
 
     fn storage(&mut self, m: &Model) {
-        let list = |installed: bool| {
-            m.packs.iter().filter(|p| matches!(p.state, State::Installed) == installed && !m.languages.iter().any(|l| l.pack == p.pack)).map(|p| {
-                let size = mb(p.bytes as u64);
-                let note = match &p.state {
-                    State::Installed => format!("{}  \u{b7}  {size} download", p.file),
-                    State::Missing => format!("{}  \u{b7}  {size}", p.file),
-                    State::Partial(done) => format!("Paused, {} of {size} kept", mb(*done)),
-                    State::Failed(e) => e.clone(),
-                    state => progress_note(state),
-                };
-                let (right, item, extra) = actions(&p.state, p.pack);
-                Row { label: p.title.clone(), note, right, item: item.or(Some(Item::Row(p.pack))), extra, badge: None }
-            }).collect::<Vec<Row>>()
-        };
-        for (title, rows) in [("Extra models on this PC", list(true)), ("Extra models", list(false))] {
-            if !rows.is_empty() {
-                self.title(title);
-                self.group(rows);
-            }
-        }
         self.title("Where models live");
         self.group(vec![
             row("Models folder", &m.folder, Right::Value("Open".into()), Item::ModelsOpen),
@@ -664,6 +698,14 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         }
         g.p.glyph(&mut g.pix, ['\u{E921}', '\u{E922}', '\u{E8BB}'][n as usize], cx, cy, 10.0 * s, WHITE);
         g.hits.push((a, Item::Win(n)));
+    }
+    // a backdrop under the pieces, so clicks never fall through to the apps behind
+    let (wide, high) = (g.pix.width(), g.pix.height());
+    if let Some(mut base) = Pixmap::new(wide, high) {
+        fill(&mut base, [0.0, 0.0, wide as f32, high as f32], 28.0 * s, [70, 72, 86, 238]);
+        fill(&mut base, [s, s, wide as f32 - 2.0 * s, high as f32 - 2.0 * s], 27.0 * s, [22, 23, 30, 238]);
+        base.draw_pixmap(0, 0, g.pix.as_ref(), &Default::default(), Default::default(), None);
+        g.pix = base;
     }
     (g.pix, g.hits, full)
 }

@@ -108,7 +108,7 @@ pub fn render(dir: &Path) {
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
         space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true,
         history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into()), ("12-27 13:58".into(), fa.into())],
-        packs: [("fa.tzf", "Persian", State::Installed), ("tr-az.tzf", "Turkish + Azerbaijani", State::Installed), ("ar.tzf", "Arabic", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }), ("fr-de.tzf", "French + German", State::Partial(9_000_000)), ("ja.tzf", "Japanese", State::Failed("network error: the connection was reset".into())), ("zh.tzf", "Chinese", State::Missing)]
+        packs: [("en-fa.tzf", "English + Persian", State::Missing), ("fa.tzf", "Persian", State::Installed), ("tr-az.tzf", "Turkish + Azerbaijani", State::Installed), ("ar.tzf", "Arabic", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }), ("fr-de.tzf", "French + German", State::Partial(9_000_000)), ("ja.tzf", "Japanese", State::Failed("network error: the connection was reset".into())), ("zh.tzf", "Chinese", State::Missing)]
             .into_iter().enumerate().map(|(pack, (file, title, state))| settings::Pack { pack, file, title: title.into(), bytes: 31_300_000, state }).collect(),
     };
     let page = |name: &str, model: &settings::Model, p: &mut Painter, scroll: f32| {
@@ -117,6 +117,7 @@ pub fn render(dir: &Path) {
     model.hover = Some(settings::Item::Tab(Tab::Files));
     page("settings.png", &model, &mut p, 0.0);
     model.tab = Tab::Languages;
+    *settings::OPEN.lock().unwrap() = "fa";
     page("languages.png", &model, &mut p, 0.0);
     model.tab = Tab::Files;
     model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new() });

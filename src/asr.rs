@@ -188,6 +188,12 @@ impl Engine {
             _ => &[],
         };
         let packs = self.packs();
+        // the model picked in the Languages page wins
+        if let Ok(c) = std::fs::read_to_string(self.dir.join(format!("{lang}.use")))
+            && let Some(x) = packs.iter().find(|(n, _)| n == c.trim())
+        {
+            return Some(x.1.clone());
+        }
         preferred
             .iter()
             .find_map(|p| packs.iter().find(|(n, _)| n == p))
