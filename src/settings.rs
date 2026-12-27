@@ -30,6 +30,9 @@ pub enum State {
 /// The language whose list of models is open.
 pub static OPEN: std::sync::Mutex<&str> = std::sync::Mutex::new("");
 
+/// The model whose trash button was pressed once and now asks "Delete?".
+pub static ARMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
 /// Languages with several models get a drop-down that lists each one.
 fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
     let open = *OPEN.lock().unwrap();
@@ -39,6 +42,10 @@ fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
         let stem = |p: &Pack| p.file.trim_end_matches(".tzf");
         let packs: Vec<&Pack> = m.packs.iter().filter(|p| stem(p).split('-').any(|c| c == code)).collect();
         if packs.len() < 2 {
+            if let Some(p) = packs.first().filter(|p| matches!(p.state, State::Installed)) {
+                r.note = r.note.replace("Downloaded", &format!("Model: {}", p.file));
+                r.extra = Some(("Delete", Item::Remove(p.pack)));
+            }
             out.push(r);
             continue;
         }
@@ -46,14 +53,17 @@ fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
         r.right = Right::Value(if open == code { "Hide".into() } else { format!("{} models", packs.len()) });
         r.item = Some(Item::Expand(code));
         r.extra = None;
-        out.push(r);
-        if open != code {
-            continue;
-        }
         let order: &[&str] = match code { "en" => &["en-ru-uk", "en-es-it-pt", "en-fa"], "fa" => &["fa", "en-fa"], "bn" => &["bn"], _ => &[] };
         let have: Vec<&str> = packs.iter().filter(|p| matches!(p.state, State::Installed)).map(|p| stem(p)).collect();
         let saved = std::fs::read_to_string(std::path::Path::new(&m.folder).join(format!("{code}.use"))).unwrap_or_default();
         let used = have.iter().find(|h| **h == saved.trim()).or_else(|| order.iter().find_map(|o| have.iter().find(|h| *h == o))).or(have.first()).copied();
+        if let Some(p) = packs.iter().find(|p| used == Some(stem(p))) {
+            r.note = r.note.replace("Downloaded", &format!("Model: {}", p.file));
+        }
+        out.push(r);
+        if open != code {
+            continue;
+        }
         for p in &packs {
             let size = mb(p.bytes as u64);
             let (right, item, extra) = match p.state {
@@ -61,8 +71,9 @@ fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
                 State::Installed => (Right::Pill("Use"), Some(Item::Use(code, p.pack)), None),
                 _ => actions(&p.state, p.pack),
             };
+            let extra = if matches!(p.state, State::Installed) { Some(("Delete", Item::Remove(p.pack))) } else { extra };
             let note = match &p.state {
-                State::Installed => format!("Downloaded  \u{b7}  {}", p.file),
+                State::Installed => format!("{}  \u{b7}  {}", if used == Some(stem(p)) { "In use now" } else { "Downloaded" }, p.file),
                 State::Missing => format!("{size}  \u{b7}  {}", p.file),
                 State::Partial(done) => format!("Paused, {} of {size} kept", mb(*done)),
                 State::Failed(e) => e.clone(),
@@ -73,8 +84,8 @@ fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
         }
         if !have.is_empty() {
             let chosen = m.languages.iter().any(|l| l.code == code && l.selected);
-            let right = if chosen { Right::Chosen } else { Right::Pill("Select") };
-            out.push(Row { label: format!("Always dictate in {name}"), note: "Instead of Auto-Detect".into(), right, item: Some(Item::Select(code)), extra: None, badge: Some("sub") });
+            let right = Right::Switch(chosen);
+            out.push(Row { label: format!("Always dictate in {name}"), note: "Instead of Auto-Detect".into(), right, item: Some(if chosen { Item::Auto } else { Item::Select(code) }), extra: None, badge: Some("sub") });
         }
     }
     out
@@ -383,7 +394,23 @@ impl Page<'_> {
             if let Some(item) = r.item {
                 self.hits.push(([x, y, w, h], item));
             }
-            if let Some((label, item)) = r.extra.filter(|_| over) {
+            if let Some((_, item @ Item::Remove(model))) = r.extra {
+                use std::sync::atomic::Ordering::Relaxed;
+                let hot = self.hover == Some(item);
+                if !hot {
+                    let _ = ARMED.compare_exchange(model, usize::MAX, Relaxed, Relaxed);
+                }
+                let armed = ARMED.load(Relaxed) == model;
+                let wide = if armed { 80.0 } else { 32.0 } * s;
+                let a = [x + w - 118.0 * s - wide, y + h / 2.0 - 16.0 * s, wide, 32.0 * s];
+                fill(&mut self.pix, a, 16.0 * s, if armed { [229, 78, 70, 255] } else if hot { [229, 78, 70, 90] } else { [255, 255, 255, 18] });
+                if armed {
+                    self.text("Delete?", a[0], a[1] + 6.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
+                } else {
+                    self.p.glyph(&mut self.pix, '\u{E74D}', a[0] + wide / 2.0, a[1] + 16.0 * s, 13.0 * s, if hot { WHITE } else { GREY });
+                }
+                self.hits.push((a, item));
+            } else if let Some((label, item)) = r.extra.filter(|_| over) {
                 let from_right = if matches!(r.right, Right::Nothing) { 96.0 } else { 196.0 };
                 let a = [x + w - from_right * s, y + h / 2.0 - 15.0 * s, 80.0 * s, 30.0 * s];
                 let hot = if label == "Copy link" { WHITE } else { RED };

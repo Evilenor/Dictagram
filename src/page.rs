@@ -67,7 +67,7 @@ impl App {
                         1 | 2 => others.join(" and "),
                         n => format!("{n} others"),
                     },
-                    state: self.state_of(&dir, file),
+                    state: if download::PACKS.iter().any(|p| dir.join(p.0).exists() && p.0.trim_end_matches(".tzf").split('-').any(|c| c == code)) { State::Installed } else { self.state_of(&dir, file) },
                     suggested: code == "en" || keys.contains(&code),
                     selected: self.cfg.lang == code,
                 });
@@ -315,6 +315,7 @@ impl App {
                 self.history.clear();
                 history::save(&self.history);
             }
+            Item::Remove(i) if settings::ARMED.compare_exchange(i, usize::MAX, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err() => settings::ARMED.store(i, std::sync::atomic::Ordering::Relaxed),
             Item::Remove(i) => {
                 let file = download::PACKS[i].0;
                 if let Err(e) = std::fs::remove_file(models_dir().join(file)) {
