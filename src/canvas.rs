@@ -282,12 +282,33 @@ pub fn present(hwnd: HWND, pix: &Pixmap, x: i32, y: i32, alpha: u8) {
     }
 }
 
-/// Copies an opaque picture into a window being painted.
-pub fn blit(dc: HDC, pix: &Pixmap) {
-    let (w, h) = (pix.width(), pix.height());
-    let data = bgra(pix);
-    let info = bitmap_info(w as i32, h as i32);
-    unsafe { SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, data.as_ptr().cast(), &info, DIB_RGB_COLORS) };
+/// `src` over `dst` with its corner at (x, y): what `draw_pixmap` does, without its pipeline.
+pub fn lay(dst: &mut Pixmap, src: &Pixmap, x: i32, y: i32) {
+    let (dw, dh) = (dst.width() as i32, dst.height() as i32);
+    let (sw, sh) = (src.width() as i32, src.height() as i32);
+    let (x0, x1) = (x.max(0), (x + sw).min(dw));
+    if x0 >= x1 {
+        return;
+    }
+    let n = ((x1 - x0) * 4) as usize;
+    let (from, to) = (src.data(), dst.data_mut());
+    for row in y.max(0)..(y + sh).min(dh) {
+        let at = (((row - y) * sw + (x0 - x)) * 4) as usize;
+        let d = ((row * dw + x0) * 4) as usize;
+        for (d, s) in to[d..d + n].chunks_exact_mut(4).zip(from[at..at + n].chunks_exact(4)) {
+            match s[3] {
+                0 => {}
+                255 => d.copy_from_slice(s),
+                a => {
+                    let keep = 255 - a as u32;
+                    for k in 0..4 {
+                        let v = d[k] as u32 * keep + 128;
+                        d[k] = s[k].saturating_add(((v + (v >> 8)) >> 8) as u8);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Text in this colour takes its place but is not painted (the blinking caret, off).

@@ -79,7 +79,26 @@ fn blend(a: Rgba, b: Rgba, t: f32) -> Rgba {
 }
 
 /// Telegram's flat glass: a soft shadow, a dark fill and a faint rim.
+/// A shape is painted once and copied afterwards: with its shadow it is eight fills.
 pub(crate) fn slab(pix: &mut Pixmap, a: Area, r: f32, tint: [u8; 3], shadow: bool, s: f32) {
+    type Shape = (u32, u32, u32, [u8; 3], bool, u32);
+    thread_local!(static SHAPES: std::cell::RefCell<std::collections::HashMap<Shape, Pixmap>> = Default::default());
+    let (w, h) = (a[2].round().max(1.0), a[3].round().max(1.0));
+    let pad = if shadow { (11.0 * s).ceil() + 1.0 } else { 1.0 };
+    SHAPES.with_borrow_mut(|shapes| {
+        if shapes.len() > 160 {
+            shapes.clear(); // sizes that only lived for one frame of an animation
+        }
+        let shape = shapes.entry((w as u32, h as u32, r.to_bits(), tint, shadow, s.to_bits())).or_insert_with(|| {
+            let mut made = Pixmap::new((w + 2.0 * pad) as u32, (h + 2.0 * pad) as u32).expect("slab size");
+            paint_slab(&mut made, [pad, pad, w, h], r, tint, shadow, s);
+            made
+        });
+        crate::canvas::lay(pix, shape, (a[0].round() - pad) as i32, (a[1].round() - pad) as i32);
+    });
+}
+
+fn paint_slab(pix: &mut Pixmap, a: Area, r: f32, tint: [u8; 3], shadow: bool, s: f32) {
     if shadow {
         for (grow, alpha) in [(9.0, 4), (7.0, 6), (5.0, 8), (3.5, 10), (2.0, 12), (1.0, 14)] {
             let g = grow * s;

@@ -649,6 +649,21 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 4]) {
     (o.pill, o.scroll, o.glow, o.open)
 }
 
+/// The dim sheet under the window, painted once for each size.
+fn sheet(wide: u32, high: u32, s: f32) -> Pixmap {
+    thread_local!(static SHEET: std::cell::RefCell<Option<((u32, u32, u32), Pixmap)>> = Default::default());
+    SHEET.with_borrow_mut(|kept| {
+        let key = (wide, high, s.to_bits());
+        if kept.as_ref().is_none_or(|k| k.0 != key) {
+            let mut base = Pixmap::new(wide, high).expect("page size");
+            fill(&mut base, [0.0, 0.0, wide as f32, high as f32], 28.0 * s, [70, 72, 86, 238]);
+            fill(&mut base, [s, s, wide as f32 - 2.0 * s, high as f32 - 2.0 * s], 27.0 * s, [22, 23, 30, 238]);
+            *kept = Some((key, base));
+        }
+        kept.as_ref().expect("just made").1.clone()
+    })
+}
+
 /// Draws the window; returns it with the clickable places and the full height of the page.
 pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, glass: bool) -> (Pixmap, Vec<(Area, Item)>, f32) {
     let mut pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
@@ -731,12 +746,8 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         g.hits.push((a, Item::Win(n)));
     }
     // a backdrop under the pieces, so clicks never fall through to the apps behind
-    let (wide, high) = (g.pix.width(), g.pix.height());
-    if let Some(mut base) = Pixmap::new(wide, high) {
-        fill(&mut base, [0.0, 0.0, wide as f32, high as f32], 28.0 * s, [70, 72, 86, 238]);
-        fill(&mut base, [s, s, wide as f32 - 2.0 * s, high as f32 - 2.0 * s], 27.0 * s, [22, 23, 30, 238]);
-        base.draw_pixmap(0, 0, g.pix.as_ref(), &Default::default(), Default::default(), None);
-        g.pix = base;
-    }
+    let mut base = sheet(g.pix.width(), g.pix.height(), s);
+    crate::canvas::lay(&mut base, &g.pix, 0, 0);
+    g.pix = base;
     (g.pix, g.hits, full)
 }
