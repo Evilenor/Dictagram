@@ -136,7 +136,7 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen }
+enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin }
 
 fn hue(i: Icon) -> Rgba {
     match i {
@@ -150,7 +150,7 @@ fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
         Item::Shortcut => Icon::Key, Item::Language => Icon::Globe, Item::Mixed => Icon::Swap,
         Item::Paragraphs => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
-        Item::Silence | Item::KeepHistory | Item::ClearHistory => Icon::Clock,
+        Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove => Icon::Folder, Item::Import => Icon::Box,
         _ => return None,
@@ -203,7 +203,7 @@ impl Page<'_> {
         let g = match kind {
             Icon::Mic => '\u{E720}', Icon::Page => '\u{E8A5}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
-            Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}',
+            Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
         };
         let s = self.s;
         self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
