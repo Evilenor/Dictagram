@@ -293,6 +293,15 @@ impl Engine {
         Ok(best)
     }
 
+    /// Read by the one-language model of your own language, the one that tells others apart.
+    fn judged(&mut self, audio: &[f32], lang: &str) -> Result<Vec<Word>, String> {
+        let path = match self.packs().into_iter().find(|(n, _)| n == lang) {
+            Some((_, path)) => path,
+            None => self.chosen(lang)?,
+        };
+        self.read(audio, lang, path)
+    }
+
     fn read(&mut self, audio: &[f32], lang: &str, pack: PathBuf) -> Result<Vec<Word>, String> {
         let m = self.load(pack)?;
         let mut t = Transcription::new(&m, lang, DEFAULT_BEAM)?;
@@ -693,10 +702,14 @@ impl Dictation {
             _ => (1500, SURE),
         };
         let heard = if e.speech_ms(recent) >= speech { e.detect(recent) } else { None };
-        let Some((lang, _)) = heard.filter(|(l, p)| *p >= sure && *l != self.lang) else {
+        let Some((lang, p)) = heard.filter(|(l, _)| *l != self.lang) else {
             self.other.clear();
             return Ok(false);
         };
+        if p < sure && !self.own_script(e, &lang, recent)? {
+            self.other.clear();
+            return Ok(false);
+        }
         if self.other != lang {
             self.other = lang; // twice in a row before anything is cut
             return Ok(false);
@@ -832,7 +845,13 @@ impl Dictation {
         if self.sure {
             need = need.max(SWITCH);
         }
-        if p < need || self.heard_as_own(e, &lang, ms) {
+        let doubted = if p < need {
+            let recent = &self.audio[self.audio.len().saturating_sub(RATE * 5)..];
+            ms < 1200 || !self.own_script(e, &lang, recent)?
+        } else {
+            self.heard_as_own(e, &lang, ms)
+        };
+        if doubted {
             return Ok(());
         }
         self.restart(e, &lang)?;
@@ -845,6 +864,18 @@ impl Dictation {
     fn heard_as_own(&self, e: &Engine, to: &str, ms: usize) -> bool {
         to == "en" && ms < 5000 && e.judge().is_some_and(|j| j == self.lang)
             && self.latin_heard().is_some_and(|(share, n)| share < 0.5 && n >= 6)
+    }
+
+    /// Your own language after a Latin one (Persian after English): the ear takes seconds to be sure
+    /// of it, and meanwhile the model in use writes nonsense. Your language's model settles it at
+    /// once, because it writes your speech in your letters and English in Latin ones.
+    fn own_script(&self, e: &mut Engine, to: &str, audio: &[f32]) -> Result<bool, String> {
+        if !latin_script(&self.lang) || e.judge().is_none_or(|j| j != to) {
+            return Ok(false);
+        }
+        let words = e.judged(audio, to)?;
+        let share = latin_share(words.iter().map(|w| w.text.as_str()));
+        Ok(share.is_some_and(|(latin, letters)| latin < 0.2 && letters >= 8))
     }
 
     /// The language was recognised from this sentence, not just carried over.
