@@ -1,9 +1,10 @@
 //! Microphone, 16 kHz mono, through the Windows wave API (Windows resamples for us).
 use std::ptr::null_mut;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use windows_sys::Win32::Media::Audio::*;
 
@@ -19,6 +20,27 @@ pub struct Mic {
     stop: Arc<AtomicBool>,
     pub paused: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    started: Instant,
+    health: Arc<Health>,
+}
+
+#[derive(Default)]
+struct Health {
+    /// Milliseconds after the start at which the last buffer arrived.
+    heard_at: AtomicU64,
+    /// Something other than pure zeros has arrived.
+    sound: AtomicBool,
+}
+
+impl Mic {
+    /// What is wrong with the microphone, if anything.
+    pub fn trouble(&self) -> Option<&'static str> {
+        let age = self.started.elapsed().as_millis() as u64;
+        if age.saturating_sub(self.health.heard_at.load(Ordering::Relaxed)) > 2000 {
+            return Some("The microphone stopped. Check that it is still connected.");
+        }
+        (age > 3000 && !self.health.sound.load(Ordering::Relaxed)).then_some("The microphone is silent. Is it muted?")
+    }
 }
 
 impl Drop for Mic {
@@ -51,6 +73,9 @@ pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
     let paused = Arc::new(AtomicBool::new(false));
     let (stopping, pausing) = (stop.clone(), paused.clone());
     let (ready_tx, ready_rx) = channel::<Result<(), String>>();
+    let started = Instant::now();
+    let health = Arc::new(Health::default());
+    let report = health.clone();
     let thread = std::thread::spawn(move || unsafe {
         let format = WAVEFORMATEX { wFormatTag: 1, nChannels: 1, nSamplesPerSec: 16_000, nAvgBytesPerSec: 32_000, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
         let mut wave: HWAVEIN = null_mut();
@@ -82,6 +107,12 @@ pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
                     break;
                 }
                 let n = headers[next].dwBytesRecorded as usize / 2;
+                if n > 0 {
+                    report.heard_at.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+                    if data[next][..n].iter().any(|&s| s != 0) {
+                        report.sound.store(true, Ordering::Relaxed);
+                    }
+                }
                 if n > 0 && !pausing.load(Ordering::Relaxed) {
                     let chunk: Vec<f32> = data[next][..n].iter().map(|&s| s as f32 / 32768.0).collect();
                     let rms = (chunk.iter().map(|x| x * x).sum::<f32>() / n as f32).sqrt();
@@ -107,5 +138,5 @@ pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
         waveInClose(wave);
     });
     ready_rx.recv().map_err(|_| "Microphone thread stopped".to_string())??;
-    Ok(Mic { stop, paused, thread: Some(thread) })
+    Ok(Mic { stop, paused, thread: Some(thread), started, health })
 }

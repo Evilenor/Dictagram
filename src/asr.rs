@@ -151,7 +151,7 @@ impl Engine {
         let vad = read("silero_vad.onnx")?;
         let mut lid = lid::Model::from_bytes(&read("tinylid.bin")?).map_err(|e| format!("tinylid.bin: {e}"))?;
         lid.set_vad(&vad).map_err(|e| format!("silero_vad.onnx: {e}"))?;
-        let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 6));
+        let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 4));
         lid.set_threads(threads);
         Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, home: "fa".into() })
     }
@@ -357,6 +357,18 @@ impl Engine {
         joined
     }
 
+    /// Speech in milliseconds, counted no further than `enough`: the detector's cost grows with the audio.
+    fn speech_upto(&self, audio: &[f32], enough: usize) -> usize {
+        let mut ms = 0;
+        for block in audio.chunks(RATE * 4) {
+            ms += self.speech_ms(block);
+            if ms >= enough {
+                break;
+            }
+        }
+        ms
+    }
+
     /// Which language a finished stretch is in, with its words.
     fn choose(&mut self, audio: &[f32], hint: &str, ms: usize) -> Result<(String, Vec<Word>), String> {
         let judge = self.judge();
@@ -553,7 +565,8 @@ impl Dictation {
     fn restart(&mut self, e: &mut Engine, lang: &str) -> Result<(), String> {
         let m = e.live(lang, self.forced)?;
         let t0 = Instant::now();
-        let opt = Options { clock: Some(Box::new(move || t0.elapsed().as_secs_f64())), ..Options::default() };
+        // the live text searches greedily; the final words come from the accurate pass either way
+        let opt = Options { clock: Some(Box::new(move || t0.elapsed().as_secs_f64())), low_cpu: true, ..Options::default() };
         // SAFETY: `self.model` holds the Rc for as long as `self.session` borrows from it
         let held: &'static Models = unsafe { &*Rc::as_ptr(&m) };
         let mut s = Session::new(held, lang, opt)?;
@@ -563,7 +576,7 @@ impl Dictation {
         self.committed.clear();
         self.open.clear();
         self.tail.clear();
-        let replay = s.push(&self.audio);
+        let replay = s.replay(&self.audio);
         self.session = Some(s);
         self.model = Some(m);
         self.apply(replay);
@@ -629,7 +642,7 @@ impl Dictation {
             return false;
         }
         self.listened_at = self.audio.len();
-        e.speech_ms(&self.audio) >= 1600
+        e.speech_upto(&self.audio, 1600) >= 1600
     }
 
     /// A Latin-script model writing nothing while speech goes on means your own language is
@@ -791,10 +804,12 @@ impl Dictation {
     /// mixed Persian-English clips.
     fn identify(&mut self, e: &mut Engine) -> Result<(), String> {
         self.checked_at = self.audio.len();
-        if self.audio.len() > RATE * 30 {
+        // a long sentence that is sure of its language has nothing more to say as a whole:
+        // a change inside it is for `moved_on`
+        if self.audio.len() > RATE * if self.sure { 12 } else { 30 } {
             return Ok(());
         }
-        let ms = e.speech_ms(&self.audio);
+        let ms = e.speech_upto(&self.audio, 10_000);
         if ms < 1000 {
             return Ok(());
         }
@@ -817,7 +832,7 @@ impl Dictation {
         if self.sure {
             need = need.max(SWITCH);
         }
-        if p < need || self.heard_as_own(e, &lang, ms)? {
+        if p < need || self.heard_as_own(e, &lang, ms) {
             return Ok(());
         }
         self.restart(e, &lang)?;
@@ -826,13 +841,10 @@ impl Dictation {
     }
 
     /// On a short stretch the ear can be sure of English and wrong. Your language's model writes
-    /// English in Latin letters, so if it reads this audio in its own script, it is not English.
-    fn heard_as_own(&self, e: &mut Engine, to: &str, ms: usize) -> Result<bool, String> {
-        if to != "en" || ms >= 5000 || e.judge().is_none_or(|j| j != self.lang) {
-            return Ok(false);
-        }
-        let own = e.words(&self.audio, &self.lang)?;
-        Ok(latin_share(own.iter().map(|w| w.text.as_str())).is_some_and(|(share, n)| share < 0.5 && n >= 6))
+    /// English in Latin letters, so if what it has written here is in its own script, it is not English.
+    fn heard_as_own(&self, e: &Engine, to: &str, ms: usize) -> bool {
+        to == "en" && ms < 5000 && e.judge().is_some_and(|j| j == self.lang)
+            && self.latin_heard().is_some_and(|(share, n)| share < 0.5 && n >= 6)
     }
 
     /// The language was recognised from this sentence, not just carried over.

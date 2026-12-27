@@ -81,6 +81,7 @@ pub struct Session<'m> {
     ev: Vec<Event>,
     unfinished: bool, // in a pause the end-of-turn head says the speaker goes on after
     skip_stream: bool, // second-pass only (enabled dynamically when falling behind)
+    catching_up: bool, // inside `replay`
     stream_secs: f64,  // cumulative wall time spent in stream.accept()
     stream_aud: i64,   // cumulative samples passed to stream.accept()
     open_ends: Vec<(f64, String)>, // sentence ends the last re-decode wrote (end s, word)
@@ -133,6 +134,7 @@ impl<'m> Session<'m> {
             ev: Vec::new(),
             unfinished: false,
             skip_stream: false,
+            catching_up: false,
             stream_secs: 0.0,
             stream_aud: 0,
             open_ends: Vec::new(),
@@ -184,6 +186,15 @@ impl<'m> Session<'m> {
             self.frame(f);
         }
         core::mem::take(&mut self.ev)
+    }
+
+    /// Audio heard before, given all at once (a session restarted in another language): re-decodes only at its
+    /// pauses; the next live audio brings the open sentence up to date.
+    pub fn replay(&mut self, x: &[f32]) -> Vec<Event> {
+        self.catching_up = true;
+        let events = self.push(x);
+        self.catching_up = false;
+        events
     }
 
     /// End of audio: everything is frozen (the last `Commit`), then nothing more happens.
@@ -613,7 +624,7 @@ impl<'m> Session<'m> {
         if self.full_dirty
             && !onset
             && (self.pos - self.full_at) as f64 >= self.gap
-            && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh)
+            && (self.quiet >= PAUSE || (!self.catching_up && self.pos - self.full_at >= refresh))
         {
             self.redecode(false);
         }

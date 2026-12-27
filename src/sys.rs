@@ -164,6 +164,41 @@ fn key(vk: u16, up: bool) {
     unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
 }
 
+/// Windows silently drops keys a normal program types into one that runs as administrator.
+pub fn out_of_reach(window: HWND) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    // None: Windows would not even let us look, which is how it treats an elevated program
+    let elevated = |process: HANDLE| unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let mut info = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut size = 0;
+        let ok = GetTokenInformation(token, TokenElevation, (&raw mut info).cast(), size_of::<TOKEN_ELEVATION>() as u32, &mut size);
+        CloseHandle(token);
+        (ok != 0).then_some(info.TokenIsElevated != 0)
+    };
+    unsafe {
+        if elevated(GetCurrentProcess()) == Some(true) {
+            return false;
+        }
+        let mut id = 0;
+        GetWindowThreadProcessId(window, &mut id);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() {
+            return false;
+        }
+        let state = elevated(process);
+        CloseHandle(process);
+        state != Some(false)
+    }
+}
+
 /// Puts the text on the clipboard and, if asked, types Ctrl+V into the window that has the focus.
 pub fn deliver(owner: HWND, text: &str, paste: bool, enter: bool) -> bool {
     if !set_clipboard(owner, text) {
@@ -269,7 +304,7 @@ unsafe extern "system" fn clicked(code: i32, wp: usize, lp: isize) -> isize {
 
 /// Right Ctrl is the talk key: its presses and releases are posted to `hwnd` as message `id`.
 pub fn hook_right_ctrl(hwnd: HWND, id: i32) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    
     ID.store(id, Relaxed);
     if TARGET.swap(hwnd as isize, Relaxed) == 0 {
         watch_input();

@@ -1,6 +1,6 @@
 //! The settings window: a floating sidebar and grouped cards, in the manner of Telegram on iPad and Mac.
 use cosmic_text::Align;
-use tiny_skia::{Color, Pixmap};
+use tiny_skia::Pixmap;
 
 use crate::canvas::*;
 
@@ -159,7 +159,6 @@ const RED: Rgba = [232,115,122,255];
 const PURPLE: Rgba = [160,130,230,255];
 const CARD: Rgba = [28,28,28,255];
 const EDGE: Rgba = [38,38,38,255];
-const LIGHT: Rgba = [255,255,255,14];
 
 enum Right { Switch(bool), Value(String), Nothing, Pill(&'static str), Chosen, Progress(u32) }
 
@@ -210,14 +209,6 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 
 #[derive(Clone, Copy)]
 enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin }
-
-fn hue(i: Icon) -> Rgba {
-    match i {
-        Icon::Key | Icon::Globe | Icon::Swap | Icon::Check | Icon::Enter => [52,130,246,255],
-        Icon::Lines => [139,92,246,255],
-        _ => [14,156,180,255],
-    }
-}
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
@@ -347,7 +338,7 @@ impl Page<'_> {
     }
 
     fn group(&mut self, rows: Vec<Row>) {
-        let (s, x, w) = (self.s, self.x, self.w);
+        let (s, x, _w) = (self.s, self.x, self.w);
         let terse = self.terse;
         let height = |r: &Row| if r.note.is_empty() || terse { 52.0 * s } else { 58.0 * s };
         // cards rise into place one after another
@@ -362,7 +353,7 @@ impl Page<'_> {
             self.y += 34.0 * s;
         }
         let screen = self.pix.height() as f32;
-        for (i, r) in rows.iter().enumerate() {
+        for (_i, r) in rows.iter().enumerate() {
             let (y, h) = (self.y, height(r));
             self.y += h;
             let h = h - 8.0 * s;
@@ -557,7 +548,7 @@ impl Page<'_> {
     }
 
     /// Circles that spring open under the pointer to say their name.
-    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 4]) {
+    fn sidebar(&mut self, tab: Tab, _pill: f32, open: [f32; 4]) {
         use crate::overlay::slab;
         let s = self.s;
         static LOGO: std::sync::OnceLock<Pixmap> = std::sync::OnceLock::new();
@@ -806,7 +797,7 @@ fn sheet(wide: u32, high: u32, s: f32) -> Pixmap {
 
 /// Draws the window; returns it with the clickable places and the full height of the page.
 pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, glass: bool) -> (Pixmap, Vec<(Area, Item)>, f32) {
-    let mut pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
+    let pix = Pixmap::new(w.max(1), h.max(1)).expect("page size");
     // on acrylic the page is a tint, so the desktop shows through, blurred
     let _ = glass;
     let s = s * 0.9;
@@ -857,7 +848,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         g.group(Vec::new());
     }
     let full = g.y + scroll - slide + 40.0 * s;
-    let height = h as f32;
+    let _height = h as f32;
     // pieces melt away at the window's edges instead of being cut
     let (wide, high) = (g.pix.width() as usize, g.pix.height() as usize);
     for (row, pixels) in g.pix.data_mut().chunks_mut(wide * 4).enumerate() {

@@ -1,5 +1,6 @@
 //! The one thread that owns the dictation models.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -62,9 +63,10 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
     let mut waiting: Option<Cmd> = None;
     // the words on screen always say which dictation they belong to
     let show = |d: &Dictation, id: u64| {
+        let words = d.words();
         let mut s = shared.lock().unwrap();
         if s.words_of == id {
-            s.words = d.words();
+            s.words = words;
             s.lang = d.lang.clone();
             s.sure = d.sure();
         }
@@ -85,7 +87,8 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
             rx.recv().ok()
         });
         let Some(cmd) = next else { return };
-        let outcome: Result<(), String> = (|| {
+        // a fault inside the recognizer must not leave a button that does nothing from then on
+        let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
             match cmd {
                 Cmd::Start { id, forced, mixed, paragraphs, words, langs } => {
                     current = id;
@@ -151,7 +154,11 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                 }
             }
             Ok(())
-        })();
+        }))
+        .unwrap_or_else(|_| {
+            (dictation, engine) = (None, None); // the next dictation loads the models afresh
+            Err("The recognizer stopped unexpectedly. Please try again.".into())
+        });
         if let Err(e) = outcome {
             dictation = None;
             shared.lock().unwrap().error = e;

@@ -369,6 +369,16 @@ impl App {
         }
     }
 
+    /// Says so in the panel when nothing can be coming from the microphone.
+    fn check_mic(&mut self) {
+        let Some(mic) = self.mic.as_ref().filter(|_| !self.finishing) else { return };
+        match mic.trouble() {
+            Some(trouble) => self.message = trouble.into(),
+            None if self.message.starts_with("The microphone") => self.message.clear(),
+            None => {}
+        }
+    }
+
     fn cancel(&mut self) {
         worker::CANCELLED.store(self.utterance, Ordering::SeqCst); // the engine drops what is left of it
         release(self.mic.take());
@@ -474,8 +484,8 @@ impl App {
                 SetForegroundWindow(target);
             }
         }
-        let paste = self.cfg.paste && sys::takes_text();
         let window = unsafe { GetForegroundWindow() };
+        let paste = self.cfg.paste && !sys::out_of_reach(window) && sys::takes_text();
         // a sentence that follows the last one gets a space, so the two don't stick together
         let spaced;
         let text = if paste && sys::follows_on(window) && text.starts_with(char::is_alphanumeric) {
@@ -905,6 +915,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 1 if a.visible => {
                     a.follow();
                     a.auto_stop();
+                    a.check_mic();
                     a.paint();
                 }
                 2 => a.hide(),

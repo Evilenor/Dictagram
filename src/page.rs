@@ -4,9 +4,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP, ShellExecuteW};
@@ -18,7 +18,7 @@ use dictagram::models_dir;
 use crate::canvas::{self, inside};
 use crate::settings::{self, Item, Lang, State, Tab};
 use crate::sys::{self, wide};
-use crate::{After, App, Menu, TOGGLE, WM_ENGINE, after, download, downloads, history, jobs, point, with};
+use crate::{After, App, Menu, TOGGLE, after, download, downloads, history, jobs, point, with};
 
 /// The window, hidden until asked for; also whether it got a glass backdrop, and its scale.
 pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
