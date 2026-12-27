@@ -136,7 +136,7 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder }
+enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen }
 
 fn hue(i: Icon) -> Rgba {
     match i {
@@ -149,7 +149,7 @@ fn hue(i: Icon) -> Rgba {
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
         Item::Shortcut => Icon::Key, Item::Language => Icon::Globe, Item::Mixed => Icon::Swap,
-        Item::Paragraphs | Item::Words => Icon::Lines, Item::Mic | Item::Auto => Icon::Mic,
+        Item::Paragraphs => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory | Item::ClearHistory => Icon::Clock,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove => Icon::Folder, Item::Import => Icon::Box,
@@ -203,7 +203,7 @@ impl Page<'_> {
         let g = match kind {
             Icon::Mic => '\u{E720}', Icon::Page => '\u{E8A5}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
-            Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}',
+            Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}',
         };
         let s = self.s;
         self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
@@ -211,7 +211,7 @@ impl Page<'_> {
 
     fn tile(&mut self, i: Icon, x: f32, y: f32) {
         let s = self.s;
-        fill(&mut self.pix, [x, y, 30.0 * s, 30.0 * s], 8.0 * s, hue(i));
+        disc(&mut self.pix, x + 15.0 * s, y + 15.0 * s, 16.0 * s, [255, 255, 255, 20]);
         self.icon(i, x + s, y + s, [255, 255, 255, 255]);
     }
 
@@ -229,40 +229,58 @@ impl Page<'_> {
         disc(&mut self.pix, x + (12.0 + 18.0 * at) * s, y + 12.0 * s, 10.0 * s, [255, 255, 255, 255]);
     }
 
+    fn hero(&mut self, keys: &str) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        let a = [x.round(), y.round(), w.round(), (108.0 * s).round()];
+        crate::overlay::slab(&mut self.pix, a, 24.0 * s, [30, 31, 34], true, s);
+        crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7, 0.45, false);
+        let key = keys.split('/').next().unwrap_or(keys).trim();
+        self.text(&format!("Hold {key} and speak"), x, y + 18.0 * s, w, 17.0, WHITE, true, Some(Align::Center));
+        for i in 0..54 {
+            let n = i as f32 / 53.0;
+            let heard = (i as f32 * 0.55).sin().abs() * (n * std::f32::consts::PI).sin();
+            let mix = |a: f32, b: f32| (a + (b - a) * n) as u8;
+            for j in -4i32..=4 {
+                let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
+                let c = if lit { [mix(84.0, 162.0), mix(214.0, 124.0), mix(236.0, 255.0), 235] } else { [255, 255, 255, 14] };
+                disc(&mut self.pix, x + w / 2.0 + (i as f32 - 26.5) * 5.0 * s, y + (72.0 + 4.2 * j as f32) * s, 1.4 * s, c);
+            }
+        }
+        self.y += 134.0 * s;
+    }
+
     fn group(&mut self, rows: Vec<Row>) {
         let (s, x, w) = (self.s, self.x, self.w);
         let terse = self.terse;
-        let height = |r: &Row| if r.note.is_empty() || terse { 42.0 * s } else { 50.0 * s };
+        let height = |r: &Row| if r.note.is_empty() || terse { 52.0 * s } else { 58.0 * s };
         // cards rise into place one after another
         let rise = (1.0 - ease((self.entered * 1.8 - self.card_no as f32 * 0.2).clamp(0.0, 1.0))) * 24.0 * s;
         self.card_no += 1;
         self.y += rise;
         let title = self.pending.take();
-        let head = if title.is_some() { 30.0 * s } else { 6.0 * s };
-        let total = head + rows.iter().map(height).sum::<f32>() + 6.0 * s;
-        self.card([x, self.y, w, total], 14.0);
         if let Some(t) = title {
-            self.text(&t, x + 18.0 * s, self.y + 9.0 * s, w - 36.0 * s, 12.5, LINK, true, None);
+            let a = [x, self.y, (t.chars().count() as f32 * 7.4 + 30.0) * s, 28.0 * s];
+            crate::overlay::slab(&mut self.pix, a, 14.0 * s, [30, 31, 34], true, s);
+            self.text(&t, a[0], a[1] + 5.0 * s, a[2], 12.5, WHITE, true, Some(Align::Center));
+            self.y += 36.0 * s;
         }
-        self.y += head;
         let screen = self.pix.height() as f32;
         for (i, r) in rows.iter().enumerate() {
             let (y, h) = (self.y, height(r));
             self.y += h;
+            let h = h - 8.0 * s;
             // only what is on screen is laid out: the language list is long
             if y + h < 0.0 || y > screen {
                 continue;
             }
+            crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [30, 31, 34], true, s);
             let over = (r.item.is_some() && self.hover == r.item) || r.extra.is_some_and(|e| self.hover == Some(e.1));
             if over {
-                fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], 12.0 * s, [255, 255, 255, (16.0 * self.glow) as u8]);
+                fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], (h - 6.0 * s) / 2.0, [255, 255, 255, (16.0 * self.glow) as u8]);
             }
             let icon = r.item.and_then(icon_of);
             let lead = if icon.is_some() || r.badge.is_some() { 44.0 * s } else { 0.0 };
-            if i > 0 {
-                line(&mut self.pix, (x + 18.0 * s + lead, y), (x + w - 18.0 * s, y), [255, 255, 255, 18], s);
-            }
-            let peek = if !self.terse { 1.0 } else if over { self.glow } else { 0.0 };
+                        let peek = if !self.terse { 1.0 } else if over { self.glow } else { 0.0 };
             let top = if r.note.is_empty() { 10.0 } else { 10.0 - 7.0 * peek };
             if let Some(code) = r.badge {
                 const HUES: [Rgba; 6] = [[52,52,52,255]; 6];
@@ -283,7 +301,10 @@ impl Page<'_> {
             match &r.right {
                 Right::Switch(on) => self.switch(x + w - 58.0 * s, y + h / 2.0 - 12.0 * s, *on, r.item),
                 Right::Value(t) => {
-                    self.text(t, x + w - 276.0 * s, y + h / 2.0 - 10.0 * s, 260.0 * s, 13.5, LINK, true, Some(Align::Right));
+                    let wide = (t.chars().count() as f32 * 7.2 + 30.0).min(270.0) * s;
+                    let a = [x + w - 9.0 * s - wide, y + h / 2.0 - 14.0 * s, wide, 28.0 * s];
+                    fill(&mut self.pix, a, 14.0 * s, [255, 255, 255, 20]);
+                    self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
                 }
                 Right::Pill(t) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
@@ -575,6 +596,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     }
     match m.tab {
         Tab::Dictation => {
+            g.hero(&m.shortcut);
             g.title("Speaking");
             g.group(vec![
                 row("Shortcut", "Hold to talk, double-tap for hands-free", Right::Value(m.shortcut.clone()), Item::Shortcut),
