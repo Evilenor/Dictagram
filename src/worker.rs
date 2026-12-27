@@ -1,5 +1,6 @@
 //! The one thread that owns the dictation models.
 
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -31,6 +32,9 @@ pub struct Shared {
     pub error: String,
     pub notice: Option<String>,
 }
+
+/// The dictation the user closed last: what is still queued for it is thrown away unheard.
+pub static CANCELLED: AtomicU64 = AtomicU64::new(0);
 
 /// Unused this long, the models leave memory.
 const IDLE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -84,6 +88,9 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                 Cmd::Start { id, forced, mixed, paragraphs, words, langs } => {
                     current = id;
                     dictation = None;
+                    if CANCELLED.load(SeqCst) == id {
+                        return Ok(());
+                    }
                     let e = ready(&mut engine)?;
                     e.set_paragraphs(paragraphs);
                     e.mixed = mixed;
@@ -105,12 +112,19 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                             Err(_) => break,
                         }
                     }
+                    if CANCELLED.load(SeqCst) == current {
+                        dictation = None;
+                    }
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
                         d.push(e, &chunk)?;
                         show(d, current);
                     }
                 }
                 Cmd::Stop(id) => {
+                    if CANCELLED.load(SeqCst) == id {
+                        dictation = None;
+                        return Ok(());
+                    }
                     let mut text = String::new();
                     if let (Some(d), Some(e)) = (dictation.take(), engine.as_mut()) {
                         let (lang, words) = d.finish(e)?;

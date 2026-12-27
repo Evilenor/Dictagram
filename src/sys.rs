@@ -235,10 +235,12 @@ pub fn pasted(window: HWND) {
     TOUCHED.store(false, Relaxed);
 }
 
-/// Clicks elsewhere may move the caret. A thread of its own keeps the mouse from waiting on drawing.
-fn watch_clicks() {
+/// Both hooks live on a thread of their own, so no key or click ever waits for drawing, and
+/// Windows never drops the talk key for answering late. Clicks elsewhere may move the caret.
+fn watch_input() {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     std::thread::spawn(|| unsafe {
+        SetWindowsHookExW(WH_KEYBOARD_LL, Some(right_ctrl), null_mut(), 0);
         SetWindowsHookExW(WH_MOUSE_LL, Some(clicked), null_mut(), 0);
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {}
@@ -263,8 +265,7 @@ pub fn hook_right_ctrl(hwnd: HWND, id: i32) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     ID.store(id, Relaxed);
     if TARGET.swap(hwnd as isize, Relaxed) == 0 {
-        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(right_ctrl), null_mut(), 0) };
-        watch_clicks();
+        watch_input();
     }
 }
 
@@ -379,6 +380,15 @@ fn shell_has_focus() -> bool {
 /// the first question, so the answer is right by the time the text is ready.
 pub fn warm_up() {
     std::thread::spawn(accepts_text);
+}
+
+/// `accepts_text` on a thread of its own: a program that has stopped answering must not freeze this one.
+pub fn takes_text() -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(accepts_text());
+    });
+    rx.recv_timeout(std::time::Duration::from_millis(400)).unwrap_or(true)
 }
 
 /// Whether the focused control takes typing, asked through UI Automation.

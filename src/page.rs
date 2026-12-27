@@ -157,9 +157,15 @@ impl App {
         (r.right, r.bottom)
     }
 
+    /// Draws the settings window, but only while someone can see it.
     fn paint_page(&mut self) {
-        if unsafe { IsIconic(self.page) } != 0 { return; }
+        if unsafe { IsIconic(self.page) != 0 || windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.page) == 0 } { return; }
+        self.render_page();
+    }
+
+    pub(crate) fn render_page(&mut self) {
         let (w, h) = self.client();
+        if w <= 0 || h <= 0 { return; }
         let model = self.model();
         let (pix, hits, full) = settings::draw(&mut self.painter, &model, w as u32, h as u32, self.s, self.scroll, self.glass);
         (self.page_hits, self.full) = (hits, full);
@@ -334,8 +340,9 @@ impl App {
 
     fn download(&mut self, i: usize) {
         let (shared, hwnd) = (self.shared.clone(), self.main as isize);
-        let post = move || unsafe {
-            PostMessageW(hwnd as HWND, WM_ENGINE, 0, 0);
+        let post = move || {
+            crate::PAGE_NEWS.store(true, std::sync::atomic::Ordering::SeqCst);
+            crate::news(hwnd);
         };
         let pack = download::PACKS[i];
         downloads::start(&self.board, pack, post, move |result| {
@@ -390,7 +397,9 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             EndPaint(hwnd, &ps);
             None
         },
-        0x8007 => with(|a| {
+        WM_TIMER if wp == 7 => with(|a| {
+            unsafe { KillTimer(a.page, 7) };
+            crate::PAGE_DUE.store(false, std::sync::atomic::Ordering::SeqCst);
             a.paint_page();
             None
         }),
@@ -483,9 +492,10 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             None
         }),
         WM_TIMER if wp == 6 => with(|a| {
-            a.refresh();
+            a.paint_page();
             let done = Duration::from_millis(260);
-            if !settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done) {
+            let hidden = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(a.page) } == 0;
+            if hidden || (!settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
                 unsafe { KillTimer(a.page, 6) };
             }
             None

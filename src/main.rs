@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU32, Ordering};
 static TAIL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 use std::sync::mpsc::Sender;
@@ -52,6 +53,28 @@ const WM_SHOW: u32 = WM_APP + 3;
 const WM_CTRL: u32 = WM_APP + 4;
 const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
+
+/// Windows hands out posted messages before mouse clicks, so a backlog of them leaves every
+/// button dead. Only one "there is news" message is ever waiting.
+static NEWS: AtomicBool = AtomicBool::new(false);
+/// A download, a file or a folder move changed what the settings window shows.
+pub(crate) static PAGE_NEWS: AtomicBool = AtomicBool::new(false);
+/// A repaint of the settings window is already on its way.
+pub(crate) static PAGE_DUE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn news(hwnd: isize) {
+    if !NEWS.swap(true, Ordering::SeqCst) && unsafe { PostMessageW(hwnd as HWND, WM_ENGINE, 0, 0) } == 0 {
+        NEWS.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Closing a microphone can take a while on some devices, so the window never waits for it.
+fn release(mic: Option<audio::Mic>) {
+    if let Some(m) = mic {
+        m.paused.store(true, Ordering::Relaxed); // nothing more of it is sent
+        std::thread::spawn(move || drop(m));
+    }
+}
 /// Explorer sends this when it restarts, and the tray icon has to come back.
 static TASKBAR: AtomicU32 = AtomicU32::new(0);
 
@@ -190,8 +213,11 @@ impl App {
         }
     }
 
+    /// One repaint of the settings window, after any mouse or key that is waiting.
     fn refresh(&self) {
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(self.page, 0x8007, 0, 0) };
+        if !PAGE_DUE.swap(true, Ordering::SeqCst) {
+            unsafe { SetTimer(self.page, 7, 1, None) };
+        }
     }
 
     /// Starts listening, also while the previous dictation is still being written.
@@ -344,15 +370,16 @@ impl App {
     }
 
     fn cancel(&mut self) {
-        if let Some(m) = &self.mic { m.paused.store(true, Ordering::Relaxed); }
-        self.mic = None;
+        worker::CANCELLED.store(self.utterance, Ordering::SeqCst); // the engine drops what is left of it
+        release(self.mic.take());
         self.pending.remove(&self.utterance);
         let _ = self.tx.send(Cmd::Cancel);
         self.hide();
     }
 
     fn hide(&mut self) {
-        (self.visible, self.finishing, self.mic) = (false, false, None);
+        release(self.mic.take());
+        (self.visible, self.finishing) = (false, false);
         (self.down, self.tap, self.back) = (None, false, None);
         self.close_menu();
         jobs::DICTATING.store(false, Ordering::SeqCst);
@@ -447,7 +474,7 @@ impl App {
                 SetForegroundWindow(target);
             }
         }
-        let paste = self.cfg.paste && sys::accepts_text();
+        let paste = self.cfg.paste && sys::takes_text();
         let window = unsafe { GetForegroundWindow() };
         // a sentence that follows the last one gets a space, so the two don't stick together
         let spaced;
@@ -485,10 +512,12 @@ impl App {
             let mut s = self.shared.lock().unwrap();
             (std::mem::take(&mut s.results), std::mem::take(&mut s.error), s.notice.take())
         };
+        let page_news = PAGE_NEWS.swap(false, Ordering::SeqCst) || !results.is_empty() || !error.is_empty() || notice.is_some();
         if !error.is_empty() {
             if self.visible {
                 self.message = error.clone();
-                (self.mic, self.finishing) = (None, true);
+                release(self.mic.take());
+                self.finishing = true;
                 unsafe { SetTimer(self.main, 2, 4000, None) };
             } else {
                 self.balloon(&error);
@@ -508,10 +537,10 @@ impl App {
                 self.deliver(target, &text);
             }
         }
-        if self.visible {
-            self.paint();
+        // the popup repaints from its own timer; painting here as well only held back clicks
+        if page_news {
+            self.refresh();
         }
-        self.refresh();
     }
 
     fn entries(&self, kind: Menu) -> Vec<popup::Entry> {
@@ -705,6 +734,9 @@ impl App {
     fn show_page(&mut self) {
         self.entered = Instant::now();
         unsafe {
+            if IsWindowVisible(self.page) == 0 {
+                self.render_page(); // the first frame is ready before the window appears
+            }
             ShowWindow(self.page, SW_SHOWNORMAL);
             SetForegroundWindow(self.page);
             SetTimer(self.page, 6, 15, None);
@@ -815,7 +847,7 @@ fn after(what: After) {
                         Err(e) => format!("Could not move the models: {e}"),
                     };
                     shared.lock().unwrap().notice = Some(message);
-                    unsafe { PostMessageW(hwnd as HWND, WM_ENGINE, 0, 0) };
+                    news(hwnd);
                 });
                 None
             });
@@ -843,6 +875,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             None
         }),
         WM_ENGINE => with(|a| {
+            NEWS.store(false, Ordering::SeqCst);
             a.update();
             None
         }),
@@ -968,11 +1001,10 @@ fn main() {
 
         let shared = Arc::new(Mutex::new(Shared::default()));
         let target = main as isize;
-        let tx = worker::spawn(shared.clone(), move || {
-            PostMessageW(target as HWND, WM_ENGINE, 0, 0);
-        });
+        let tx = worker::spawn(shared.clone(), move || news(target));
         let files = jobs::spawn(shared.clone(), move || {
-            PostMessageW(target as HWND, WM_ENGINE, 0, 0);
+            PAGE_NEWS.store(true, Ordering::SeqCst);
+            news(target);
         });
         let now = Instant::now();
         let mut app = App {
