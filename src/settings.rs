@@ -224,7 +224,7 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save }
+enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save }
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
@@ -278,13 +278,27 @@ impl Page<'_> {
 
     fn icon(&mut self, kind: Icon, x: f32, y: f32, c: Rgba) {
         let g = match kind {
-            Icon::Mic => '\u{E720}', Icon::Page => '\u{E8A5}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
+            Icon::Transcribe => return self.sheet_wave(x + 14.0 * self.s, y + 14.0 * self.s, c),
+            Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
             Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}',
         };
         let s = self.s;
         self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
+    }
+
+    /// A sheet with a sound wave on it: a recording that becomes text.
+    fn sheet_wave(&mut self, cx: f32, cy: f32, c: Rgba) {
+        let s = self.s;
+        let at = |x: f32, y: f32| (cx + x * s, cy + y * s);
+        let sheet = [at(-6.5, -8.0), at(2.0, -8.0), at(6.5, -3.5), at(6.5, 8.0), at(-6.5, 8.0)];
+        crate::canvas::stroke_polygon(&mut self.pix, &sheet, c, 1.2 * s);
+        crate::canvas::line(&mut self.pix, at(2.0, -8.0), at(2.0, -3.5), c, 1.2 * s);
+        crate::canvas::line(&mut self.pix, at(2.0, -3.5), at(6.5, -3.5), c, 1.2 * s);
+        for (x, h) in [(-3.3, 1.0), (-1.1, 3.4), (1.1, 2.2), (3.3, 0.8)] {
+            crate::canvas::line(&mut self.pix, at(x, 2.5 - h), at(x, 2.5 + h), c, 1.2 * s);
+        }
     }
 
     fn tile(&mut self, i: Icon, x: f32, y: f32) {
@@ -595,7 +609,7 @@ impl Page<'_> {
         let k = 44.0 * s / logo.width() as f32;
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
         self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 18.0 * s, 9.0 * s), None);
-        let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
+        let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
             let o = open[i].clamp(0.0, 1.2);
             let (cx, cy) = (40.0 * s, (100.0 + 72.0 * i as f32) * s);
@@ -974,7 +988,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     g.hits.retain(|(a, _)| a[1] + a[3] / 2.0 > 62.0 * s);
     let column_right = g.x + g.w;
     g.sidebar(m.tab, pill, open);
-    let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Files", Tab::History => "History", _ => "Languages" };
+    let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", _ => "Languages" };
     let a = [g.x, 16.0 * s, (name.len() as f32 * 8.4 + 34.0) * s, 30.0 * s];
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));
