@@ -147,6 +147,7 @@ pub struct Model {
     pub keep_ready: u32,
     pub out_dir: String,
     pub language: String,
+    pub language_note: String,
     pub mixed: bool,
     pub paragraphs: bool,
     pub paste: bool,
@@ -1004,7 +1005,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             g.title("Speaking");
             g.group(vec![
                 row("Keyboard shortcut", "Press once to start, again to finish", Right::Value(m.shortcut.clone()), Item::Shortcut),
-                row("Spoken language", "Automatic picks it sentence by sentence", Right::Value(m.language.clone()), Item::Language),
+                row("Spoken language", &m.language_note, Right::Value(m.language.clone()), Item::Language),
                 row("Mixed speech", "Fill gaps with your other language", Right::Switch(m.mixed), Item::Mixed),
             ]);
             g.title("Text");

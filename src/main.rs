@@ -149,6 +149,7 @@ struct App {
 
     // the menu
     menu: Vec<popup::Entry>,
+    menu_kind: Menu,
     menu_hits: Vec<(Area, usize)>,
     menu_back: Option<Backdrop>,
     menu_at: (i32, i32),
@@ -195,6 +196,27 @@ fn paused(mic: &Option<audio::Mic>) -> bool {
 fn model_name(code: &str) -> String {
     let pack = dictagram::asr::pack_for(&dictagram::models_dir(), code);
     pack.and_then(|p| p.file_stem().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default()
+}
+
+/// Under a language that has several models: each one, to choose right there.
+fn model_entries(list: &mut Vec<popup::Entry>, i: usize, code: &str, parked: bool) {
+    let dir = dictagram::models_dir();
+    let own: Vec<(usize, &str)> = download::PACKS.iter().enumerate()
+        .filter(|(_, p)| dir.join(p.0).exists() && p.0.trim_end_matches(".tzf").split('-').any(|c| c == code))
+        .map(|(n, p)| (n, p.0))
+        .collect();
+    if own.len() < 2 {
+        return;
+    }
+    let used = model_name(code);
+    for (n, file) in own {
+        let stem = file.trim_end_matches(".tzf");
+        let names: Vec<&str> = stem.split('-').map(language_name).collect();
+        let label = if names.len() == 1 { format!("{} only", names[0]) } else { names.join(" + ") };
+        let mut e = popup::entry(1000 + i as u32 * 100 + n as u32, &label, stem == used);
+        (e.indent, e.dim, e.tag) = (true, parked, stem.into());
+        list.push(e);
+    }
 }
 
 fn scale_of(monitor: HMONITOR) -> f32 {
@@ -637,6 +659,9 @@ impl App {
                 e.dim = parked;
                 e.tag = model_name(code);
                 list.push(e);
+                if !tray {
+                    model_entries(&mut list, i, code, parked);
+                }
             }
         }
         list.push(popup::separator());
@@ -663,7 +688,7 @@ impl App {
     fn open_menu(&mut self, kind: Menu, x: i32, bottom: i32) {
         self.close_menu();
         self.menu_from = None;
-        self.menu = self.entries(kind);
+        (self.menu, self.menu_kind) = (self.entries(kind), kind);
         (self.menu_at, self.hover) = ((x, bottom), usize::MAX);
         self.menu_s = scale_of(unsafe { MonitorFromPoint(POINT { x, y: bottom }, MONITOR_DEFAULTTONEAREST) });
         // a first pass finds where it will be, so the picture behind it can be taken
@@ -726,7 +751,7 @@ impl App {
     fn click_menu(&mut self, x: f32, y: f32) -> Option<After> {
         let i = self.menu_hits.iter().find(|h| inside(h.0, x, y))?.1;
         let id = self.menu.get(i)?.id;
-        // the files list stays open while you tick languages and models
+        // the list stays open while you tick languages for a file, or choose a model
         if id >= 500 {
             self.pick_for_files(id);
             return None;
@@ -792,7 +817,6 @@ impl App {
 
     /// The Transcribe page's list: which languages a file is written in, and by which model.
     fn file_entries(&self) -> Vec<popup::Entry> {
-        let dir = dictagram::models_dir();
         let all = sys::languages();
         let chosen: Vec<&str> = self.cfg.file_langs.split(',').filter(|c| all.iter().any(|h| h == c)).collect();
         let mut list = vec![popup::entry(500, "Auto-Detect", chosen.is_empty())];
@@ -805,22 +829,7 @@ impl App {
                 let mut e = popup::entry(501 + i as u32, language_name(code), chosen.contains(&code.as_str()));
                 (e.dim, e.tag) = (parked, used.clone());
                 list.push(e);
-                // several models for it: pick one right here
-                let own: Vec<(usize, &str)> = download::PACKS.iter().enumerate()
-                    .filter(|(_, p)| dir.join(p.0).exists() && p.0.trim_end_matches(".tzf").split('-').any(|c| c == code))
-                    .map(|(n, p)| (n, p.0))
-                    .collect();
-                if own.len() < 2 {
-                    continue;
-                }
-                for (n, file) in own {
-                    let stem = file.trim_end_matches(".tzf");
-                    let names: Vec<&str> = stem.split('-').map(language_name).collect();
-                    let label = if names.len() == 1 { format!("{} only", names[0]) } else { names.join(" + ") };
-                    let mut e = popup::entry(1000 + i as u32 * 100 + n as u32, &label, stem == used);
-                    (e.indent, e.dim, e.tag) = (true, parked, file.into());
-                    list.push(e);
-                }
+                model_entries(&mut list, i, code, parked);
             }
         }
         list.push(popup::separator());
@@ -853,7 +862,7 @@ impl App {
         if id == 500 {
             self.close_menu();
         } else {
-            self.menu = self.entries(Menu::Files);
+            self.menu = self.entries(self.menu_kind);
             self.paint_menu();
         }
         self.refresh();
@@ -1250,7 +1259,7 @@ fn main() {
             mic: None, visible: false, finishing: false, utterance: 0, pending: HashMap::new(), target: null_mut(), since: now, spoken: Duration::ZERO,
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false,
-            menu: Vec::new(), menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
+            menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
             listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
         };
