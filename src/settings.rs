@@ -665,8 +665,8 @@ impl Page<'_> {
             let lit: f32 = if t == tab || (t == Tab::Languages && tab == Tab::Models) { 1.0 } else { 0.0 };
             fill(&mut self.pix, a, r, [BLUE[0], BLUE[1], BLUE[2], (255.0 * lit) as u8]);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
-            self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { GREY });
-            self.text(name, cx - 40.0 * s, cy + 27.0 * s, 80.0 * s, 10.5, if on { WHITE } else { GREY }, true, Some(Align::Center));
+            self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { [200, 202, 210, 255] });
+            self.text(name, cx - 40.0 * s, cy + 27.0 * s, 80.0 * s, 10.5, if on { WHITE } else { [200, 202, 210, 255] }, true, Some(Align::Center));
             self.hits.push(([0.0, cy - 26.0 * s, 80.0 * s, 70.0 * s], Item::Tab(t)));
         }
     }
@@ -700,11 +700,14 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let note = self.fit(note, w - 32.0 * s, 12.0);
+        let icon = match title { "Talk key" => Some(Icon::Mic), "Panel size" => Some(Icon::Box), "Free memory when unused" => Some(Icon::Reset), _ => None };
+        let lead = if icon.is_some() { 62.0 } else { 16.0 } * s;
+        let room = w - lead - 16.0 * s;
+        let note = self.fit(note, room, 12.0);
         let (mut cx, mut cy) = (0.0, 0.0);
         let places: Vec<[f32; 3]> = items.iter().map(|i| {
             let cw = (i.0.chars().count() as f32 * 7.5 + 30.0) * s;
-            if cx > 0.0 && cx + cw > w - 32.0 * s {
+            if cx > 0.0 && cx + cw > room {
                 (cx, cy) = (0.0, cy + 38.0 * s);
             }
             cx += cw + 8.0 * s;
@@ -712,10 +715,13 @@ impl Page<'_> {
         }).collect();
         let h = cy + 102.0 * s;
         self.card([x, y, w, h], 16.0);
-        self.text(title, x + 16.0 * s, y + 12.0 * s, w - 32.0 * s, 14.5, WHITE, true, None);
-        self.text(&note, x + 16.0 * s, y + 35.0 * s, w - 32.0 * s, 12.0, GREY, false, None);
+        if let Some(i) = icon {
+            self.tile(i, x + 16.0 * s, y + 16.0 * s);
+        }
+        self.text(title, x + lead, y + 12.0 * s, room, 14.5, WHITE, true, None);
+        self.text(&note, x + lead, y + 35.0 * s, room, 12.0, GREY, false, None);
         for (&(label, on, item), [left, top, cw]) in items.iter().zip(places) {
-            let a = [x + 16.0 * s + left, y + 58.0 * s + top, cw, 30.0 * s];
+            let a = [x + lead + left, y + 58.0 * s + top, cw, 30.0 * s];
             fill(&mut self.pix, a, 15.0 * s, if on { BLUE } else { [44, 44, 46, 255] });
             if self.hover == Some(item) {
                 fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, 28]);

@@ -1,6 +1,7 @@
 # Dictagram
 
-Offline dictation for Windows. Press **Ctrl+Shift+Space**, speak, press it again, and the text lands where your cursor was.
+Offline dictation for Windows. Hold **Right Ctrl**, speak, let go, and the text lands where your cursor was.
+Tap it twice to keep listening hands-free, or start and stop with **Ctrl+Shift+Space**.
 Your voice never leaves the PC; the internet is only used to download language models.
 
 It runs on [tinyasr](https://github.com/dkaraush/tinyasr), the small speech recognizer Telegram open-sourced,
@@ -19,7 +20,7 @@ For English and Persian take **English, Persian** and **English, Russian, Ukrain
 
 ## فارسی
 
-دیکته‌ی کاملاً آفلاین برای ویندوز. کلید `Ctrl+Shift+Space` را بزنید، حرف بزنید و دوباره همان کلید را بزنید تا متن همان‌جایی که مکان‌نماست نوشته شود.
+دیکته‌ی کاملاً آفلاین برای ویندوز. کلید `Right Ctrl` را نگه دارید، حرف بزنید و رها کنید تا متن همان‌جایی که مکان‌نماست نوشته شود. برای حالت هندزفری دو بار پشت سر هم بزنید (یا با `Ctrl+Shift+Space` شروع و تمام کنید).
 صدای شما از کامپیوتر خارج نمی‌شود. تشخیص گفتار با موتور متن‌باز tinyasr از تلگرام انجام می‌شود. این پروژه مستقل است و وابسته به تلگرام نیست.
 
 ## License
