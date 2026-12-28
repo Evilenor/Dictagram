@@ -662,9 +662,10 @@ impl Page<'_> {
             let r = (21.0 + 3.0 * o) * s;
             let a = [cx - r, cy - r, 2.0 * r, 2.0 * r];
             slab(&mut self.pix, a, r, [12, 12, 15], true, s);
-            let lit: f32 = if t == tab || (t == Tab::Languages && tab == Tab::Models) { 1.0 } else { 0.0 };
-            fill(&mut self.pix, a, r, [BLUE[0], BLUE[1], BLUE[2], (255.0 * lit) as u8]);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
+            if on {
+                crate::canvas::face(&mut self.pix, a, r, s);
+            }
             self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { [200, 202, 210, 255] });
             self.text(name, cx - 40.0 * s, cy + 27.0 * s, 80.0 * s, 10.5, if on { WHITE } else { [200, 202, 210, 255] }, true, Some(Align::Center));
             self.hits.push(([0.0, cy - 26.0 * s, 80.0 * s, 70.0 * s], Item::Tab(t)));
@@ -685,7 +686,11 @@ impl Page<'_> {
         let each = (w - 32.0 * s - 16.0 * s) / 3.0;
         for (i, choice) in STYLES.into_iter().enumerate() {
             let a = [x + 16.0 * s + i as f32 * (each + 8.0 * s), y + 58.0 * s, each, 32.0 * s];
-            fill(&mut self.pix, a, 16.0 * s, if choice == style { BLUE } else { [44, 44, 46, 255] });
+            if choice == style {
+                crate::canvas::face(&mut self.pix, a, 16.0 * s, s);
+            } else {
+                fill(&mut self.pix, a, 16.0 * s, [44, 44, 46, 255]);
+            }
             if self.hover == Some(Item::Subs(choice)) {
                 fill(&mut self.pix, a, 16.0 * s, [255, 255, 255, 28]);
             }
@@ -722,7 +727,11 @@ impl Page<'_> {
         self.text(&note, x + lead, y + 35.0 * s, room, 12.0, GREY, false, None);
         for (&(label, on, item), [left, top, cw]) in items.iter().zip(places) {
             let a = [x + lead + left, y + 58.0 * s + top, cw, 30.0 * s];
-            fill(&mut self.pix, a, 15.0 * s, if on { BLUE } else { [44, 44, 46, 255] });
+            if on {
+                crate::canvas::face(&mut self.pix, a, 15.0 * s, s);
+            } else {
+                fill(&mut self.pix, a, 15.0 * s, [44, 44, 46, 255]);
+            }
             if self.hover == Some(item) {
                 fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, 28]);
             }

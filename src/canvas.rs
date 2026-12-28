@@ -59,6 +59,33 @@ pub fn outline(pix: &mut Pixmap, a: Area, r: f32, c: Rgba, width: f32) {
     stroke_path(pix, rounded(a, r), c, width);
 }
 
+/// What is selected in the window is cut from the app icon: the disc's blues from top to
+/// bottom, and its rim lit from the upper left (see mark.rs).
+pub fn face(pix: &mut Pixmap, a: Area, r: f32, s: f32) {
+    use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
+    use crate::mark::{BLUE, DEEP};
+    let [x, y, w, h] = a;
+    let stop = |at, c: [u8; 3], alpha| GradientStop::new(at, tiny_skia::Color::from_rgba8(c[0], c[1], c[2], alpha));
+    let run = |from: (f32, f32), to: (f32, f32), stops| {
+        let (from, to) = (Point::from_xy(from.0, from.1), Point::from_xy(to.0, to.1));
+        LinearGradient::new(from, to, stops, SpreadMode::Pad, Transform::identity())
+    };
+    let width = s.max(1.0);
+    let lean = 0.19 * h;
+    let inset = [x + width / 2.0, y + width / 2.0, w - width, h - width];
+    let (Some(shape), Some(rim)) = (rounded(a, r), rounded(inset, r - width / 2.0)) else { return };
+    let mut paint = Paint { anti_alias: true, ..Paint::default() };
+    if let Some(shader) = run((x, y), (x, y + h), vec![stop(0.0, BLUE, 255), stop(1.0, DEEP, 255)]) {
+        paint.shader = shader;
+        pix.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+    let light = vec![stop(0.0, [255; 3], 140), stop(0.5, [255; 3], 0), stop(1.0, [0, 55, 85], 110)];
+    if let Some(shader) = run((x + w / 2.0 - lean, y), (x + w / 2.0 + lean, y + h), light) {
+        paint.shader = shader;
+        pix.stroke_path(&rim, &paint, &Stroke { width, ..Stroke::default() }, Transform::identity(), None);
+    }
+}
+
 pub fn disc(pix: &mut Pixmap, x: f32, y: f32, r: f32, c: Rgba) {
     fill_path(pix, PathBuilder::from_circle(x, y, r), c);
 }

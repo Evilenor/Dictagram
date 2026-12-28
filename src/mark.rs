@@ -4,6 +4,10 @@
 //! it live.
 use tiny_skia::*;
 
+/// The disc's blues, top and bottom.
+pub const BLUE: [u8; 3] = [0x31, 0xA9, 0xE5];
+pub const DEEP: [u8; 3] = [0x08, 0x7E, 0xB9];
+
 /// The dart's size against the disc (Telegram's proportion), and where its back starts.
 const DART: f32 = 0.75;
 const WINGS: f32 = 192.0;
@@ -226,7 +230,7 @@ fn blue() -> Paint<'static> {
     p.shader = LinearGradient::new(
         Point::from_xy(256.0, 0.0),
         Point::from_xy(256.0, 512.0),
-        vec![stop(0.0, 0x31, 0xA9, 0xE5), stop(1.0, 0x08, 0x7E, 0xB9)],
+        vec![stop(0.0, BLUE[0], BLUE[1], BLUE[2]), stop(1.0, DEEP[0], DEEP[1], DEEP[2])],
         SpreadMode::Pad,
         Transform::identity(),
     )
