@@ -242,7 +242,7 @@ impl App {
             s.lang.clear();
             (s.sure, s.polishing, s.words_of) = (false, false, self.utterance);
         }
-        let _ = self.tx.send(Cmd::Start { id: self.utterance, forced: self.forced(), mixed: self.cfg.mixed, paragraphs: self.cfg.paragraphs, words: sys::phrases(), langs: sys::languages() });
+        let _ = self.tx.send(Cmd::Start { id: self.utterance, forced: self.forced(), mixed: self.cfg.mixed, paragraphs: self.cfg.paragraphs, words: sys::phrases(), langs: self.cfg.usable() });
         self.message.clear();
         self.heard_at = (Instant::now(), 0);
         match audio::start(self.tx.clone(), &self.cfg.mic) {
@@ -458,6 +458,25 @@ impl App {
         canvas::present(self.main, &pix, self.centre - pix.width() as i32 / 2, self.bottom - pix.height() as i32 + drop, (255.0 * (1.0 - left * left)) as u8);
     }
 
+    /// Puts a language away, or brings it back.
+    pub(crate) fn archive(&mut self, code: &'static str) {
+        let mut list: Vec<String> = self.cfg.archived.split(',').filter(|c| !c.is_empty()).map(String::from).collect();
+        if let Some(i) = list.iter().position(|c| c == code) {
+            list.remove(i);
+        } else if self.cfg.active().len() <= 1 {
+            self.status = "Keep at least one language active".into();
+            return;
+        } else {
+            list.push(code.into());
+            self.cfg.file_langs = self.cfg.file_langs.split(',').filter(|c| *c != code).collect::<Vec<_>>().join(",");
+            if self.cfg.lang == code {
+                self.cfg.lang.clear();
+            }
+        }
+        self.cfg.archived = list.join(",");
+        self.set_language(self.cfg.lang.clone());
+    }
+
     fn set_language(&mut self, code: String) {
         self.cfg.lang = code;
         self.cfg.save();
@@ -593,8 +612,16 @@ impl App {
             list.push(popup::separator());
         }
         list.push(popup::entry(100, "Auto-Detect", self.cfg.lang.is_empty()));
-        for (i, code) in sys::languages().iter().enumerate() {
-            list.push(popup::entry(101 + i as u32, language_name(code), *code == self.cfg.lang));
+        let all = sys::languages();
+        for parked in [false, true] {
+            if parked && all.iter().any(|c| self.cfg.parked(c)) {
+                list.push(popup::header("Archived"));
+            }
+            for (i, code) in all.iter().enumerate().filter(|(_, c)| self.cfg.parked(c) == parked) {
+                let mut e = popup::entry(101 + i as u32, language_name(code), *code == self.cfg.lang);
+                e.dim = parked;
+                list.push(e);
+            }
         }
         list.push(popup::separator());
         if tray {
@@ -789,6 +816,7 @@ impl App {
             let only: Vec<String> = self.cfg.file_langs.split(',').filter(|c| have.iter().any(|h| h == c)).map(String::from).collect();
             // one chosen language is a lock: nothing else is written
             let forced = (only.len() == 1).then(|| only[0].clone());
+            let only = if only.is_empty() { self.cfg.active() } else { only };
             let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir)) });
         }
         (self.tab, self.scroll) = (Tab::Files, 0.0);

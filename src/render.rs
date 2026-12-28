@@ -87,7 +87,7 @@ pub fn render(dir: &Path) {
     (view.language, view.was) = ("Auto".into(), String::new());
     panel("panel-empty.png", &view, &mut p);
 
-    let list = [popup::entry(100, "Auto-Detect", true), popup::entry(101, "Persian", false), popup::entry(102, "English", false), popup::entry(103, "Turkish", false), popup::entry(104, "Azerbaijani", false), popup::separator(), popup::entry(5, "Add languages\u{2026}", false)];
+    let list = [popup::entry(100, "Auto-Detect", true), popup::entry(101, "Persian", false), popup::entry(102, "English", false), popup::entry(103, "Turkish", false), popup::header("Archived"), popup::Entry { dim: true, ..popup::entry(104, "Azerbaijani", false) }, popup::separator(), popup::entry(5, "Add languages\u{2026}", false)];
     let menu = popup::draw(&mut p, &list, 2, 1.5, 620.0, Some(&back), |_, _| (380, 200));
     save(dir, "menu.png", &desk, &menu.pix, menu.at.0, menu.at.1);
     let long: Vec<_> = (0..40).map(|i| popup::entry(101 + i, &format!("Language number {}", i + 1), i == 3)).collect();
@@ -96,7 +96,7 @@ pub fn render(dir: &Path) {
     let toast = overlay::toast(&mut p, "Copied. Press Ctrl + V to paste it.", 1.5, Some((&back, centre, bottom)));
     save(dir, "toast.png", &desk, &toast, centre - toast.width() as i32 / 2, bottom - toast.height() as i32);
 
-    let lang = |code: &'static str, state, selected, suggested| Lang { code, pack: 0, name: language_name(code), native: native_name(code), mb: 33, with: if code == "tr" { "Azerbaijani".into() } else { String::new() }, state, suggested, selected };
+    let lang = |code: &'static str, state, selected, suggested| Lang { code, pack: 0, name: language_name(code), native: native_name(code), mb: 33, with: if code == "tr" { "Azerbaijani".into() } else { String::new() }, state, suggested, selected, archived: code == "tr" };
     let mut model = settings::Model {
         tab: Tab::Dictation, job: None, queue: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
         shortcut: "Ctrl + Shift + Space".into(), talk: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, keep_ready: 30, out_dir: String::new(), language: "Automatic".into(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false,

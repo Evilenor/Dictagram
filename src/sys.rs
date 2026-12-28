@@ -33,6 +33,8 @@ pub struct Config {
     /// Subtitle style for files: standard, short or words.
     pub subtitles: String,
     pub file_langs: String,
+    /// Languages put away: never picked unless chosen by hand.
+    pub archived: String,
     pub formats: String,
     /// The key held to talk: rctrl, ralt, rshift, caps or off.
     pub talk_key: String,
@@ -59,7 +61,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl and Ctrl+Shift+Space.
     pub fn new() -> Config {
-        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
+        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
     }
 
     pub fn load() -> Config {
@@ -80,6 +82,7 @@ impl Config {
                 "history" => c.history = v == "true",
                 "subtitles" => c.subtitles = v.to_string(),
             "file_langs" => c.file_langs = v.to_string(),
+            "archived" => c.archived = v.to_string(),
             "formats" => c.formats = v.to_string(),
                 "talk_key" => c.talk_key = v.to_string(),
                 "panel" => c.panel = v.to_string(),
@@ -97,8 +100,8 @@ impl Config {
     pub fn save(&self) {
         let c = self;
         let text = format!(
-            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\nfile_langs={}\nformats={}\ntalk_key={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nout_dir={}\n",
-            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_stop, c.mic, c.history, c.subtitles, c.file_langs, c.formats, c.talk_key, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.out_dir
+            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nout_dir={}\n",
+            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.out_dir
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text);
     }
@@ -509,6 +512,28 @@ pub fn installed() -> Vec<String> {
 
 /// Installed languages, without the Russian and Ukrainian that ride along in the English pack
 /// unless this PC has a keyboard for them.
+impl Config {
+    pub fn parked(&self, code: &str) -> bool {
+        self.archived.split(',').any(|c| c == code)
+    }
+
+    /// Installed languages that may be picked without being asked for.
+    pub fn active(&self) -> Vec<String> {
+        let all = languages();
+        let on: Vec<String> = all.iter().filter(|c| !self.parked(c)).cloned().collect();
+        if on.is_empty() { all } else { on }
+    }
+
+    /// The active ones, and the one chosen by hand even if it is archived.
+    pub fn usable(&self) -> Vec<String> {
+        let mut list = self.active();
+        if !self.lang.is_empty() && !list.contains(&self.lang) {
+            list.push(self.lang.clone());
+        }
+        list
+    }
+}
+
 pub fn languages() -> Vec<String> {
     let keys = keyboard_languages();
     installed().into_iter().filter(|c| !matches!(c.as_str(), "ru" | "uk") || keys.contains(&c.as_str())).collect()

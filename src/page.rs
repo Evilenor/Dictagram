@@ -74,6 +74,7 @@ impl App {
                     state: if here.iter().any(|p| p.split('-').any(|c| c == code)) { State::Installed } else { self.state_of(&dir, file) },
                     suggested: code == "en" || keys.contains(&code),
                     selected: self.cfg.lang == code,
+                    archived: self.cfg.parked(code),
                 });
             }
         }
@@ -355,6 +356,7 @@ impl App {
                 self.animate();
             }
             Item::Auto => self.set_language(String::new()),
+            Item::Archive(code) => self.archive(code),
             Item::Select(code) => self.set_language(code.to_string()),
             Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
             Item::Subs(style) => {

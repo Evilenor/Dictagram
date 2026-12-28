@@ -13,7 +13,7 @@ pub enum Tab { Dictation, Files, Languages, Models, History }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Item { Win(u8),
     Tab(Tab), Subs(Style), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
-    File, FileLang(&'static str), Format(&'static str), Stop, Copy, Folder, Close, Auto, Select(&'static str), Download(usize), Remove(usize),
+    File, FileLang(&'static str), Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Github, DataFolder,
@@ -58,6 +58,7 @@ fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
             continue;
         }
         let name = r.label.clone();
+        let parked = match r.right { Right::Parked(chosen) => Some(chosen), _ => None };
         r.right = Right::Value(if open == code { "Hide".into() } else { format!("{} models", packs.len()) });
         r.item = Some(Item::Expand(code));
         r.extra = None;
@@ -69,8 +70,10 @@ fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
             r.note = r.note.replace("Downloaded", &format!("Model: {}", p.file));
         }
         if !have.is_empty() {
-            r.right = Right::Nothing;
-            r.item = None;
+            (r.right, r.item) = match parked {
+                Some(chosen) => (Right::Parked(chosen), Some(Item::Select(code))),
+                None => (Right::Nothing, None),
+            };
         }
         out.push(r);
         if have.is_empty() && open != code {
@@ -125,6 +128,7 @@ pub struct Lang {
     /// There is a keyboard for it on this PC.
     pub suggested: bool,
     pub selected: bool,
+    pub archived: bool,
 }
 
 pub struct Model {
@@ -176,7 +180,9 @@ const PURPLE: Rgba = [160,130,230,255];
 const CARD: Rgba = [28,28,28,255];
 const EDGE: Rgba = [38,38,38,255];
 
-enum Right { Switch(bool), Value(String), Nothing, Pill(&'static str), Chosen, Progress(u32) }
+enum Right {
+    /// An archived language; true when it is the one chosen.
+    Parked(bool), Switch(bool), Value(String), Nothing, Pill(&'static str), Chosen, Progress(u32) }
 
 struct Row {
     label: String,
@@ -418,7 +424,8 @@ impl Page<'_> {
             } * s - lead;
             let free = if let Right::Value(t) = &r.right { w - lead - (t.chars().count() as f32 * 6.5 + 92.0) * s } else { free };
             let label = self.fit(&r.label, free, 14.5);
-            self.text(&label, x + 16.0 * s + lead, y + top * s, free, 14.5, WHITE, false, None);
+            let ink = if matches!(r.right, Right::Parked(_)) { GREY } else { WHITE };
+            self.text(&label, x + 16.0 * s + lead, y + top * s, free, 14.5, ink, false, None);
             if !r.note.is_empty() && peek > 0.05 {
                 let note = self.fit(&format!("\u{200e}{}", r.note), free, 12.0);
                 self.text(&note, x + 16.0 * s + lead, y + (if self.terse { 22.0 } else { 27.0 }) * s, free, 11.5, [138, 138, 138, (255.0 * peek) as u8], false, None);
@@ -437,7 +444,12 @@ impl Page<'_> {
                     fill(&mut self.pix, a, 15.0 * s, if over { [210,210,210,255] } else { BLUE });
                     self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, [255,255,255,255], true, Some(Align::Center));
                 }
-                Right::Chosen => {
+                Right::Parked(false) => {
+                    let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
+                    fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, if over { 50 } else { 24 }]);
+                    self.text("Select", a[0], a[1] + 5.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
+                }
+                Right::Chosen | Right::Parked(true) => {
                     let (cx, cy) = (x + w - 32.0 * s, y + h / 2.0);
                     line(&mut self.pix, (cx - 7.0 * s, cy), (cx - 2.0 * s, cy + 5.0 * s), LINK, 2.4 * s);
                     line(&mut self.pix, (cx - 2.0 * s, cy + 5.0 * s), (cx + 8.0 * s, cy - 5.0 * s), LINK, 2.4 * s);
@@ -457,6 +469,32 @@ impl Page<'_> {
             }
             if let Some(item) = r.item {
                 self.hits.push(([x, y, w, h], item));
+            }
+            let language = match (r.item, r.badge) {
+                (Some(Item::Select(code)), Some(badge)) if badge != "sub" => Some(code),
+                (None, Some(badge)) if badge != "sub" => Some(badge),
+                _ => None,
+            };
+            if let Some(code) = language {
+                let item = Item::Archive(code);
+                let parked = matches!(r.right, Right::Parked(_));
+                let hot = self.hover == Some(item);
+                let wide = if hot { 80.0 } else { 32.0 } * s;
+                // stays clear of the bin beside it, which widens when it asks to be sure
+                let bin = match r.extra {
+                    Some((_, Item::Remove(m))) if ARMED.load(std::sync::atomic::Ordering::Relaxed) == m => 86.0,
+                    Some((_, Item::Remove(_))) => 38.0,
+                    _ => 0.0,
+                };
+                let edge = if matches!(r.right, Right::Nothing) { 16.0 } else { 118.0 };
+                let a = [x + w - (edge + bin) * s - wide, y + h / 2.0 - 16.0 * s, wide, 32.0 * s];
+                fill(&mut self.pix, a, 16.0 * s, [255, 255, 255, if hot { 44 } else { 18 }]);
+                if hot {
+                    self.text(if parked { "Restore" } else { "Archive" }, a[0], a[1] + 6.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
+                } else {
+                    self.p.glyph(&mut self.pix, if parked { '\u{E7A7}' } else { '\u{E7B8}' }, a[0] + wide / 2.0, a[1] + 16.0 * s, 13.0 * s, GREY);
+                }
+                self.hits.push((a, item));
             }
             if let Some((_, item @ Item::Remove(model))) = r.extra {
                 use std::sync::atomic::Ordering::Relaxed;
@@ -502,7 +540,7 @@ impl Page<'_> {
         let row_of = |l: &Lang| {
             let mut note = if l.native == l.name { String::new() } else { format!("{}\u{200e}  \u{b7}  ", l.native) };
             note += &match &l.state {
-                State::Installed => "Downloaded".to_string(),
+                State::Installed => if l.archived { "Archived" } else { "Downloaded" }.to_string(),
                 State::Failed(e) => e.clone(),
                 State::Partial(done) => format!("Paused, {} of {} MB kept", mb(*done), l.mb),
                 state @ State::Loading { .. } => progress_note(state),
@@ -512,6 +550,7 @@ impl Page<'_> {
                 note += &format!("  \u{b7}  with {}", l.with);
             }
             let (right, item, extra) = match l.state {
+                State::Installed if l.archived => (Right::Parked(l.selected), Some(Item::Select(l.code)), None),
                 State::Installed if l.selected => (Right::Chosen, Some(Item::Select(l.code)), None),
                 State::Installed => (Right::Pill("Select"), Some(Item::Select(l.code)), None),
                 _ => actions(&l.state, l.pack),
@@ -529,13 +568,18 @@ impl Page<'_> {
             }
             return;
         }
-        let installed: Vec<Row> = m.languages.iter().filter(|l| matches!(l.state, State::Installed)).map(row_of).collect();
+        let installed: Vec<Row> = m.languages.iter().filter(|l| matches!(l.state, State::Installed) && !l.archived).map(row_of).collect();
         if !installed.is_empty() {
             self.title("Downloaded");
             let auto = if m.languages.iter().any(|l| l.selected) { Right::Pill("Select") } else { Right::Chosen };
-            let mut rows = vec![row("Auto-Detect", "Picks among your downloaded languages", auto, Item::Auto)];
+            let mut rows = vec![row("Auto-Detect", "Picks among your active languages", auto, Item::Auto)];
             rows.extend(installed);
             self.group(with_models(m, rows));
+        }
+        let parked: Vec<Row> = m.languages.iter().filter(|l| matches!(l.state, State::Installed) && l.archived).map(row_of).collect();
+        if !parked.is_empty() {
+            self.title("Archived, used only when you select it");
+            self.group(with_models(m, parked));
         }
         let mine: Vec<Row> = m.languages.iter().filter(|l| l.suggested && !matches!(l.state, State::Installed)).map(row_of).collect();
         if !mine.is_empty() {

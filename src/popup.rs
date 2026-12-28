@@ -8,14 +8,21 @@ pub struct Entry {
     pub id: u32,
     pub label: String,
     pub checked: bool,
+    /// An archived language: listed apart, in grey.
+    pub dim: bool,
 }
 
 pub fn entry(id: u32, label: &str, checked: bool) -> Entry {
-    Entry { id, label: label.into(), checked }
+    Entry { id, label: label.into(), checked, dim: false }
 }
 
 pub fn separator() -> Entry {
     entry(0, "", false)
+}
+
+/// A rule with a small name under it.
+pub fn header(label: &str) -> Entry {
+    entry(0, label, false)
 }
 
 const LOOK: Glass = Glass { tint: [17, 17, 20], body: 0.96, shadow: 0.5 };
@@ -32,9 +39,9 @@ pub struct Drawn {
 pub fn draw(p: &mut Painter, list: &[Entry], hover: usize, s: f32, tallest: f32, behind: Option<&Backdrop>, place: impl Fn(i32, i32) -> (i32, i32)) -> Drawn {
     let k = |x: f32| x * s;
     let white = [245, 246, 250, 255];
-    let mut blocks: Vec<Block> = list.iter().map(|e| p.rich(&[(e.label.clone(), white)], k(14.0), k(320.0), false, None)).collect();
+    let mut blocks: Vec<Block> = list.iter().map(|e| p.rich(&[(e.label.clone(), if e.dim || e.id == 0 { [150, 152, 162, 255] } else { white })], k(if e.id == 0 { 11.5 } else { 14.0 }), k(320.0), false, None)).collect();
     let column = blocks.iter().fold(k(190.0), |w, b| w.max(b.width + k(62.0)));
-    let row = |e: &Entry| if e.id == 0 { k(11.0) } else { k(36.0) };
+    let row = |e: &Entry| if e.id != 0 { k(36.0) } else if e.label.is_empty() { k(11.0) } else { k(30.0) };
     let m = k(16.0); // room for the shadow
     let limit = (tallest - 2.0 * m - k(12.0)).max(k(110.0));
     let (mut col, mut y, mut deepest) = (0usize, 0f32, 0f32);
@@ -62,7 +69,11 @@ pub fn draw(p: &mut Painter, list: &[Entry], hover: usize, s: f32, tallest: f32,
         let Some((col, y)) = spots[i] else { continue };
         let (x, y, h) = (m + col as f32 * column, m + k(6.0) + y, row(e));
         if e.id == 0 {
-            line(&mut pix, (x + k(14.0), y + h / 2.0), (x + column - k(14.0), y + h / 2.0), [255, 255, 255, 34], s);
+            let rule = y + if e.label.is_empty() { h / 2.0 } else { k(6.0) };
+            line(&mut pix, (x + k(14.0), rule), (x + column - k(14.0), rule), [255, 255, 255, 34], s);
+            if !e.label.is_empty() {
+                p.put(&mut pix, block, x + k(16.0), y + k(12.0), 0.0, bottom);
+            }
             continue;
         }
         if i == hover {
