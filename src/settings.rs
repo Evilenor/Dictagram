@@ -322,8 +322,13 @@ impl Page<'_> {
         let s = self.s;
         let t = match self.flip { Some((i, t)) if Some(i) == item => ease(t), _ => 1.0 };
         let at = if on { t } else { 1.0 - t };
-        let blend = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * at) as u8;
-        fill(&mut self.pix, [x, y, 42.0 * s, 24.0 * s], 12.0 * s, [blend(72, BLUE[0]), blend(72, BLUE[1]), blend(76, BLUE[2]), 255]);
+        let track = [x, y, 42.0 * s, 24.0 * s];
+        if at < 1.0 {
+            fill(&mut self.pix, track, 12.0 * s, [72, 72, 76, 255]);
+        }
+        if at > 0.0 {
+            crate::canvas::face(&mut self.pix, track, 12.0 * s, s, at);
+        }
         disc(&mut self.pix, x + (12.0 + 18.0 * at) * s, y + 12.0 * s, 10.0 * s, [255, 255, 255, 255]);
     }
 
@@ -441,7 +446,10 @@ impl Page<'_> {
                 }
                 Right::Pill(t) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
-                    fill(&mut self.pix, a, 15.0 * s, if over { [210,210,210,255] } else { BLUE });
+                    crate::canvas::face(&mut self.pix, a, 15.0 * s, s, 1.0);
+                    if over {
+                        fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, 40]);
+                    }
                     self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, [255,255,255,255], true, Some(Align::Center));
                 }
                 Right::Parked(false) => {
@@ -451,8 +459,10 @@ impl Page<'_> {
                 }
                 Right::Chosen | Right::Parked(true) => {
                     let (cx, cy) = (x + w - 32.0 * s, y + h / 2.0);
-                    line(&mut self.pix, (cx - 7.0 * s, cy), (cx - 2.0 * s, cy + 5.0 * s), LINK, 2.4 * s);
-                    line(&mut self.pix, (cx - 2.0 * s, cy + 5.0 * s), (cx + 8.0 * s, cy - 5.0 * s), LINK, 2.4 * s);
+                    let badge = [cx - 12.0 * s, cy - 12.0 * s, 24.0 * s, 24.0 * s];
+                    crate::canvas::face(&mut self.pix, badge, 12.0 * s, s, 1.0);
+                    line(&mut self.pix, (cx - 5.5 * s, cy + 0.2 * s), (cx - 1.6 * s, cy + 4.0 * s), WHITE, 2.2 * s);
+                    line(&mut self.pix, (cx - 1.6 * s, cy + 4.0 * s), (cx + 5.5 * s, cy - 3.6 * s), WHITE, 2.2 * s);
                 }
                 Right::Progress(pc) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
@@ -638,7 +648,11 @@ impl Page<'_> {
         let s = self.s;
         let a = [x, y, 118.0 * s, 34.0 * s];
         let solid = if c == GREY { [44, 44, 46, 255] } else if c == LINK { BLUE } else { c };
-        fill(&mut self.pix, a, 17.0 * s, solid);
+        if c == LINK {
+            crate::canvas::face(&mut self.pix, a, 17.0 * s, s, 1.0);
+        } else {
+            fill(&mut self.pix, a, 17.0 * s, solid);
+        }
         if self.hover == Some(item) { fill(&mut self.pix, a, 17.0 * s, [255, 255, 255, 28]); }
         self.text(label, x, y + 7.0 * s, a[2], 14.0, if solid[1] > 180 { CARD } else { WHITE }, true, Some(Align::Center));
         self.hits.push((a, item));
@@ -664,7 +678,7 @@ impl Page<'_> {
             slab(&mut self.pix, a, r, [12, 12, 15], true, s);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
             if on {
-                crate::canvas::face(&mut self.pix, a, r, s);
+                crate::canvas::face(&mut self.pix, a, r, s, 1.0);
             }
             self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { [200, 202, 210, 255] });
             self.text(name, cx - 40.0 * s, cy + 27.0 * s, 80.0 * s, 10.5, if on { WHITE } else { [200, 202, 210, 255] }, true, Some(Align::Center));
@@ -687,7 +701,7 @@ impl Page<'_> {
         for (i, choice) in STYLES.into_iter().enumerate() {
             let a = [x + 16.0 * s + i as f32 * (each + 8.0 * s), y + 58.0 * s, each, 32.0 * s];
             if choice == style {
-                crate::canvas::face(&mut self.pix, a, 16.0 * s, s);
+                crate::canvas::face(&mut self.pix, a, 16.0 * s, s, 1.0);
             } else {
                 fill(&mut self.pix, a, 16.0 * s, [44, 44, 46, 255]);
             }
@@ -728,7 +742,7 @@ impl Page<'_> {
         for (&(label, on, item), [left, top, cw]) in items.iter().zip(places) {
             let a = [x + lead + left, y + 58.0 * s + top, cw, 30.0 * s];
             if on {
-                crate::canvas::face(&mut self.pix, a, 15.0 * s, s);
+                crate::canvas::face(&mut self.pix, a, 15.0 * s, s, 1.0);
             } else {
                 fill(&mut self.pix, a, 15.0 * s, [44, 44, 46, 255]);
             }

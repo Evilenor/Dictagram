@@ -61,11 +61,12 @@ pub fn outline(pix: &mut Pixmap, a: Area, r: f32, c: Rgba, width: f32) {
 
 /// What is selected in the window is cut from the app icon: the disc's blues from top to
 /// bottom, and its rim lit from the upper left (see mark.rs).
-pub fn face(pix: &mut Pixmap, a: Area, r: f32, s: f32) {
+pub fn face(pix: &mut Pixmap, a: Area, r: f32, s: f32, opacity: f32) {
     use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
     use crate::mark::{BLUE, DEEP};
     let [x, y, w, h] = a;
-    let stop = |at, c: [u8; 3], alpha| GradientStop::new(at, tiny_skia::Color::from_rgba8(c[0], c[1], c[2], alpha));
+    let fade = |alpha: u8| (alpha as f32 * opacity.clamp(0.0, 1.0)) as u8;
+    let stop = |at, c: [u8; 3], alpha| GradientStop::new(at, tiny_skia::Color::from_rgba8(c[0], c[1], c[2], fade(alpha)));
     let run = |from: (f32, f32), to: (f32, f32), stops| {
         let (from, to) = (Point::from_xy(from.0, from.1), Point::from_xy(to.0, to.1));
         LinearGradient::new(from, to, stops, SpreadMode::Pad, Transform::identity())
