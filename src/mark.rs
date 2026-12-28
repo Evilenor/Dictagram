@@ -31,11 +31,11 @@ pub fn draw(n: u32) -> Pixmap {
     let back = PathBuilder::from_circle(256.0, 256.0, if tiny { 256.0 } else { 248.0 }).expect("disc");
     pix.fill_path(&back, &blue(), FillRule::Winding, view, None);
     if tiny {
-        plane(&mut pix, view, scaled(1.12), None, &[LOW]);
+        plane(&mut pix, view, scaled(1.12), 250.0, None, &[LOW]);
     } else {
+        lit(&mut pix, view, 248.0);
         cursor(&mut pix, view, n);
-        let place = Transform::from_row(DART, 0.0, 0.0, DART, WINGS - DART * 122.0, 256.0 * (1.0 - DART));
-        plane(&mut pix, view, place, (n >= 40).then_some((1.0, 1.0)), &HIGH);
+        plane(&mut pix, view, leaving(), NOTCH, (n >= 40).then_some((1.0, 1.0)), &HIGH);
     }
     pix
 }
@@ -51,8 +51,43 @@ pub fn button(dst: &mut Pixmap, cx: f32, cy: f32, r: f32, level: f32, t: f32) {
     pix.fill_path(&disc, &blue(), FillRule::Winding, view, None);
     let level = level.clamp(0.0, 1.0);
     let swell = |phase: f32| 1.0 + 0.6 * level * (0.5 + 0.5 * (t * 9.0 + phase).sin());
-    plane(&mut pix, view, scaled(0.86), Some((swell(0.0), swell(2.2))), &[LOW]);
+    lit(&mut pix, view, 256.0);
+    cursor(&mut pix, view, side.max(48));
+    plane(&mut pix, view, leaving(), NOTCH, Some((swell(0.0), swell(2.2))), &HIGH);
     dst.draw_pixmap(x as i32, y as i32, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+}
+
+const NOTCH: f32 = 162.2;
+
+/// Where the dart sits when it leaves the cursor.
+fn leaving() -> Transform {
+    Transform::from_row(DART, 0.0, 0.0, DART, WINGS - DART * 122.0, 256.0 * (1.0 - DART))
+}
+
+/// Light on the disc: a lit upper rim and a shaded lower one, so it reads as a dome.
+fn lit(pix: &mut Pixmap, view: Transform, r: f32) {
+    let Some(rim) = PathBuilder::from_circle(256.0, 256.0, r - 5.0) else { return };
+    let stop = |at, r, g, b, a| GradientStop::new(at, Color::from_rgba8(r, g, b, a));
+    let mut paint = Paint { anti_alias: true, ..Paint::default() };
+    paint.shader = LinearGradient::new(
+        Point::from_xy(160.0, 0.0),
+        Point::from_xy(352.0, 512.0),
+        vec![stop(0.0, 255, 255, 255, 140), stop(0.5, 255, 255, 255, 0), stop(1.0, 0, 40, 90, 110)],
+        SpreadMode::Pad,
+        Transform::identity(),
+    )
+    .unwrap();
+    pix.stroke_path(&rim, &paint, &Stroke { width: 10.0, ..Stroke::default() }, view, None);
+}
+
+/// The thickness under a face: the same outline stepped down and back.
+fn slab(pix: &mut Pixmap, shape: &Path, view: Transform, steps: u32, ink: &Paint) {
+    for i in (1..=steps).rev() {
+        let by = Transform::from_translate(-0.7 * i as f32, 1.1 * i as f32);
+        if let Some(under) = shape.clone().transform(by) {
+            pix.fill_path(&under, ink, FillRule::Winding, view, None);
+        }
+    }
 }
 
 /// Scaling about the middle of the grid.
@@ -66,15 +101,20 @@ fn cursor(pix: &mut Pixmap, view: Transform, n: u32) {
     let (x, w, t, l) = if n < 40 { (STEM - 8.0, 42.0, 40.0, 104.0) } else { (STEM, STEM_W, SERIF_T, SERIF_L) };
     let (top, end, w, l) = (TOP, 512.0 - TOP, w / 2.0, l / 2.0);
     let (r, f) = (9.0, 14.0);
+    let px = 512.0 / n as f32;
+    let snap = |v: f32| if n < 48 { (v / px).round() * px } else { v };
     let Some(beam) = rounded(&[
         (x - l, top, r), (x + l, top, r), (x + l, top + t, r), (x + w, top + t, f),
         (x + w, end - t, f), (x + l, end - t, r), (x + l, end, r), (x - l, end, r),
         (x - l, end - t, r), (x - w, end - t, f), (x - w, top + t, f), (x - l, top + t, r),
-    ]) else {
+    ].map(|(a, b, r)| (snap(a), snap(b), r))) else {
         return;
     };
     for cast in CARET {
         shadow(pix, &beam, view, cast);
+    }
+    if n >= 48 {
+        slab(pix, &beam, view, 8, &solid(0x86, 0xBD, 0xE8));
     }
     let stop = |at, r, g, b| GradientStop::new(at, Color::from_rgba8(r, g, b, 255));
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
@@ -112,10 +152,13 @@ fn rounded(corners: &[(f32, f32, f32)]) -> Option<Path> {
 
 /// The dart with its soft shadow and the wave folded into it, crest and trough scaled as
 /// given.
-fn plane(pix: &mut Pixmap, view: Transform, place: Transform, fold: Option<(f32, f32)>, casts: &[Cast]) {
-    let Some(dart) = dart().transform(place) else { return };
+fn plane(pix: &mut Pixmap, view: Transform, place: Transform, notch: f32, fold: Option<(f32, f32)>, casts: &[Cast]) {
+    let Some(dart) = dart(notch).transform(place) else { return };
     for &cast in casts {
         shadow(pix, &dart, view, cast);
+    }
+    if notch == NOTCH {
+        slab(pix, &dart, view, 14, &solid(0x97, 0xC8, 0xEC));
     }
     pix.fill_path(&dart, &solid(255, 255, 255), FillRule::Winding, view, None);
     let Some((crest, trough)) = fold else { return };
@@ -194,7 +237,7 @@ fn solid(r: u8, g: u8, b: u8) -> Paint<'static> {
 }
 
 /// The paper dart: round at every corner, with a shallow notch in its back.
-fn dart() -> Path {
+fn dart(notch: f32) -> Path {
     let mut p = PathBuilder::new();
     p.move_to(129.74, 150.24);
     p.quad_to(118.0, 112.0, 154.63, 128.08);
@@ -203,7 +246,7 @@ fn dart() -> Path {
     p.line_to(154.63, 383.92);
     p.quad_to(118.0, 400.0, 129.74, 361.76);
     p.line_to(149.29, 298.06);
-    p.quad_to(162.2, 256.0, 149.29, 213.94);
+    p.quad_to(notch, 256.0, 149.29, 213.94);
     p.close();
     p.finish().unwrap()
 }
