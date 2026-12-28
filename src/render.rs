@@ -102,7 +102,7 @@ pub fn render(dir: &Path) {
 
     let lang = |code: &'static str, state, selected, suggested| Lang { code, pack: 0, name: language_name(code), native: native_name(code), mb: 33, with: if code == "tr" { "Azerbaijani".into() } else { String::new() }, state, suggested, selected, archived: code == "tr" };
     let mut model = settings::Model {
-        tab: Tab::Dictation, job: None, queue: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
+        tab: Tab::Dictation, job: None, queue: Vec::new(), staged: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
         shortcut: "Ctrl + Shift + Space".into(), talk: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
@@ -128,6 +128,13 @@ pub fn render(dir: &Path) {
     model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), folder: Default::default() });
     model.queue = vec!["interview.mkv".into(), "lecture.mp4".into()];
     page("files.png", &model, &mut p, 0.0);
+    let running = (model.job.take(), std::mem::take(&mut model.queue));
+    model.staged = vec!["E01 - The End.mkv".into(), "گفتگوی تیم.m4a".into(), "lecture.mp4".into()];
+    model.hover = Some(settings::Item::Tab(Tab::History));
+    page("files_ready.png", &model, &mut p, 0.0);
+    model.hover = None;
+    model.staged.clear();
+    (model.job, model.queue) = running;
     model.queue.clear();
     if let Some(j) = model.job.as_mut() {
         (j.state, j.progress, j.saved) = (jobs::JobState::Done, 1.0, ".txt .srt .vtt".into());

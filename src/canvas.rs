@@ -87,6 +87,17 @@ pub fn face(pix: &mut Pixmap, a: Area, r: f32, s: f32, opacity: f32) {
     }
 }
 
+/// Light falling on a raised piece from above.
+pub fn toplight(pix: &mut Pixmap, a: Area, r: f32, alpha: u8) {
+    use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
+    let stop = |at, alpha| GradientStop::new(at, tiny_skia::Color::from_rgba8(255, 255, 255, alpha));
+    let Some(shape) = rounded(a, r) else { return };
+    let (from, to) = (Point::from_xy(a[0], a[1]), Point::from_xy(a[0], a[1] + a[3]));
+    if let Some(shader) = LinearGradient::new(from, to, vec![stop(0.0, alpha), stop(0.55, 0)], SpreadMode::Pad, Transform::identity()) {
+        pix.fill_path(&shape, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
 pub fn disc(pix: &mut Pixmap, x: f32, y: f32, r: f32, c: Rgba) {
     fill_path(pix, PathBuilder::from_circle(x, y, r), c);
 }

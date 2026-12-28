@@ -108,6 +108,8 @@ struct App {
     shared: Arc<Mutex<Shared>>,
     tx: Sender<Cmd>,
     files: Sender<jobs::Request>,
+    /// Files picked or dropped that wait for Start.
+    staged: Vec<PathBuf>,
     status: String,
 
     // the panel
@@ -925,8 +927,20 @@ impl App {
         self.refresh();
     }
 
-    fn transcribe(&mut self, paths: Vec<PathBuf>) {
+    /// Puts files on the Transcribe page's list; nothing runs until Start.
+    fn stage(&mut self, paths: Vec<PathBuf>) {
         for path in paths {
+            if path.is_file() && !self.staged.contains(&path) {
+                self.staged.push(path);
+            }
+        }
+        (self.tab, self.scroll) = (Tab::Files, 0.0);
+        self.show_page();
+    }
+
+    /// Queues the whole list, with the options as they are now.
+    fn start_files(&mut self) {
+        for path in std::mem::take(&mut self.staged) {
             self.shared.lock().unwrap().queue.push(path.clone());
             let style = dictagram::subs::Style::from_name(&self.cfg.subtitles);
             let have = crate::sys::languages();
@@ -936,8 +950,7 @@ impl App {
             let only = if only.is_empty() { self.cfg.active() } else { only };
             let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir)) });
         }
-        (self.tab, self.scroll) = (Tab::Files, 0.0);
-        self.show_page();
+        self.scroll = 0.0;
     }
 }
 
@@ -1051,7 +1064,7 @@ fn after(what: After) {
             let chosen = pick_files(owner, AUDIO, true);
             if !chosen.is_empty() {
                 with(|a| {
-                    a.transcribe(chosen);
+                    a.stage(chosen);
                     None
                 });
             }
@@ -1255,7 +1268,7 @@ fn main() {
         });
         let now = Instant::now();
         let mut app = App {
-            main, page, popup, painter: Painter::new(), cfg: Config::load(), shared, tx, files, status: String::new(),
+            main, page, popup, painter: Painter::new(), cfg: Config::load(), shared, tx, files, staged: Vec::new(), status: String::new(),
             mic: None, visible: false, finishing: false, utterance: 0, pending: HashMap::new(), target: null_mut(), since: now, spoken: Duration::ZERO,
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false,

@@ -18,6 +18,7 @@ pub enum Item { Win(u8),
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Github, DataFolder,
     Forget(usize), Export, Unqueue(usize), OutHere, OutPick,
+    Start, Unstage(usize), ClearStaged,
 }
 
 /// What `ARMED` holds while "reset" or "clear history" waits for its second click.
@@ -135,6 +136,8 @@ pub struct Model {
     pub tab: Tab,
     pub job: Option<Job>,
     pub queue: Vec<String>,
+    /// Chosen but not started yet.
+    pub staged: Vec<String>,
     pub subtitles: Style,
     pub file_langs: Vec<(&'static str, bool)>,
     pub formats: String,
@@ -662,7 +665,8 @@ impl Page<'_> {
     }
 
     /// Circles that spring open under the pointer to say their name.
-    fn sidebar(&mut self, tab: Tab, _pill: f32, open: [f32; 4]) {
+    /// The four pages as icons in one floating dock; a name shows only while the pointer is on its icon.
+    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 4]) {
         use crate::overlay::slab;
         let s = self.s;
         thread_local!(static LOGO: std::cell::RefCell<Option<Pixmap>> = const { std::cell::RefCell::new(None) });
@@ -673,19 +677,37 @@ impl Page<'_> {
             if let Some(l) = logo { self.pix.draw_pixmap(x, y, l.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None); }
         });
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
+        let (cx, top, step) = (40.0 * s, 78.0 * s, 54.0 * s);
+        let dock = [cx - 28.0 * s, top, 56.0 * s, 4.0 * step + 8.0 * s];
+        slab(&mut self.pix, dock, 28.0 * s, [13, 14, 19], true, s);
+        crate::canvas::toplight(&mut self.pix, dock, 28.0 * s, 20);
+        let first = top + 4.0 * s + step / 2.0;
+        // the raised blue disc slides from one page to the next
+        let (py, r) = (first + pill * step, 21.0 * s);
+        for (grow, alpha) in [(6.0, 12u8), (4.0, 18), (2.0, 28)] {
+            disc(&mut self.pix, cx, py + 2.0 * s, r + grow * s, [49, 169, 229, alpha]);
+        }
+        crate::canvas::face(&mut self.pix, [cx - r, py - r, 2.0 * r, 2.0 * r], r, s, 1.0);
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
-            let o = open[i].clamp(0.0, 1.2);
-            let (cx, cy) = (40.0 * s, (100.0 + 72.0 * i as f32) * s);
-            let r = (21.0 + 3.0 * o) * s;
-            let a = [cx - r, cy - r, 2.0 * r, 2.0 * r];
-            slab(&mut self.pix, a, r, [12, 12, 15], true, s);
+            let o = open[i].clamp(0.0, 1.0);
+            let cy = first + step * i as f32;
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
-            if on {
-                crate::canvas::face(&mut self.pix, a, r, s, 1.0);
+            if !on {
+                let a = [cx - 20.0 * s, cy - 20.0 * s, 40.0 * s, 40.0 * s];
+                slab(&mut self.pix, a, 20.0 * s, [27, 29, 38], true, s);
+                crate::canvas::toplight(&mut self.pix, a, 20.0 * s, 18);
+                if o > 0.01 {
+                    disc(&mut self.pix, cx, cy, 20.0 * s, [255, 255, 255, (28.0 * o) as u8]);
+                }
             }
-            self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { [200, 202, 210, 255] });
-            self.text(name, cx - 40.0 * s, cy + 27.0 * s, 80.0 * s, 10.5, if on { WHITE } else { [200, 202, 210, 255] }, true, Some(Align::Center));
-            self.hits.push(([0.0, cy - 26.0 * s, 80.0 * s, 70.0 * s], Item::Tab(t)));
+            self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { [176, 181, 196, 255] });
+            self.hits.push(([dock[0], cy - step / 2.0, dock[2], step], Item::Tab(t)));
+            if o > 0.35 {
+                let wide = (name.len() as f32 * 7.8 + 26.0) * s;
+                let tip = [dock[0] + dock[2] + (2.0 + 8.0 * o) * s, cy - 15.0 * s, wide, 30.0 * s];
+                slab(&mut self.pix, tip, 15.0 * s, [30, 32, 42], true, s);
+                self.text(name, tip[0], tip[1] + 5.0 * s, tip[2], 12.5, WHITE, true, Some(Align::Center));
+            }
         }
     }
 
@@ -767,7 +789,7 @@ impl Page<'_> {
         self.text(&title, x + 16.0 * s, y + 10.0 * s, w - 32.0 * s, 13.0, LINK, true, None);
         for (i, name) in queue.iter().take(shown).enumerate() {
             let at = y + (32.0 + 24.0 * i as f32) * s;
-            let name = self.fit(name, w - 64.0 * s, 12.5);
+            let name = self.fit(&format!("\u{200e}{name}"), w - 64.0 * s, 12.5);
             self.text(&name, x + 16.0 * s, at, w - 64.0 * s, 12.5, WHITE, false, None);
             let a = [x + w - 40.0 * s, at - 2.0 * s, 22.0 * s, 22.0 * s];
             let hot = self.hover == Some(Item::Unqueue(i));
@@ -778,6 +800,58 @@ impl Page<'_> {
             self.hits.push((a, Item::Unqueue(i)));
         }
         self.y += h + 10.0 * s;
+    }
+
+    /// The files that wait for Start: each can be taken off, and one button sends them all.
+    fn ready(&mut self, files: &[String], busy: bool) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        let row = 34.0 * s;
+        let h = 64.0 * s + row * files.len() as f32 + 8.0 * s;
+        let bottom = self.pix.height() as f32;
+        // a very long list is only as tall as the window where it is painted
+        let (top, end) = (y.max(-40.0 * s), (y + h).min(bottom + 40.0 * s));
+        if end > top {
+            self.card([x, top, w, end - top], 16.0);
+        }
+        let title = if files.len() == 1 { "1 file ready".to_string() } else { format!("{} files ready", files.len()) };
+        self.text(&title, x + 18.0 * s, y + 13.0 * s, 200.0 * s, 15.0, WHITE, true, None);
+        self.text("Not started yet", x + 18.0 * s, y + 35.0 * s, 200.0 * s, 12.0, GREY, false, None);
+        let bw = if busy { 128.0 } else { 104.0 } * s;
+        let go = [x + w - 16.0 * s - bw, y + 14.0 * s, bw, 36.0 * s];
+        for (grow, alpha) in [(5.0, 12u8), (3.0, 18), (1.5, 26)] {
+            let g = grow * s;
+            fill(&mut self.pix, [go[0] - g, go[1] - g + 2.0 * s, go[2] + 2.0 * g, go[3] + 2.0 * g], 18.0 * s + g, [49, 169, 229, alpha]);
+        }
+        crate::canvas::face(&mut self.pix, go, 18.0 * s, s, 1.0);
+        if self.hover == Some(Item::Start) {
+            fill(&mut self.pix, go, 18.0 * s, [255, 255, 255, 34]);
+        }
+        self.text(if busy { "Add to queue" } else { "Start" }, go[0], go[1] + 7.0 * s, go[2], 14.0, WHITE, true, Some(Align::Center));
+        self.hits.push((go, Item::Start));
+        let clear = [go[0] - 80.0 * s, go[1], 72.0 * s, 36.0 * s];
+        let hot = self.hover == Some(Item::ClearStaged);
+        if hot {
+            fill(&mut self.pix, clear, 18.0 * s, [255, 255, 255, 26]);
+        }
+        self.text("Clear", clear[0], clear[1] + 8.0 * s, clear[2], 13.0, if hot { WHITE } else { GREY }, true, Some(Align::Center));
+        self.hits.push((clear, Item::ClearStaged));
+        for (i, name) in files.iter().enumerate() {
+            let at = y + 64.0 * s + row * i as f32;
+            if at + row < 0.0 || at > bottom {
+                continue;
+            }
+            fill(&mut self.pix, [x + 18.0 * s, at, w - 36.0 * s, s], 0.0, EDGE);
+            let name = self.fit(&format!("\u{200e}{name}"), w - 76.0 * s, 13.0);
+            self.text(&name, x + 18.0 * s, at + 8.0 * s, w - 76.0 * s, 13.0, WHITE, false, None);
+            let a = [x + w - 42.0 * s, at + 5.0 * s, 24.0 * s, 24.0 * s];
+            let hot = self.hover == Some(Item::Unstage(i));
+            if hot {
+                disc(&mut self.pix, a[0] + 12.0 * s, a[1] + 12.0 * s, 12.0 * s, [229, 78, 70, 200]);
+            }
+            self.p.glyph(&mut self.pix, '\u{E8BB}', a[0] + 12.0 * s, a[1] + 12.0 * s, 8.0 * s, if hot { WHITE } else { GREY });
+            self.hits.push((a, Item::Unstage(i)));
+        }
+        self.y += h + 12.0 * s;
     }
 
     /// The subtitles with their times. Only the rows in view are laid out, so a film stays smooth.
@@ -804,7 +878,7 @@ impl Page<'_> {
         self.y += h + 8.0 * s;
     }
 
-    fn files(&mut self, job: &Option<Job>, style: Style, queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str, folder: &str) {
+    fn files(&mut self, job: &Option<Job>, style: Style, staged: &[String], queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str, folder: &str) {
         let (s, x, w) = (self.s, self.x, self.w);
         let y = self.y;
         self.card([x, y, w, 96.0 * s], 18.0);
@@ -813,18 +887,21 @@ impl Page<'_> {
             fill(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, 22]);
         }
         outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, if over { 200 } else { 80 }], 1.3 * s);
-        self.text("Drop videos or audio here, or click to choose", x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
-        self.text(if out_dir.is_empty() { "Subtitles are saved next to each file" } else { "Subtitles are saved in your folder" }, x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
+        self.text(if staged.is_empty() { "Drop videos or audio here, or click to choose" } else { "Drop or click to add more files" }, x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
+        self.text("Add files from any folder, then press Start", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
         self.hits.push(([x, y, w, 96.0 * s], Item::File));
         self.y += 108.0 * s;
+        if !staged.is_empty() {
+            self.ready(staged, !queue.is_empty() || job.as_ref().is_some_and(|j| matches!(j.state, JobState::Running | JobState::Waiting)));
+        }
         if let Some(j) = job {
             self.job_card(j);
         }
         if !queue.is_empty() {
             self.waiting(queue);
         }
-        if job.is_some() || !queue.is_empty() {
-            self.title("Options for the next file");
+        if !staged.is_empty() || job.is_some() || !queue.is_empty() {
+            self.title(if staged.is_empty() { "Options for the next files" } else { "Options, used when you press Start" });
         }
         let name = dictagram::asr::language_name;
         let picked: Vec<&str> = langs.iter().filter(|l| l.1).map(|l| l.0).collect();
@@ -872,7 +949,7 @@ impl Page<'_> {
         };
         self.card([x, y, w, 118.0 * s], 16.0);
         let name = j.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let name = self.fit(&name, w - 32.0 * s, 14.5);
+        let name = self.fit(&format!("\u{200e}{name}"), w - 32.0 * s, 14.5);
         self.text(&name, x + 16.0 * s, y + 12.0 * s, w - 32.0 * s, 14.5, WHITE, true, None);
         let status = self.fit(&status, w - 32.0 * s, 12.5);
         self.text(&status, x + 16.0 * s, y + 36.0 * s, w - 32.0 * s, 12.5, c, false, None);
@@ -1043,7 +1120,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Settings and history", "Kept in your user folder", Right::Value("Open".into()), Item::DataFolder),
             ]);
         }
-        Tab::Files => g.files(&m.job, m.subtitles, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder),
+        Tab::Files => g.files(&m.job, m.subtitles, &m.staged, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder),
         Tab::Languages | Tab::Models => {
             g.languages(m);
             if m.query.is_empty() {

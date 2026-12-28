@@ -154,6 +154,7 @@ impl App {
             tab: self.tab,
             job,
             queue,
+            staged: self.staged.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect(),
             subtitles: dictagram::subs::Style::from_name(&self.cfg.subtitles),
             file_langs: if self.tab != Tab::Files { Vec::new() } else {
                 let have = sys::languages();
@@ -358,6 +359,13 @@ impl App {
                     s.queue.remove(i);
                 }
             }
+            Item::Start => self.start_files(),
+            Item::Unstage(i) => {
+                if i < self.staged.len() {
+                    self.staged.remove(i);
+                }
+            }
+            Item::ClearStaged => self.staged.clear(),
             Item::OutHere => self.cfg.out_dir.clear(),
             Item::OutPick => return Some(After::ChooseOut),
             Item::Tab(t) => {
@@ -647,7 +655,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 .collect();
             unsafe { DragFinish(drop) };
             with(|a| {
-                a.transcribe(paths);
+                a.stage(paths);
                 None
             })
         }
