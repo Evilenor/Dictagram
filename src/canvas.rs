@@ -83,9 +83,16 @@ pub fn polygon(pix: &mut Pixmap, points: &[(f32, f32)], c: Rgba) {
     fill_path(pix, p.finish(), c);
 }
 
+/// What a laid-out line depends on: text, size, width, colour, bold, alignment.
+type Line = (String, u32, u32, Rgba, bool, u8);
+
 pub struct Painter {
     fonts: FontSystem,
     cache: SwashCache,
+    /// Lines already laid out. The settings window asks for the same ones every frame.
+    laid: std::collections::HashMap<Line, Block>,
+    /// What `fit` has already cut to size.
+    cut: std::collections::HashMap<(String, u32, u32), String>,
 }
 
 pub struct Block {
@@ -99,7 +106,7 @@ impl Painter {
         let mut fonts = FontSystem::new();
         fonts.db_mut().load_font_data(include_bytes!("../assets/telegram/Roboto-Regular.ttf").to_vec());
         fonts.db_mut().load_font_data(include_bytes!("../assets/telegram/rmedium.ttf").to_vec());
-        Painter { fonts, cache: SwashCache::new() }
+        Painter { fonts, cache: SwashCache::new(), laid: Default::default(), cut: Default::default() }
     }
 
     /// Lays out runs of (text, colour), wrapped at `width`.
@@ -119,15 +126,46 @@ impl Painter {
 
     /// One symbol from Windows' own icon font, centred on (cx, cy).
     pub fn glyph(&mut self, pix: &mut Pixmap, g: char, cx: f32, cy: f32, size: f32, c: Rgba) {
-        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, (size * 1.5).round()));
-        buffer.set_size(Some(size * 2.0), None);
-        let family = if std::path::Path::new("C:\\Windows\\Fonts\\SegoeIcons.ttf").exists() { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" };
-        let a = Attrs::new().family(Family::Name(family)).color(Color::rgba(c[0], c[1], c[2], c[3]));
-        buffer.set_rich_text([(g.to_string().as_str(), a.clone())], &a, Shaping::Advanced, Some(Align::Center));
-        buffer.shape_until_scroll(&mut self.fonts, false);
-        let mut block = Block { buffer, width: size * 2.0, height: size * 1.5 };
+        static FLUENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let fluent = *FLUENT.get_or_init(|| std::path::Path::new("C:\\Windows\\Fonts\\SegoeIcons.ttf").exists());
+        let key: Line = (g.to_string(), size.to_bits(), 0, c, false, u8::MAX);
+        let mut block = self.laid.remove(&key).unwrap_or_else(|| {
+            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, (size * 1.5).round()));
+            buffer.set_size(Some(size * 2.0), None);
+            let family = if fluent { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" };
+            let a = Attrs::new().family(Family::Name(family)).color(Color::rgba(c[0], c[1], c[2], c[3]));
+            buffer.set_rich_text([(key.0.as_str(), a.clone())], &a, Shaping::Advanced, Some(Align::Center));
+            buffer.shape_until_scroll(&mut self.fonts, false);
+            Block { buffer, width: size * 2.0, height: size * 1.5 }
+        });
         let bottom = pix.height() as f32;
         self.put(pix, &mut block, cx - size, cy - (size * 1.5).round() / 2.0, 0.0, bottom);
+        self.keep(key, block);
+    }
+
+    fn keep(&mut self, key: Line, block: Block) {
+        if self.laid.len() >= 500 {
+            self.laid.clear(); // text that has since changed or scrolled away
+        }
+        self.laid.insert(key, block);
+    }
+
+    /// `t` cut to a single line of this width, ending in an ellipsis if it had to be.
+    pub fn fit(&mut self, t: &str, width: f32, size: f32) -> String {
+        let key = (t.to_string(), width.to_bits(), size.to_bits());
+        if let Some(known) = self.cut.get(&key) {
+            return known.clone();
+        }
+        let (mut keep, mut out) = (t.chars().count(), t.to_string());
+        while keep > 4 && self.rich(&[(out.clone(), [255; 4])], size, width, false, None).height > size * 1.9 {
+            keep = keep * 9 / 10;
+            out = format!("{}\u{2026}", t.chars().take(keep).collect::<String>().trim_end());
+        }
+        if self.cut.len() >= 500 {
+            self.cut.clear();
+        }
+        self.cut.insert(key, out.clone());
+        out
     }
 
     /// Like `rich`, with its own line height; each run's index rides along on its glyphs for `put_fx`.
@@ -220,10 +258,16 @@ impl Painter {
     /// One block of text in one colour; returns its width and height.
     #[allow(clippy::too_many_arguments)]
     pub fn text(&mut self, pix: &mut Pixmap, text: &str, x: f32, y: f32, width: f32, size: f32, c: Rgba, bold: bool, align: Option<Align>) -> (f32, f32) {
-        let mut b = self.rich(&[(text.to_string(), c)], size, width, bold, align);
+        let key: Line = (text.to_string(), size.to_bits(), width.to_bits(), c, bold, align.map_or(0, |a| a as u8 + 1));
+        let mut b = match self.laid.remove(&key) {
+            Some(b) => b,
+            None => self.rich(&[(text.to_string(), c)], size, width, bold, align),
+        };
         let bottom = pix.height() as f32;
         self.put(pix, &mut b, x, y, 0.0, bottom);
-        (b.width, b.height)
+        let measured = (b.width, b.height);
+        self.keep(key, b);
+        measured
     }
 }
 
@@ -235,12 +279,6 @@ fn bitmap_info(w: i32, h: i32) -> BITMAPINFO {
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info
-}
-
-fn bgra(pix: &Pixmap) -> Vec<u8> {
-    let mut v = pix.data().to_vec();
-    v.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-    v
 }
 
 /// An outline whose colour runs across the shape along `angle` (radians).
@@ -261,7 +299,6 @@ pub fn sheen(pix: &mut Pixmap, a: Area, r: f32, from: Rgba, to: Rgba, angle: f32
 /// Shows the picture, with its transparency, as the whole of a layered window at (x, y).
 pub fn present(hwnd: HWND, pix: &Pixmap, x: i32, y: i32, alpha: u8) {
     let (w, h) = (pix.width() as i32, pix.height() as i32);
-    let data = bgra(pix);
     unsafe {
         let screen = GetDC(std::ptr::null_mut());
         let dc = CreateCompatibleDC(screen);
@@ -269,7 +306,10 @@ pub fn present(hwnd: HWND, pix: &Pixmap, x: i32, y: i32, alpha: u8) {
         let mut bits = std::ptr::null_mut();
         let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
         if !bitmap.is_null() && !bits.is_null() {
-            std::ptr::copy_nonoverlapping(data.as_ptr(), bits.cast::<u8>(), data.len());
+            let out = std::slice::from_raw_parts_mut(bits.cast::<u8>(), pix.data().len());
+            for (to, from) in out.chunks_exact_mut(4).zip(pix.data().chunks_exact(4)) {
+                to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
+            }
             let old = SelectObject(dc, bitmap as _);
             let (at, size, zero) = (POINT { x, y }, SIZE { cx: w, cy: h }, POINT { x: 0, y: 0 });
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8 };

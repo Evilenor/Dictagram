@@ -42,11 +42,15 @@ pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
     }
 }
 
+pub(crate) type Listing = (Vec<Lang>, Vec<settings::Pack>, String);
+
 impl App {
     /// Every language the recogniser has, as the Languages page lists them.
     fn languages(&self) -> Vec<Lang> {
         let dir = models_dir();
         let keys = sys::keyboard_languages();
+        // one look at the disk for each pack, not one for each language against every pack
+        let here: Vec<&str> = download::PACKS.iter().filter(|p| dir.join(p.0).exists()).map(|p| p.0.trim_end_matches(".tzf")).collect();
         let mut list = Vec::new();
         for (pack, &(file, size, _)) in download::PACKS.iter().enumerate() {
             let codes: Vec<&'static str> = file.trim_end_matches(".tzf").split('-').collect();
@@ -67,7 +71,7 @@ impl App {
                         1 | 2 => others.join(" and "),
                         n => format!("{n} others"),
                     },
-                    state: if download::PACKS.iter().any(|p| p.0.trim_end_matches(".tzf").split('-').any(|c| c == code) && dir.join(p.0).exists()) { State::Installed } else { self.state_of(&dir, file) },
+                    state: if here.iter().any(|p| p.split('-').any(|c| c == code)) { State::Installed } else { self.state_of(&dir, file) },
                     suggested: code == "en" || keys.contains(&code),
                     selected: self.cfg.lang == code,
                 });
@@ -124,7 +128,22 @@ impl App {
         format!("Models use {} MB  \u{b7}  {:.1} GB free on this drive", used / 1_000_000, free as f64 / 1e9)
     }
 
+    /// The Languages page's lists. Reading them takes the disk, so the frames of an animation
+    /// share one reading; `refresh` throws it away whenever something has changed.
+    fn listing(&self) -> Listing {
+        let mut kept = self.listed.borrow_mut();
+        match kept.as_ref() {
+            Some((read, listing)) if read.elapsed() < Duration::from_millis(400) => listing.clone(),
+            _ => {
+                let listing = (self.languages(), self.packs(), self.space());
+                *kept = Some((Instant::now(), listing.clone()));
+                listing
+            }
+        }
+    }
+
     fn model(&self) -> settings::Model {
+        let (languages, packs, space) = if matches!(self.tab, Tab::Languages | Tab::Models) { self.listing() } else { Listing::default() };
         // one lock, released here: a second `lock()` inside the struct below would wait on the first forever
         let (job, queue) = {
             let s = self.shared.lock().unwrap();
@@ -143,19 +162,26 @@ impl App {
                 codes.into_iter().map(|c| (c, self.cfg.file_langs.split(',').any(|o| o == c))).collect()
             },
             formats: self.cfg.formats.clone(),
-            shortcut: if self.capturing { "Press keys\u{2026}".into() } else { format!("Right Ctrl / {}", self.cfg.shortcut_name()) },
+            shortcut: if self.capturing { "Press keys\u{2026}".into() } else { self.cfg.shortcut_name() },
+            talk: self.cfg.talk_key.clone(),
+            panel: self.cfg.panel.clone(),
+            sounds: self.cfg.sounds,
+            no_period: self.cfg.no_period,
+            latin_digits: self.cfg.latin_digits,
+            keep_ready: self.cfg.keep_ready,
+            out_dir: self.cfg.out_dir.clone(),
             language: if self.cfg.lang.is_empty() { "Automatic".into() } else { language_name(&self.cfg.lang).to_string() },
             mixed: self.cfg.mixed,
             paragraphs: self.cfg.paragraphs,
             paste: self.cfg.paste,
             enter: self.cfg.enter,
             autostart: self.cfg.autostart && !sys::autostart_blocked(),
-            languages: if self.tab == Tab::Languages { self.languages() } else { Vec::new() },
+            languages,
             mic: if self.cfg.mic.is_empty() { "Windows default".into() } else { self.cfg.mic.clone() },
             silence: crate::silence_name(self.cfg.auto_stop),
-            packs: if matches!(self.tab, Tab::Languages | Tab::Models) { self.packs() } else { Vec::new() },
+            packs,
             folder: models_dir().display().to_string(),
-            space: if matches!(self.tab, Tab::Languages | Tab::Models) { self.space() } else { String::new() },
+            space,
             keep_history: self.cfg.history,
             history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone())).collect() } else { Vec::new() },
             query: self.query.clone(),
@@ -163,7 +189,7 @@ impl App {
             hover: self.page_hover,
             flip: self.flip.map(|(i, t)| (i, (t.elapsed().as_secs_f32() / 0.18).min(1.0))),
             // seconds since the tab opened: the cards rise and the header dots move by it, then rest
-            entered: self.entered.elapsed().as_secs_f32().min(4.0),
+            entered: self.entered.elapsed().as_secs_f32().min(2.4),
         }
     }
 
@@ -216,7 +242,7 @@ impl App {
             unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(self.page, 0) };
             return;
         }
-        if self.tab != Tab::Languages || self.capturing {
+        if !matches!(self.tab, Tab::Languages | Tab::History) || self.capturing {
             return;
         }
         match code {
@@ -240,6 +266,14 @@ impl App {
             Item::Paste => self.cfg.paste = !self.cfg.paste,
             Item::Enter => self.cfg.enter = !self.cfg.enter,
             Item::KeepHistory => self.cfg.history = !self.cfg.history,
+            Item::Sounds => {
+                self.cfg.sounds = !self.cfg.sounds;
+                if self.cfg.sounds {
+                    sys::tick(true); // let it be heard
+                }
+            }
+            Item::NoPeriod => self.cfg.no_period = !self.cfg.no_period,
+            Item::Digits => self.cfg.latin_digits = !self.cfg.latin_digits,
             Item::Autostart => {
                 self.cfg.autostart = !(self.cfg.autostart && !sys::autostart_blocked());
                 sys::set_autostart(self.cfg.autostart);
@@ -276,7 +310,45 @@ impl App {
                 };
                 self.open_menu(menu, at.x, at.y);
             }
-            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory => self.toggle(item),
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Digits => self.toggle(item),
+            Item::TalkKey(name) => {
+                self.cfg.talk_key = name.into();
+                sys::set_talk_key(name);
+            }
+            Item::PanelSize(name) => self.cfg.panel = name.into(),
+            Item::KeepReady(seconds) => {
+                self.cfg.keep_ready = seconds;
+                crate::worker::KEEP_READY.store(seconds, Ordering::SeqCst);
+                let _ = self.tx.send(crate::worker::Cmd::Wake);
+            }
+            Item::Reset => {
+                if confirmed(settings::ARM_RESET) {
+                    if self.cfg.autostart {
+                        sys::set_autostart(false);
+                    }
+                    self.cfg = sys::Config::new();
+                    self.register();
+                    let _ = self.tx.send(crate::worker::Cmd::Wake);
+                    self.status = "All settings are back to how they were installed.".into();
+                }
+            }
+            Item::Github => open(std::path::Path::new("https://github.com/Evilenor/Dictagram")),
+            Item::DataFolder => open(&sys::data_dir()),
+            Item::Forget(i) => {
+                if i < self.history.len() {
+                    self.history.remove(self.history.len() - 1 - i);
+                    history::save(&self.history);
+                }
+            }
+            Item::Export => return Some(After::ExportHistory),
+            Item::Unqueue(i) => {
+                let mut s = self.shared.lock().unwrap();
+                if i < s.queue.len() {
+                    s.queue.remove(i);
+                }
+            }
+            Item::OutHere => self.cfg.out_dir.clear(),
+            Item::OutPick => return Some(After::ChooseOut),
             Item::Tab(t) => {
                 (self.tab, self.scroll, self.entered) = (t, 0.0, Instant::now());
                 self.query.clear();
@@ -320,7 +392,7 @@ impl App {
                 }
             }
             Item::Folder => {
-                let dir = self.shared.lock().unwrap().job.as_ref().and_then(|j| j.path.parent().map(|p| wide(&p.to_string_lossy())));
+                let dir = self.shared.lock().unwrap().job.as_ref().map(|j| wide(&j.folder.to_string_lossy()));
                 if let Some(d) = dir {
                     unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), d.as_ptr(), null(), null(), SW_SHOWNORMAL) };
                 }
@@ -361,8 +433,10 @@ impl App {
                 }
             }
             Item::ClearHistory => {
-                self.history.clear();
-                history::save(&self.history);
+                if confirmed(settings::ARM_CLEAR) {
+                    self.history.clear();
+                    history::save(&self.history);
+                }
             }
             Item::Remove(i) if settings::ARMED.compare_exchange(i, usize::MAX, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err() => settings::ARMED.store(i, std::sync::atomic::Ordering::Relaxed),
             Item::Remove(i) => {
@@ -576,4 +650,14 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         after(n);
     }
     0
+}
+
+/// The first click on something that cannot be undone arms it; the second does it.
+fn confirmed(code: usize) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if settings::ARMED.compare_exchange(code, usize::MAX, Relaxed, Relaxed).is_ok() {
+        return true;
+    }
+    settings::ARMED.store(code, Relaxed);
+    false
 }

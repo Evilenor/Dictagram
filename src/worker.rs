@@ -9,6 +9,8 @@ use dictagram::asr::{Dictation, Engine, Kind, RATE, join};
 use dictagram::models_dir;
 
 pub enum Cmd {
+    /// Nothing to do: only to look at the idle time again.
+    Wake,
     Start { id: u64, forced: Option<String>, mixed: bool, paragraphs: bool, words: (Vec<String>, dictagram::asr::Rules), langs: Vec<String> },
     Audio(Vec<f32>),
     Stop(u64),
@@ -39,8 +41,8 @@ pub struct Shared {
 /// The dictation the user closed last: what is still queued for it is thrown away unheard.
 pub static CANCELLED: AtomicU64 = AtomicU64::new(0);
 
-/// Unused this long, the models leave memory.
-const IDLE: std::time::Duration = std::time::Duration::from_secs(30);
+/// Seconds the models stay in memory when unused (0: for good), as chosen in Settings.
+pub static KEEP_READY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(30);
 
 pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> Sender<Cmd> {
     let (tx, rx) = channel();
@@ -74,8 +76,9 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
     loop {
         let next = waiting.take().or_else(|| {
             // nothing to say for a while: give the model memory back
-            if engine.is_some() && dictation.is_none() {
-                match rx.recv_timeout(IDLE) {
+            let keep = KEEP_READY.load(SeqCst);
+            if engine.is_some() && dictation.is_none() && keep > 0 {
+                match rx.recv_timeout(std::time::Duration::from_secs(keep.into())) {
                     Ok(c) => return Some(c),
                     Err(RecvTimeoutError::Timeout) => {
                         engine = None;
@@ -90,6 +93,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
         // a fault inside the recognizer must not leave a button that does nothing from then on
         let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
             match cmd {
+                Cmd::Wake => {}
                 Cmd::Start { id, forced, mixed, paragraphs, words, langs } => {
                     current = id;
                     dictation = None;

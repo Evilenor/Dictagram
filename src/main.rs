@@ -83,6 +83,8 @@ enum After {
     OpenFile,
     Import,
     ChooseFolder,
+    ChooseOut,
+    ExportHistory,
 }
 
 /// Which list the floating menu shows.
@@ -161,6 +163,8 @@ struct App {
     tab: Tab,
     scroll: f32,
     full: f32,
+    /// The Languages page's last reading of the disk.
+    listed: std::cell::RefCell<Option<(Instant, page::Listing)>>,
     capturing: bool,
     page_hits: Vec<(Area, Item)>,
     page_hover: Option<Item>,
@@ -204,7 +208,9 @@ impl App {
     }
 
     fn register(&mut self) {
+        sys::set_talk_key(&self.cfg.talk_key);
         sys::hook_right_ctrl(self.main, WM_CTRL as i32);
+        worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
         unsafe {
             UnregisterHotKey(self.main, TOGGLE);
             if RegisterHotKey(self.main, TOGGLE, self.cfg.mods | MOD_NOREPEAT, self.cfg.vk) == 0 {
@@ -215,6 +221,7 @@ impl App {
 
     /// One repaint of the settings window, after any mouse or key that is waiting.
     fn refresh(&self) {
+        self.listed.borrow_mut().take();
         if !PAGE_DUE.swap(true, Ordering::SeqCst) {
             unsafe { SetTimer(self.page, 7, 1, None) };
         }
@@ -239,7 +246,12 @@ impl App {
         self.message.clear();
         self.heard_at = (Instant::now(), 0);
         match audio::start(self.tx.clone(), &self.cfg.mic) {
-            Ok(m) => self.mic = Some(m),
+            Ok(m) => {
+                self.mic = Some(m);
+                if self.cfg.sounds {
+                    sys::tick(true);
+                }
+            }
             Err(e) => self.message = e,
         }
         (self.visible, self.finishing, self.since, self.spoken) = (true, false, Instant::now(), Duration::ZERO);
@@ -258,7 +270,7 @@ impl App {
                 let mut info: MONITORINFO = std::mem::zeroed();
                 info.cbSize = size_of::<MONITORINFO>() as u32;
                 GetMonitorInfoW(monitor, &mut info);
-                self.ps = scale_of(monitor);
+                self.ps = scale_of(monitor) * self.cfg.panel_scale();
                 self.centre = (info.rcWork.left + info.rcWork.right) / 2;
                 self.bottom = info.rcWork.bottom - (24.0 * self.ps) as i32;
                 // take the picture of what is behind before the panel covers it
@@ -349,9 +361,10 @@ impl App {
         self.since = Instant::now();
                 self.finishing = true;
         self.pending.insert(self.utterance, self.target);
+        let sounds = self.cfg.sounds && self.mic.is_some();
         let (mic, tx, id) = (self.mic.take(), self.tx.clone(), self.utterance);
         // off the UI thread: the microphone hears the last syllable before it closes
-        std::thread::spawn(move || { let _tail = TAIL.lock(); drop(mic); let _ = tx.send(Cmd::Stop(id)); });
+        std::thread::spawn(move || { let _tail = TAIL.lock(); drop(mic); if sounds { sys::tick(false); } let _ = tx.send(Cmd::Stop(id)); });
         self.paint();
     }
 
@@ -476,6 +489,11 @@ impl App {
 
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
     fn deliver(&mut self, target: HWND, text: &str) {
+        let tidied = dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits);
+        let text = tidied.as_str();
+        if text.is_empty() {
+            return;
+        }
         if self.cfg.history {
             history::add(&mut self.history, text);
         }
@@ -568,7 +586,11 @@ impl App {
         }
         let tray = matches!(kind, Menu::Tray);
         if tray {
-            list.extend([popup::entry(1, "Start dictation", false), popup::entry(2, "Transcribe audio file\u{2026}", false), popup::separator()]);
+            list.extend([popup::entry(1, "Start dictation", false), popup::entry(2, "Transcribe audio file\u{2026}", false)]);
+            if !self.history.is_empty() {
+                list.push(popup::entry(6, "Copy last dictation", false));
+            }
+            list.push(popup::separator());
         }
         list.push(popup::entry(100, "Auto-Detect", self.cfg.lang.is_empty()));
         for (i, code) in sys::languages().iter().enumerate() {
@@ -678,6 +700,11 @@ impl App {
                 }
                 self.show_page();
             }
+            6 => {
+                if let Some(e) = self.history.last() {
+                    sys::deliver(self.main, &e.text, false, false);
+                }
+            }
             100 => self.set_language(String::new()),
             200..300 => {
                 self.cfg.mic = if id == 200 { String::new() } else { audio::devices().get(id as usize - 201).cloned().unwrap_or_default() };
@@ -762,7 +789,7 @@ impl App {
             let only: Vec<String> = self.cfg.file_langs.split(',').filter(|c| have.iter().any(|h| h == c)).map(String::from).collect();
             // one chosen language is a lock: nothing else is written
             let forced = (only.len() == 1).then(|| only[0].clone());
-            let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone() });
+            let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir)) });
         }
         (self.tab, self.scroll) = (Tab::Files, 0.0);
         self.show_page();
@@ -794,6 +821,28 @@ fn add_tray(hwnd: HWND) {
 
 const AUDIO: &str = "Video and audio\0*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.mpg;*.mpeg;*.3gp;*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus\0All files\0*.*\0";
 const MODELS: &str = "Model files\0*.gz;*.tzf\0All files\0*.*\0";
+
+/// Asks where to write a text file.
+fn save_as(owner: HWND, name: &str) -> Option<PathBuf> {
+    let (filter, extension) = (wide("Text file\0*.txt\0"), wide("txt"));
+    let mut buf = vec![0u16; 1024];
+    for (to, from) in buf.iter_mut().zip(name.encode_utf16()) {
+        *to = from;
+    }
+    let mut o: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    o.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+    o.hwndOwner = owner;
+    o.lpstrFilter = filter.as_ptr();
+    o.lpstrDefExt = extension.as_ptr();
+    o.lpstrFile = buf.as_mut_ptr();
+    o.nMaxFile = buf.len() as u32;
+    o.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
+    if unsafe { GetSaveFileNameW(&mut o) } == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    Some(String::from_utf16_lossy(&buf[..end]).into())
+}
 
 fn pick_file(owner: HWND, filter: &str) -> Option<PathBuf> {
     pick_files(owner, filter, false).into_iter().next()
@@ -832,6 +881,27 @@ fn after(what: After) {
         None
     });
     match what {
+        After::ChooseOut => {
+            let Some(dir) = folders::choose(owner, "Where should subtitles be saved?") else { return };
+            with(|a| {
+                a.cfg.out_dir = dir.display().to_string();
+                a.cfg.save();
+                a.refresh();
+                None
+            });
+        }
+        After::ExportHistory => {
+            let Some(path) = save_as(owner, "Dictagram history.txt") else { return };
+            with(|a| {
+                let text: String = a.history.iter().map(|e| format!("[{}] {}\r\n\r\n", e.when, e.text.replace('\n', "\r\n"))).collect();
+                a.status = match std::fs::write(&path, text) {
+                    Ok(()) => format!("Saved to {}", path.display()),
+                    Err(e) => format!("Could not save: {e}"),
+                };
+                a.refresh();
+                None
+            });
+        }
         After::OpenFile => {
             let chosen = pick_files(owner, AUDIO, true);
             if !chosen.is_empty() {
@@ -867,7 +937,7 @@ fn after(what: After) {
             if busy {
                 return;
             }
-            let Some(to) = folders::choose(owner) else { return };
+            let Some(to) = folders::choose(owner, "Where should Dictagram keep its models?") else { return };
             with(|a| {
                 a.status = "Moving the models\u{2026}".into();
                 a.refresh();
@@ -1046,7 +1116,7 @@ fn main() {
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false,
             menu: Vec::new(), menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
-            query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
+            listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
         };
         app.register();
         if sys::installed().is_empty() {

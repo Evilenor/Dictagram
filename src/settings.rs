@@ -16,8 +16,15 @@ pub enum Item { Win(u8),
     File, FileLang(&'static str), Format(&'static str), Stop, Copy, Folder, Close, Auto, Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
+    TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Github, DataFolder,
+    Forget(usize), Export, Unqueue(usize), OutHere, OutPick,
 }
 
+/// What `ARMED` holds while "reset" or "clear history" waits for its second click.
+pub const ARM_RESET: usize = usize::MAX - 1;
+pub const ARM_CLEAR: usize = usize::MAX - 2;
+
+#[derive(Clone)]
 pub enum State {
     Missing,
     /// Half downloaded and not running: bytes kept.
@@ -96,6 +103,7 @@ fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
     out
 }
 
+#[derive(Clone)]
 pub struct Pack {
     pub pack: usize,
     pub file: &'static str,
@@ -104,6 +112,7 @@ pub struct Pack {
     pub state: State,
 }
 
+#[derive(Clone)]
 pub struct Lang {
     pub code: &'static str,
     pub pack: usize,
@@ -126,6 +135,13 @@ pub struct Model {
     pub file_langs: Vec<(&'static str, bool)>,
     pub formats: String,
     pub shortcut: String,
+    pub talk: String,
+    pub panel: String,
+    pub sounds: bool,
+    pub no_period: bool,
+    pub latin_digits: bool,
+    pub keep_ready: u32,
+    pub out_dir: String,
     pub language: String,
     pub mixed: bool,
     pub paragraphs: bool,
@@ -208,7 +224,7 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin }
+enum Icon { Mic, Page, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save }
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
@@ -216,7 +232,9 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::Paragraphs => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::Autostart => Icon::Power,
-        Item::ModelsOpen | Item::ModelsMove => Icon::Folder, Item::Import => Icon::Box,
+        Item::ModelsOpen | Item::ModelsMove | Item::DataFolder => Icon::Folder, Item::Import => Icon::Box,
+        Item::Sounds => Icon::Sound, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
+        Item::Reset => Icon::Reset, Item::Github => Icon::Link, Item::Export => Icon::Save,
         _ => return None,
     })
 }
@@ -251,12 +269,7 @@ impl Page<'_> {
 
     /// `t` cut to a single line of this width.
     fn fit(&mut self, t: &str, width: f32, size: f32) -> String {
-        let (px, mut keep, mut out) = (size * self.s, t.chars().count(), t.to_string());
-        while keep > 4 && self.p.rich(&[(out.clone(), WHITE)], px, width, false, None).height > px * 1.9 {
-            keep = keep * 9 / 10;
-            out = format!("{}\u{2026}", t.chars().take(keep).collect::<String>().trim_end());
-        }
-        out
+        self.p.fit(t, width, size * self.s)
     }
 
     fn card(&mut self, a: Area, r: f32) {
@@ -268,6 +281,7 @@ impl Page<'_> {
             Icon::Mic => '\u{E720}', Icon::Page => '\u{E8A5}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
+            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}',
         };
         let s = self.s;
         self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
@@ -300,12 +314,13 @@ impl Page<'_> {
         thread_local!(static KEPT: std::cell::RefCell<Kept> = Default::default());
         let (s, wide, high) = (self.s, self.w.round(), (108.0 * self.s).round());
         let pad = (28.0 * s).ceil() + 1.0; // as far as the light reaches
-        let wanted = (wide as u32, s.to_bits(), self.entered.min(4.0).to_bits(), keys.to_string());
+        let moment = (self.entered.min(2.4) * 30.0).floor() / 30.0;
+        let wanted = (wide as u32, s.to_bits(), moment.to_bits(), keys.to_string());
         KEPT.with_borrow_mut(|kept| {
             if kept.as_ref().is_none_or(|k| k.0 != wanted) {
                 let empty = Pixmap::new((wide + 2.0 * pad) as u32, (high + 2.0 * pad) as u32).expect("header size");
                 let page = std::mem::replace(&mut self.pix, empty);
-                self.paint_hero(keys, [pad, pad, wide, high]);
+                self.paint_hero(keys, [pad, pad, wide, high], moment);
                 *kept = Some((wanted, std::mem::replace(&mut self.pix, page)));
             }
             let picture = &kept.as_ref().expect("just made").1;
@@ -314,18 +329,17 @@ impl Page<'_> {
         self.y += 134.0 * s;
     }
 
-    fn paint_hero(&mut self, keys: &str, a: Area) {
+    fn paint_hero(&mut self, says: &str, a: Area, moment: f32) {
         let (s, [x, y, w, _]) = (self.s, a);
         crate::overlay::slab(&mut self.pix, a, 24.0 * s, [12, 12, 15], true, s);
-        crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7 + self.entered.min(4.0), 0.45, false);
-        let key = keys.split('/').next().unwrap_or(keys).trim();
-        self.text(&format!("Hold {key} and speak"), x, y + 18.0 * s, w, 17.0, WHITE, true, Some(Align::Center));
+        crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7 + moment, 0.45, false);
+        self.text(says, x, y + 18.0 * s, w, 17.0, WHITE, true, Some(Align::Center));
         // one path for each colour: hundreds of separate discs cost more than the rest of the page
         let mut unlit = tiny_skia::PathBuilder::new();
         for i in 0..54 {
             let mut column = tiny_skia::PathBuilder::new();
             let n = i as f32 / 53.0;
-            let heard = (i as f32 * 0.55 + self.entered.min(4.0) * 4.0).sin().abs() * (n * std::f32::consts::PI).sin();
+            let heard = (i as f32 * 0.55 + moment * 4.0).sin().abs() * (n * std::f32::consts::PI).sin();
             let mix = |a: f32, b: f32| (a + (b - a) * n) as u8;
             for j in -4i32..=4 {
                 let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
@@ -337,21 +351,24 @@ impl Page<'_> {
         crate::canvas::fill_path(&mut self.pix, unlit.finish(), [255, 255, 255, 14]);
     }
 
+    fn heading(&mut self) {
+        let Some(t) = self.pending.take() else { return };
+        let s = self.s;
+        let a = [self.x, self.y + 4.0 * s, (t.chars().count() as f32 * 7.0 + 22.0) * s, 22.0 * s];
+        crate::overlay::slab(&mut self.pix, a, 11.0 * s, [12, 12, 15], false, s);
+        self.text(&t, a[0], a[1] + 2.0 * s, a[2], 12.0, LINK, true, Some(Align::Center));
+        self.y += 34.0 * s;
+    }
+
     fn group(&mut self, rows: Vec<Row>) {
-        let (s, x, _w) = (self.s, self.x, self.w);
+        let s = self.s;
         let terse = self.terse;
         let height = |r: &Row| if r.note.is_empty() || terse { 52.0 * s } else { 58.0 * s };
         // cards rise into place one after another
         let rise = (1.0 - ease((self.entered * 1.8 - self.card_no as f32 * 0.2).clamp(0.0, 1.0))) * 24.0 * s;
         self.card_no += 1;
         self.y += rise;
-        let title = self.pending.take();
-        if let Some(t) = title {
-            let a = [x, self.y + 4.0 * s, (t.chars().count() as f32 * 7.0 + 22.0) * s, 22.0 * s];
-            crate::overlay::slab(&mut self.pix, a, 11.0 * s, [12, 12, 15], false, s);
-            self.text(&t, a[0], a[1] + 2.0 * s, a[2], 12.0, LINK, true, Some(Align::Center));
-            self.y += 34.0 * s;
-        }
+        self.heading();
         let screen = self.pix.height() as f32;
         for (_i, r) in rows.iter().enumerate() {
             let (y, h) = (self.y, height(r));
@@ -370,7 +387,7 @@ impl Page<'_> {
             let icon = r.item.and_then(icon_of);
             let lead = if icon.is_some() || r.badge.filter(|b| *b != "sub").is_some() { 44.0 * s } else { 0.0 };
                         let peek = if !self.terse { 1.0 } else if over { self.glow } else { 0.0 };
-            let top = if r.note.is_empty() { 10.0 } else { 10.0 - 7.0 * peek };
+            let top = if r.note.is_empty() { 10.0 } else { 10.0 - 4.0 * peek };
             if let Some(code) = r.badge.filter(|b| *b != "sub") {
                 const HUES: [Rgba; 6] = [[52,52,52,255]; 6];
                 let n = code.bytes().map(|b| b as usize).sum::<usize>() % 6;
@@ -380,7 +397,11 @@ impl Page<'_> {
                 self.tile(i, x + 16.0 * s, y + h / 2.0 - 15.0 * s);
             }
             // one line each: what does not fit ends in an ellipsis
-            let free = w - if matches!(r.right, Right::Nothing) && r.extra.is_none() { 32.0 * s } else { 214.0 * s } - lead;
+            let free = w - match (&r.right, r.extra) {
+                (Right::Nothing, None) => 32.0,
+                (Right::Nothing, Some((_, Item::Forget(_)))) => 112.0,
+                _ => 214.0,
+            } * s - lead;
             let free = if let Right::Value(t) = &r.right { w - lead - (t.chars().count() as f32 * 6.5 + 92.0) * s } else { free };
             let label = self.fit(&r.label, free, 14.5);
             self.text(&label, x + 16.0 * s + lead, y + top * s, free, 14.5, WHITE, false, None);
@@ -415,6 +436,11 @@ impl Page<'_> {
                 }
                 Right::Nothing => if r.item == Some(Item::Words) { self.p.glyph(&mut self.pix, '\u{E76C}', x + w - 24.0 * s, y + h / 2.0, 10.0 * s, GREY); }
             }
+            let waits = match r.item { Some(Item::Reset) => Some(ARM_RESET), Some(Item::ClearHistory) => Some(ARM_CLEAR), _ => None };
+            if let Some(code) = waits.filter(|_| !over) {
+                // the pointer left: the second click is no longer expected
+                let _ = ARMED.compare_exchange(code, usize::MAX, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+            }
             if let Some(item) = r.item {
                 self.hits.push(([x, y, w, h], item));
             }
@@ -445,20 +471,20 @@ impl Page<'_> {
         self.y += 14.0 * s - rise;
     }
 
-    fn search(&mut self, query: &str) {
+    fn search(&mut self, query: &str, hint: &'static str) {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let a = [x, y, w, 38.0 * s];
         fill(&mut self.pix, a, 19.0 * s, CARD);
         outline(&mut self.pix, a, 19.0 * s, if query.is_empty() { EDGE } else { [255, 255, 255, 190] }, 1.2 * s);
         ring(&mut self.pix, x + 21.0 * s, y + 18.0 * s, 6.0 * s, GREY, 1.6 * s);
         line(&mut self.pix, (x + 25.5 * s, y + 22.5 * s), (x + 30.0 * s, y + 27.0 * s), GREY, 1.6 * s);
-        let (shown, colour) = if query.is_empty() { ("Type to search languages", GREY) } else { (query, WHITE) };
+        let (shown, colour) = if query.is_empty() { (hint, GREY) } else { (query, WHITE) };
         self.text(shown, x + 40.0 * s, y + 9.0 * s, w - 56.0 * s, 13.5, colour, false, None);
         self.y += 50.0 * s;
     }
 
     fn languages(&mut self, m: &Model) {
-        self.search(&m.query);
+        self.search(&m.query, "Type to search languages");
         let row_of = |l: &Lang| {
             let mut note = if l.native == l.name { String::new() } else { format!("{}\u{200e}  \u{b7}  ", l.native) };
             note += &match &l.state {
@@ -522,18 +548,31 @@ impl Page<'_> {
     fn history(&mut self, m: &Model) {
         let mut top = vec![row("Keep history", "The last 300 dictations, stored only on this PC", Right::Switch(m.keep_history), Item::KeepHistory)];
         if !m.history.is_empty() {
-            top.push(row("Clear history", "", Right::Nothing, Item::ClearHistory));
+            let armed = ARMED.load(std::sync::atomic::Ordering::Relaxed) == ARM_CLEAR;
+            top.push(row("Save as a text file", "", Right::Nothing, Item::Export));
+            top.push(row(if armed { "Click again to delete all of it" } else { "Clear history" }, "", Right::Nothing, Item::ClearHistory));
         }
         self.group(top);
         if m.history.is_empty() {
             self.title("Nothing dictated yet");
             return;
         }
+        self.search(&m.query, "Type to search your dictations");
+        let wanted = m.query.to_lowercase();
+        let rows: Vec<Row> = m.history.iter().enumerate()
+            .filter(|(_, (when, text))| wanted.is_empty() || text.to_lowercase().contains(&wanted) || when.contains(&wanted))
+            .map(|(i, (when, text))| {
+                let short: String = text.replace('\n', " ").chars().take(160).collect();
+                let mut r = row(&short, when, Right::Nothing, Item::Entry(i));
+                r.extra = Some(("Delete", Item::Forget(i)));
+                r
+            })
+            .collect();
+        if rows.is_empty() {
+            self.title("Nothing matches");
+            return;
+        }
         self.title("Click a line to copy it");
-        let rows = m.history.iter().enumerate().map(|(i, (when, text))| {
-            let short: String = text.replace('\n', " ").chars().take(160).collect();
-            row(&short, when, Right::Nothing, Item::Entry(i))
-        }).collect();
         self.group(rows);
     }
 
@@ -555,11 +594,11 @@ impl Page<'_> {
         let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
         let k = 44.0 * s / logo.width() as f32;
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 14.0 * s, 9.0 * s), None);
+        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 18.0 * s, 9.0 * s), None);
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Files", Icon::Page), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
             let o = open[i].clamp(0.0, 1.2);
-            let (cx, cy) = (36.0 * s, (100.0 + 72.0 * i as f32) * s);
+            let (cx, cy) = (40.0 * s, (100.0 + 72.0 * i as f32) * s);
             let r = (21.0 + 3.0 * o) * s;
             let a = [cx - r, cy - r, 2.0 * r, 2.0 * r];
             slab(&mut self.pix, a, r, [12, 12, 15], true, s);
@@ -567,11 +606,8 @@ impl Page<'_> {
             fill(&mut self.pix, a, r, [BLUE[0], BLUE[1], BLUE[2], (255.0 * lit) as u8]);
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
             self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { GREY });
-            let wide = (name.len() as f32 * 6.2 + 12.0) * s;
-            let tag = [cx - wide / 2.0, cy + 26.0 * s, wide, 18.0 * s];
-            slab(&mut self.pix, tag, 9.0 * s, [12, 12, 15], false, s);
-            self.text(name, tag[0], tag[1] + s, tag[2], 10.5, if on { WHITE } else { GREY }, true, Some(Align::Center));
-            self.hits.push(([0.0, cy - 26.0 * s, 72.0 * s, 70.0 * s], Item::Tab(t)));
+            self.text(name, cx - 40.0 * s, cy + 27.0 * s, 80.0 * s, 10.5, if on { WHITE } else { GREY }, true, Some(Align::Center));
+            self.hits.push(([0.0, cy - 26.0 * s, 80.0 * s, 70.0 * s], Item::Tab(t)));
         }
     }
 
@@ -602,7 +638,9 @@ impl Page<'_> {
 
     /// Switches in rows that wrap; the ones that are on are blue.
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
+        self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        let note = self.fit(note, w - 32.0 * s, 12.0);
         let (mut cx, mut cy) = (0.0, 0.0);
         let places: Vec<[f32; 3]> = items.iter().map(|i| {
             let cw = (i.0.chars().count() as f32 * 7.5 + 30.0) * s;
@@ -615,7 +653,7 @@ impl Page<'_> {
         let h = cy + 102.0 * s;
         self.card([x, y, w, h], 16.0);
         self.text(title, x + 16.0 * s, y + 12.0 * s, w - 32.0 * s, 14.5, WHITE, true, None);
-        self.text(note, x + 16.0 * s, y + 35.0 * s, w - 32.0 * s, 12.0, GREY, false, None);
+        self.text(&note, x + 16.0 * s, y + 35.0 * s, w - 32.0 * s, 12.0, GREY, false, None);
         for (&(label, on, item), [left, top, cw]) in items.iter().zip(places) {
             let a = [x + 16.0 * s + left, y + 58.0 * s + top, cw, 30.0 * s];
             fill(&mut self.pix, a, 15.0 * s, if on { BLUE } else { [44, 44, 46, 255] });
@@ -636,14 +674,23 @@ impl Page<'_> {
         let title = if queue.len() > shown { format!("Up next: {} files", queue.len()) } else { "Up next".into() };
         self.text(&title, x + 16.0 * s, y + 10.0 * s, w - 32.0 * s, 13.0, LINK, true, None);
         for (i, name) in queue.iter().take(shown).enumerate() {
-            let name = self.fit(name, w - 32.0 * s, 12.5);
-            self.text(&name, x + 16.0 * s, y + (32.0 + 24.0 * i as f32) * s, w - 32.0 * s, 12.5, WHITE, false, None);
+            let at = y + (32.0 + 24.0 * i as f32) * s;
+            let name = self.fit(name, w - 64.0 * s, 12.5);
+            self.text(&name, x + 16.0 * s, at, w - 64.0 * s, 12.5, WHITE, false, None);
+            let a = [x + w - 40.0 * s, at - 2.0 * s, 22.0 * s, 22.0 * s];
+            let hot = self.hover == Some(Item::Unqueue(i));
+            if hot {
+                disc(&mut self.pix, a[0] + 11.0 * s, a[1] + 11.0 * s, 11.0 * s, [229, 78, 70, 200]);
+            }
+            self.p.glyph(&mut self.pix, '\u{E8BB}', a[0] + 11.0 * s, a[1] + 11.0 * s, 8.0 * s, if hot { WHITE } else { GREY });
+            self.hits.push((a, Item::Unqueue(i)));
         }
         self.y += h + 10.0 * s;
     }
 
     /// The subtitles with their times. Only the rows in view are laid out, so a film stays smooth.
     fn preview(&mut self, cues: &[(f32, String)]) {
+        self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let (row, bottom) = (30.0 * s, self.pix.height() as f32);
         let h = cues.len() as f32 * row + 16.0 * s;
@@ -665,7 +712,7 @@ impl Page<'_> {
         self.y += h + 8.0 * s;
     }
 
-    fn files(&mut self, job: &Option<Job>, style: Style, queue: &[String], langs: &[(&'static str, bool)], formats: &str) {
+    fn files(&mut self, job: &Option<Job>, style: Style, queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str) {
         let (s, x, w) = (self.s, self.x, self.w);
         let y = self.y;
         self.card([x, y, w, 96.0 * s], 18.0);
@@ -675,9 +722,18 @@ impl Page<'_> {
         }
         outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, if over { 200 } else { 80 }], 1.3 * s);
         self.text("Drop videos or audio here, or click to choose", x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
-        self.text("Subtitles are saved next to each file", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
+        self.text(if out_dir.is_empty() { "Subtitles are saved next to each file" } else { "Subtitles are saved in your folder" }, x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
         self.hits.push(([x, y, w, 96.0 * s], Item::File));
         self.y += 108.0 * s;
+        if let Some(j) = job {
+            self.job_card(j);
+        }
+        if !queue.is_empty() {
+            self.waiting(queue);
+        }
+        if job.is_some() || !queue.is_empty() {
+            self.title("Options");
+        }
         let auto = !langs.iter().any(|l| l.1);
         let mut speech = vec![("Auto", auto, Item::FileLang(""))];
         speech.extend(langs.iter().map(|&(c, on)| (dictagram::asr::language_name(c), on, Item::FileLang(c))));
@@ -689,24 +745,41 @@ impl Page<'_> {
         self.chips("Spoken language", note, &speech);
         let kinds = [("SRT", "srt"), ("VTT", "vtt"), ("Text", "txt"), ("Lyrics LRC", "lrc"), ("JSON", "json")].map(|(n, k)| (n, formats.split(',').any(|x| x == k), Item::Format(k)));
         self.chips("Save as", "One or several", &kinds);
+        let folder = std::path::Path::new(out_dir).file_name().map_or_else(|| out_dir.to_string(), |n| n.to_string_lossy().into_owned());
+        let folder: String = folder.chars().take(24).collect();
+        let chosen = if out_dir.is_empty() { "Choose a folder\u{2026}".to_string() } else { format!("In {folder}") };
+        let place = if out_dir.is_empty() { "Next to each video or audio file" } else { out_dir };
+        self.chips("Save to", place, &[("Next to the file", out_dir.is_empty(), Item::OutHere), (chosen.as_str(), !out_dir.is_empty(), Item::OutPick)]);
         self.styles(style);
-        if !queue.is_empty() {
-            self.waiting(queue);
+        if let Some(j) = job.as_ref().filter(|j| j.state == JobState::Done) {
+            self.title("Subtitles");
+            self.preview(&j.cues);
         }
-        let Some(j) = job else { return };
+    }
+
+    /// The file being worked on: how far it is, what can be done, and the newest words.
+    fn job_card(&mut self, j: &Job) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let active = matches!(j.state, JobState::Running | JobState::Waiting);
         let (status, c) = match j.state {
             JobState::Running if j.progress == 0.0 && j.text.is_empty() => ("Reading the sound\u{2026}".into(), LINK),
             JobState::Running => (format!("Transcribing  {}%", (j.progress * 100.0) as u32), LINK),
             JobState::Waiting => ("Paused while you dictate".into(), PURPLE),
-            JobState::Done => (format!("Done. Saved {} next to the file", j.saved), GREEN),
+            JobState::Done => {
+                let place = match j.folder.file_name() {
+                    Some(name) if j.path.parent() != Some(j.folder.as_path()) => format!("in {}", name.to_string_lossy()),
+                    _ => "next to the file".to_string(),
+                };
+                (format!("Done. Saved {} {place}", j.saved), GREEN)
+            }
             JobState::Stopped => ("Stopped. Nothing was saved".into(), GREY),
             JobState::Failed => (j.error.clone(), RED),
         };
-        let y = self.y;
         self.card([x, y, w, 118.0 * s], 16.0);
         let name = j.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = self.fit(&name, w - 32.0 * s, 14.5);
         self.text(&name, x + 16.0 * s, y + 12.0 * s, w - 32.0 * s, 14.5, WHITE, true, None);
+        let status = self.fit(&status, w - 32.0 * s, 12.5);
         self.text(&status, x + 16.0 * s, y + 36.0 * s, w - 32.0 * s, 12.5, c, false, None);
         fill(&mut self.pix, [x + 16.0 * s, y + 60.0 * s, w - 32.0 * s, 4.0 * s], 2.0 * s, EDGE);
         fill(&mut self.pix, [x + 16.0 * s, y + 60.0 * s, ((w - 32.0 * s) * j.progress).max(4.0 * s), 4.0 * s], 2.0 * s, c);
@@ -720,15 +793,11 @@ impl Page<'_> {
             }
         }
         self.y += 128.0 * s;
-        if j.state == JobState::Done {
-            self.preview(&j.cues);
-            return;
-        }
-        if j.text.is_empty() {
+        if j.state == JobState::Done || j.text.is_empty() {
             return;
         }
         // while running only the newest part is laid out, so long files stay smooth
-        let skip = if active { j.text.chars().count().saturating_sub(700) } else { 0 };
+        let skip = if active { j.text.chars().count().saturating_sub(500) } else { 0 };
         let shown: String = j.text.chars().skip(skip).collect();
         let mut block = self.p.rich(&[(shown, WHITE)], 14.0 * s, w - 32.0 * s, false, None);
         let (y, h) = (self.y, block.height + 24.0 * s);
@@ -765,7 +834,7 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 4]) {
     o.scroll += (scroll - o.scroll) * k;
     o.glow += (1.0 - o.glow) * k;
     // cards are still rising for the first moment on every tab; only Dictation's header keeps moving longer
-    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || m.entered < 1.6 || (m.tab == Tab::Dictation && m.entered < 4.0);
+    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || m.entered < 1.6 || (m.tab == Tab::Dictation && m.entered < 2.4);
     if !o.moving { (o.pill, o.scroll, o.glow) = (index, scroll, 1.0); }
     // a spring with a little overshoot
     for i in 0..4 {
@@ -780,19 +849,33 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 4]) {
     (o.pill, o.scroll, o.glow, o.open)
 }
 
-/// The dim sheet under the window, painted once for each size.
-fn sheet(wide: u32, high: u32, s: f32) -> Pixmap {
+/// The dim sheet under the window, painted once for each size and slipped under the pieces.
+fn underlay(pix: &mut Pixmap, s: f32) {
     thread_local!(static SHEET: std::cell::RefCell<Option<((u32, u32, u32), Pixmap)>> = Default::default());
     SHEET.with_borrow_mut(|kept| {
+        let (wide, high) = (pix.width(), pix.height());
         let key = (wide, high, s.to_bits());
         if kept.as_ref().is_none_or(|k| k.0 != key) {
-            let mut base = Pixmap::new(wide, high).expect("page size");
-            fill(&mut base, [0.0, 0.0, wide as f32, high as f32], 28.0 * s, [70, 72, 86, 238]);
-            fill(&mut base, [s, s, wide as f32 - 2.0 * s, high as f32 - 2.0 * s], 27.0 * s, [22, 23, 30, 238]);
-            *kept = Some((key, base));
+            let mut sheet = Pixmap::new(wide, high).expect("page size");
+            fill(&mut sheet, [0.0, 0.0, wide as f32, high as f32], 28.0 * s, [70, 72, 86, 238]);
+            fill(&mut sheet, [s, s, wide as f32 - 2.0 * s, high as f32 - 2.0 * s], 27.0 * s, [22, 23, 30, 238]);
+            *kept = Some((key, sheet));
         }
-        kept.as_ref().expect("just made").1.clone()
-    })
+        let sheet = &kept.as_ref().expect("just made").1;
+        for (top, under) in pix.data_mut().chunks_exact_mut(4).zip(sheet.data().chunks_exact(4)) {
+            match top[3] {
+                255 => {}
+                0 => top.copy_from_slice(under),
+                a => {
+                    let keep = 255 - a as u32;
+                    for (t, &u) in top.iter_mut().zip(under) {
+                        let v = u as u32 * keep + 128;
+                        *t = t.saturating_add(((v + (v >> 8)) >> 8) as u8);
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Draws the window; returns it with the clickable places and the full height of the page.
@@ -802,40 +885,70 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let _ = glass;
     let s = s * 0.9;
     let (pill, scroll, glow, open) = step(m, scroll);
-    let column = (w as f32 - 94.0 * s).min(620.0 * s);
+    let column = (w as f32 - 100.0 * s).min(620.0 * s);
     let slide = 0.0;
-    let x = 80.0 * s + (w as f32 - 94.0 * s - column) / 2.0;
+    let x = 86.0 * s + (w as f32 - 100.0 * s - column) / 2.0;
     let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: false, entered: m.entered, card_no: 0 };
     if !m.status.is_empty() {
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
     match m.tab {
         Tab::Dictation => {
-            g.hero(&m.shortcut);
+            g.hero(&match crate::sys::talk_label(&m.talk) {
+                Some(key) => format!("Hold {key} and speak"),
+                None => format!("Press {} and speak", m.shortcut),
+            });
+            let keys = [("Right Ctrl", "rctrl"), ("Right Alt", "ralt"), ("Caps Lock", "caps"), ("Off", "off")]
+                .map(|(name, key)| (name, m.talk == key, Item::TalkKey(key)));
+            let about = match m.talk.as_str() {
+                "ralt" => "Tap twice for hands-free. AltGr characters are off while this is chosen",
+                "caps" => "Tap twice for hands-free. Caps Lock no longer changes case",
+                "off" => "Only the keyboard shortcut below starts dictation",
+                _ => "Hold to talk; tap twice to keep listening hands-free",
+            };
+            g.chips("Talk key", about, &keys);
             g.title("Speaking");
             g.group(vec![
-                row("Shortcut", "Hold to talk, tap twice for hands-free", Right::Value(m.shortcut.clone()), Item::Shortcut),
+                row("Keyboard shortcut", "Press once to start, again to finish", Right::Value(m.shortcut.clone()), Item::Shortcut),
                 row("Spoken language", "Automatic picks it sentence by sentence", Right::Value(m.language.clone()), Item::Language),
                 row("Mixed speech", "Fill gaps with your other language", Right::Switch(m.mixed), Item::Mixed),
-                ]);
+            ]);
             g.title("Text");
-            g.group(vec![row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
+            g.group(vec![
+                row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
+                row("Drop the last full stop", "For chat messages and search boxes", Right::Switch(m.no_period), Item::NoPeriod),
+                row("Numbers as 0-9", "Instead of Persian or Arabic digits", Right::Switch(m.latin_digits), Item::Digits),
                 row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
-                ]);
+            ]);
             g.title("Microphone");
-            g.group(vec![row("Microphone", "", Right::Value(m.mic.clone()), Item::Mic),
+            g.group(vec![
+                row("Microphone", "", Right::Value(m.mic.clone()), Item::Mic),
                 row("Stop after silence", "Ends hands-free dictation by itself", Right::Value(m.silence.clone()), Item::Silence),
+                row("Sounds", "A soft tick when listening starts and ends", Right::Switch(m.sounds), Item::Sounds),
             ]);
             g.title("After you speak");
             g.group(vec![
                 row("Paste into the active app", "Otherwise it is only copied", Right::Switch(m.paste), Item::Paste),
                 row("Press Enter after pasting", "Sends chat messages by itself", Right::Switch(m.enter), Item::Enter),
-                ]);
+            ]);
+            g.title("Panel and memory");
+            let sizes = [("Small", "small"), ("Normal", "normal"), ("Large", "large")].map(|(name, size)| (name, m.panel == size, Item::PanelSize(size)));
+            g.chips("Panel size", "How big the dictation panel appears", &sizes);
+            let keep = [("After 30 seconds", 30), ("After 5 minutes", 300), ("Never", 0)].map(|(name, t)| (name, m.keep_ready == t, Item::KeepReady(t)));
+            g.chips("Free memory when unused", "Models kept in memory start the next dictation a little sooner", &keep);
             g.title("General");
-            g.group(vec![row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
+            let armed = ARMED.load(std::sync::atomic::Ordering::Relaxed) == ARM_RESET;
+            g.group(vec![
+                row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
+                row(if armed { "Click again to reset everything" } else { "Reset all settings" }, "", Right::Nothing, Item::Reset),
+            ]);
+            g.title("About");
+            g.group(vec![
+                row(concat!("Dictagram ", env!("CARGO_PKG_VERSION")), "Your voice and text never leave this PC. Open source, GPL-3.0", Right::Value("GitHub".into()), Item::Github),
+                row("Settings and history", "Kept in your user folder", Right::Value("Open".into()), Item::DataFolder),
             ]);
         }
-        Tab::Files => g.files(&m.job, m.subtitles, &m.queue, &m.file_langs, &m.formats),
+        Tab::Files => g.files(&m.job, m.subtitles, &m.queue, &m.file_langs, &m.formats, &m.out_dir),
         Tab::Languages | Tab::Models => {
             g.languages(m);
             if m.query.is_empty() {
@@ -854,7 +967,8 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     for (row, pixels) in g.pix.data_mut().chunks_mut(wide * 4).enumerate() {
         let edge = ((row as f32 - 54.0 * s) / (22.0 * s)).min((high - 1 - row) as f32 / (36.0 * s)).max(0.0);
         if edge < 1.0 {
-            pixels.iter_mut().for_each(|v| *v = (*v as f32 * edge) as u8);
+            let k = (edge * 256.0) as u32;
+            pixels.iter_mut().for_each(|v| *v = ((*v as u32 * k) >> 8) as u8);
         }
     }
     g.hits.retain(|(a, _)| a[1] + a[3] / 2.0 > 62.0 * s);
@@ -877,8 +991,6 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         g.hits.push((a, Item::Win(n)));
     }
     // a backdrop under the pieces, so clicks never fall through to the apps behind
-    let mut base = sheet(g.pix.width(), g.pix.height(), s);
-    crate::canvas::lay(&mut base, &g.pix, 0, 0);
-    g.pix = base;
+    underlay(&mut g.pix, s);
     (g.pix, g.hits, full)
 }

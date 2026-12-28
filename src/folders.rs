@@ -10,8 +10,8 @@ use dictagram::{models_choice, models_dir};
 use crate::sys::wide;
 
 /// The Windows folder picker.
-pub fn choose(owner: HWND) -> Option<PathBuf> {
-    let title = wide("Where should Dictagram keep its models?");
+pub fn choose(owner: HWND, title: &str) -> Option<PathBuf> {
+    let title = wide(title);
     let mut buf = [0u16; 1024];
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);

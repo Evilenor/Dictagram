@@ -28,9 +28,11 @@ pub struct Job {
     pub cues: Vec<(f32, String)>,
     /// The kinds of file saved, as ".srt .vtt".
     pub saved: String,
+    /// Where they were saved.
+    pub folder: PathBuf,
 }
 
-pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style, pub only: Vec<String>, pub formats: String }
+pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style, pub only: Vec<String>, pub formats: String, pub out: Option<PathBuf> }
 
 pub fn plain(words: &[(String, Kind, bool)]) -> String {
     let mut s = String::new();
@@ -67,10 +69,11 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
             };
             {
                 let mut s = shared.lock().unwrap();
-                if let Some(i) = s.queue.iter().position(|p| *p == r.path) {
-                    s.queue.remove(i);
-                }
-                s.job = Some(Job { path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new() });
+                // taken off the list while it waited
+                let Some(i) = s.queue.iter().position(|p| *p == r.path) else { continue };
+                s.queue.remove(i);
+                let folder = r.out.clone().unwrap_or_else(|| r.path.parent().map(PathBuf::from).unwrap_or_default());
+                s.job = Some(Job { folder, path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new() });
             }
             notify();
             let out = (|| -> Result<(String, Vec<(f32, String)>, String), String> {
@@ -91,7 +94,14 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                     set(&|j| (j.progress, j.state, j.text) = (p, JobState::Running, text.clone()));
                     !STOP.load(SeqCst)
                 })?;
-                let written = export(&r.path, &words, r.style, &r.formats)?;
+                let target = match &r.out {
+                    Some(dir) => {
+                        std::fs::create_dir_all(dir).map_err(|e| format!("Cannot write to {}: {e}", dir.display()))?;
+                        dir.join(r.path.file_name().ok_or("The file has no name")?)
+                    }
+                    None => r.path.clone(),
+                };
+                let written = export(&target, &words, r.style, &r.formats)?;
                 let saved: Vec<String> = written.iter().filter_map(|p| p.extension()).map(|x| format!(".{}", x.to_string_lossy())).collect();
                 let cues = subs::cues(&words, r.style).iter().map(|c| (c.start, c.text())).collect();
                 Ok((join(&words), cues, saved.join(" ")))
@@ -99,7 +109,8 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
             match out {
                 Ok((text, cues, saved)) => {
                     let name = r.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    shared.lock().unwrap().notice = Some(format!("{name}: saved {saved} next to it"));
+                    let place = r.out.as_ref().map_or_else(|| "next to it".to_string(), |d| format!("in {}", d.display()));
+                    shared.lock().unwrap().notice = Some(format!("{name}: saved {saved} {place}"));
                     set(&|j| {
                         (j.progress, j.state, j.text) = (1.0, JobState::Done, text.clone());
                         (j.cues, j.saved) = (cues.clone(), saved.clone());
@@ -118,7 +129,10 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let tx = spawn(shared.clone(), || {});
     let get = || shared.lock().unwrap().job.as_ref().map(|j| (j.state, j.progress, j.text.len(), j.error.clone()));
-    let send = || drop(tx.send(Request { path: audio.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt".into() }));
+    let send = || {
+        shared.lock().unwrap().queue.push(audio.clone());
+        drop(tx.send(Request { path: audio.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt".into(), out: None }));
+    };
     let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
     let finish = || {
         for _ in 0..600 {
@@ -144,5 +158,27 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
     STOP.store(true, SeqCst);
     finish();
     log += &format!("stop while waiting: {:?}\n", get());
+
+    // into a chosen folder, with a second file taken off the list before its turn
+    STOP.store(false, SeqCst);
+    let folder = std::env::temp_dir().join("dictagram-selftest");
+    let _ = std::fs::remove_dir_all(&folder);
+    let other = audio.with_file_name("taken-off.wav");
+    DICTATING.store(true, SeqCst);
+    for path in [&audio, &other] {
+        shared.lock().unwrap().queue.push(path.clone());
+        drop(tx.send(Request { path: path.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt,txt".into(), out: Some(folder.clone()) }));
+    }
+    wait(1000);
+    shared.lock().unwrap().queue.retain(|p| p != &other);
+    DICTATING.store(false, SeqCst);
+    finish();
+    wait(1500);
+    let mut made: Vec<String> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+    made.sort();
+    let s = shared.lock().unwrap();
+    let job = s.job.as_ref().map(|j| (j.state, j.path == audio, j.folder == folder));
+    log += &format!("chosen folder: {made:?} job(state, first file, folder) {job:?} left in queue {}\n", s.queue.len());
+    let _ = std::fs::remove_dir_all(&folder);
     let _ = std::fs::write(report, log);
 }

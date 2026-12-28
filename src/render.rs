@@ -99,7 +99,7 @@ pub fn render(dir: &Path) {
     let lang = |code: &'static str, state, selected, suggested| Lang { code, pack: 0, name: language_name(code), native: native_name(code), mb: 33, with: if code == "tr" { "Azerbaijani".into() } else { String::new() }, state, suggested, selected };
     let mut model = settings::Model {
         tab: Tab::Dictation, job: None, queue: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
-        shortcut: "Right Ctrl / Ctrl + Shift + Space".into(), language: "Automatic".into(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false,
+        shortcut: "Ctrl + Shift + Space".into(), talk: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, keep_ready: 30, out_dir: String::new(), language: "Automatic".into(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
             lang("ar", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }, false, true), lang("de", State::Missing, false, false), lang("zh", State::Missing, false, false),
@@ -116,11 +116,12 @@ pub fn render(dir: &Path) {
     };
     model.hover = Some(settings::Item::Tab(Tab::Files));
     page("settings.png", &model, &mut p, 0.0);
+    let _ = settings::draw(&mut p, &model, 885, 2500, 1.5, 0.0, false).0.save_png(dir.join("dictation_tall.png"));
     model.tab = Tab::Languages;
     *settings::OPEN.lock().unwrap() = "fa";
     page("languages.png", &model, &mut p, 0.0);
     model.tab = Tab::Files;
-    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new() });
+    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), folder: Default::default() });
     model.queue = vec!["interview.mkv".into(), "lecture.mp4".into()];
     page("files.png", &model, &mut p, 0.0);
     model.queue.clear();
@@ -135,4 +136,17 @@ pub fn render(dir: &Path) {
     page("models.png", &model, &mut p, 0.0);
     model.tab = Tab::History;
     page("history.png", &model, &mut p, 0.0);
+
+    // what one frame of the settings window costs, at the size and scale of a 125% screen
+    let mut times = String::new();
+    for tab in [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History] {
+        (model.tab, model.hover) = (tab, None);
+        let start = std::time::Instant::now();
+        for i in 0..40 {
+            model.entered = i as f32 * 0.04;
+            std::hint::black_box(settings::draw(&mut p, &model, 737, 700, 1.25, 0.0, false));
+        }
+        times += &format!("{:?}: {:.1} ms\n", ["Dictation", "Files", "Languages", "", "History"][tab as usize], start.elapsed().as_secs_f32() * 1000.0 / 40.0);
+    }
+    let _ = std::fs::write(dir.join("timing.txt"), times);
 }

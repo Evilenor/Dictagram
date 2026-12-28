@@ -900,12 +900,45 @@ impl Dictation {
     }
 }
 
+/// What is pasted, after the choices in Settings: without the last full stop, with 0-9 for numbers.
+pub fn tidy(text: &str, no_period: bool, latin_digits: bool) -> String {
+    let mut out: String = if latin_digits {
+        text.chars()
+            .map(|c| match c {
+                '\u{6F0}'..='\u{6F9}' => (b'0' + (c as u32 - 0x6F0) as u8) as char,
+                '\u{660}'..='\u{669}' => (b'0' + (c as u32 - 0x660) as u8) as char,
+                '\u{66B}' => '.',
+                '\u{66C}' => ',',
+                c => c,
+            })
+            .collect()
+    } else {
+        text.to_string()
+    };
+    if no_period {
+        let end = out.trim_end();
+        if end.ends_with(['.', '\u{6D4}', '\u{3002}']) && !end.ends_with("..") {
+            let keep = end.len() - end.chars().next_back().map_or(0, char::len_utf8);
+            out.truncate(keep);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn word(text: &str) -> Word {
         Word { text: text.into(), start: 0.0, end: 0.0, join: false }
+    }
+
+    #[test]
+    fn tidy_follows_the_choices() {
+        assert_eq!(tidy("\u{633}\u{627}\u{644} \u{6F1}\u{6F9}\u{6F6}\u{6F7}.", true, true), "\u{633}\u{627}\u{644} 1967");
+        assert_eq!(tidy("Wait...", true, false), "Wait...");
+        assert_eq!(tidy("Why?", true, false), "Why?");
+        assert_eq!(tidy("Done.", false, false), "Done.");
     }
 
     #[test]
