@@ -335,6 +335,12 @@ impl App {
                     self.cancel();
                 }
             }
+            // while holding: Shift or Print Screen; repeats find nothing left to do
+            4 => {
+                if self.down.take().is_some() {
+                    self.latched = true;
+                }
+            }
             _ if !self.visible || self.finishing => {
                 self.start();
                 if what == 1 {
@@ -345,7 +351,6 @@ impl App {
                 (self.tap, self.latched) = (false, true);
                 unsafe { KillTimer(self.main, 3) };
             }
-            _ if what == 3 && !self.latched => (self.down, self.latched) = (None, true),
             _ if self.latched => self.finish(),
             _ => {}
         }

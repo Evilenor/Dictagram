@@ -419,8 +419,8 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
         let key = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
         let down = wp as u32 == WM_KEYDOWN || wp as u32 == WM_SYSKEYDOWN;
         if key.flags & LLKHF_INJECTED == 0 {
-            // 1 press, 0 release, 2 used as a normal Ctrl, 3 with Shift (hands-free)
-            let send = |what: usize| unsafe { PostMessageW(TARGET.load(Relaxed) as HWND, ID.load(Relaxed) as u32, what, 0) };
+            // 1 press, 0 release, 2 used as a normal Ctrl, 3 pressed with Shift down, 4 keep it open (hands-free)
+            let send = |what: usize| unsafe { PostMessageW(TARGET.load(Relaxed) as HWND, ID.load(Relaxed) as u32, what, 0); };
             // a real key (not a modifier, not the Ctrl+Shift+Space shortcut) ends the run of pastes
             let modifier = matches!(key.vkCode, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
             let shortcut = key.vkCode == 0x20 && unsafe { GetAsyncKeyState(0x11) < 0 && GetAsyncKeyState(0x10) < 0 };
@@ -441,9 +441,19 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                 if matches!(talk, 0xA5 | 0x14) {
                     return 1;
                 }
-            } else if down && HELD.load(Relaxed) && !(talk == 0xA5 && key.vkCode == 0xA2) {
+            } else if HELD.load(Relaxed) && !(talk == 0xA5 && key.vkCode == 0xA2) {
                 // (AltGr keyboards send a Left Ctrl of their own with Right Alt: not a key of the user's)
-                send(if matches!(key.vkCode, 0xA0 | 0xA1) { 3 } else { 2 });
+                match key.vkCode {
+                    // Print Screen keeps the panel up (hands-free) so it can be in the picture;
+                    // some keyboards only report its release
+                    0x2C => send(4),
+                    // Shift: hands-free, also the middle of Win+Shift+S
+                    0xA0 | 0xA1 if down => send(4),
+                    // Win by itself is not a Ctrl shortcut
+                    0x5B | 0x5C => {}
+                    _ if down => send(2),
+                    _ => {}
+                }
             }
         }
     }
@@ -657,7 +667,14 @@ mod tests {
         // Shift while holding: hands-free
         TALK.store(0xA3, Relaxed);
         press(0xA3, true);
-        assert_eq!(press(0xA0, true), (vec![3], false));
+        assert_eq!(press(0xA0, true), (vec![4], false));
+        press(0xA3, false);
+        // taking a picture of the panel must not cancel it: Print Screen, and Win+Shift+S
+        press(0xA3, true);
+        assert_eq!(press(0x2C, true), (vec![4], false));
+        assert_eq!(press(0x2C, false), (vec![4], false));
+        assert_eq!(press(0x5B, true), (vec![], false));
+        assert_eq!(press(0x5B, false), (vec![], false));
         press(0xA3, false);
         // switched off: the key is nobody's business
         TALK.store(0, Relaxed);
