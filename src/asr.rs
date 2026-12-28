@@ -145,6 +145,38 @@ pub struct Engine {
     home: String,
 }
 
+/// The model files in a folder, by name.
+fn packs_in(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
+    let Ok(dir) = std::fs::read_dir(dir) else { return Vec::new() };
+    dir.flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "tzf"))
+        .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p)))
+        .collect()
+}
+
+/// The installed model that writes this language: the one picked in Settings, else the best
+/// (measured on FLEURS recordings).
+pub fn pack_for(dir: &std::path::Path, lang: &str) -> Option<PathBuf> {
+    let preferred: &[&str] = match lang {
+        "en" => &["en-ru-uk", "en-es-it-pt", "en-fa"],
+        "fa" => &["fa", "en-fa"],
+        "bn" => &["bn"],
+        _ => &[],
+    };
+    let packs = packs_in(dir);
+    if let Ok(c) = std::fs::read_to_string(dir.join(format!("{lang}.use")))
+        && let Some(x) = packs.iter().find(|(n, _)| n == c.trim())
+    {
+        return Some(x.1.clone());
+    }
+    preferred
+        .iter()
+        .find_map(|p| packs.iter().find(|(n, _)| n == p))
+        .or_else(|| packs.iter().filter(|(n, _)| n.split('-').any(|c| c == lang)).min_by_key(|(n, _)| n.len()))
+        .map(|x| x.1.clone())
+}
+
 impl Engine {
     pub fn open(dir: PathBuf) -> Result<Engine, String> {
         let read = |n: &str| std::fs::read(dir.join(n)).map_err(|e| format!("{n}: {e}"));
@@ -164,12 +196,7 @@ impl Engine {
     }
 
     fn packs(&self) -> Vec<(String, PathBuf)> {
-        let Ok(dir) = std::fs::read_dir(&self.dir) else { return Vec::new() };
-        dir.flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "tzf"))
-            .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p)))
-            .collect()
+        packs_in(&self.dir)
     }
 
     /// Every language of the installed packs.
@@ -180,26 +207,8 @@ impl Engine {
         all
     }
 
-    /// The installed pack that writes this language best (measured on FLEURS recordings).
     pub fn pack(&self, lang: &str) -> Option<PathBuf> {
-        let preferred: &[&str] = match lang {
-            "en" => &["en-ru-uk", "en-es-it-pt", "en-fa"],
-            "fa" => &["fa", "en-fa"],
-            "bn" => &["bn"],
-            _ => &[],
-        };
-        let packs = self.packs();
-        // the model picked in the Languages page wins
-        if let Ok(c) = std::fs::read_to_string(self.dir.join(format!("{lang}.use")))
-            && let Some(x) = packs.iter().find(|(n, _)| n == c.trim())
-        {
-            return Some(x.1.clone());
-        }
-        preferred
-            .iter()
-            .find_map(|p| packs.iter().find(|(n, _)| n == p))
-            .or_else(|| packs.iter().filter(|(n, _)| n.split('-').any(|c| c == lang)).min_by_key(|(n, _)| n.len()))
-            .map(|x| x.1.clone())
+        pack_for(&self.dir, lang)
     }
 
     fn chosen(&self, lang: &str) -> Result<PathBuf, String> {

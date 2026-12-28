@@ -10,10 +10,14 @@ pub struct Entry {
     pub checked: bool,
     /// An archived language: listed apart, in grey.
     pub dim: bool,
+    /// A model under its language.
+    pub indent: bool,
+    /// Which model, small and grey at the right.
+    pub tag: String,
 }
 
 pub fn entry(id: u32, label: &str, checked: bool) -> Entry {
-    Entry { id, label: label.into(), checked, dim: false }
+    Entry { id, label: label.into(), checked, dim: false, indent: false, tag: String::new() }
 }
 
 pub fn separator() -> Entry {
@@ -40,7 +44,11 @@ pub fn draw(p: &mut Painter, list: &[Entry], hover: usize, s: f32, tallest: f32,
     let k = |x: f32| x * s;
     let white = [245, 246, 250, 255];
     let mut blocks: Vec<Block> = list.iter().map(|e| p.rich(&[(e.label.clone(), if e.dim || e.id == 0 { [150, 152, 162, 255] } else { white })], k(if e.id == 0 { 11.5 } else { 14.0 }), k(320.0), false, None)).collect();
-    let column = blocks.iter().fold(k(190.0), |w, b| w.max(b.width + k(62.0)));
+    let mut tags: Vec<Block> = list.iter().map(|e| p.rich(&[(e.tag.clone(), [140, 143, 153, 255])], k(11.5), k(200.0), false, None)).collect();
+    let column = list.iter().zip(&blocks).zip(&tags).fold(k(190.0), |w, ((e, b), t)| {
+        let tag = if e.tag.is_empty() { 0.0 } else { t.width + k(22.0) };
+        w.max(b.width + k(62.0) + tag + if e.indent { k(18.0) } else { 0.0 })
+    });
     let row = |e: &Entry| if e.id != 0 { k(36.0) } else if e.label.is_empty() { k(11.0) } else { k(30.0) };
     let m = k(16.0); // room for the shadow
     let limit = (tallest - 2.0 * m - k(12.0)).max(k(110.0));
@@ -79,13 +87,19 @@ pub fn draw(p: &mut Painter, list: &[Entry], hover: usize, s: f32, tallest: f32,
         if i == hover {
             fill(&mut pix, [x + k(6.0), y + k(1.0), column - k(12.0), h - k(2.0)], k(11.0), [255, 255, 255, 36]);
         }
+        if !e.tag.is_empty() {
+            let t = &mut tags[i];
+            let (tx, ty) = (x + column - k(18.0) - t.width, y + (h - t.height) / 2.0);
+            p.put(&mut pix, t, tx, ty, 0.0, bottom);
+        }
+        let in_by = if e.indent { k(18.0) } else { 0.0 };
         if e.checked {
-            let (cx, cy, blue) = (x + k(22.0), y + h / 2.0, [219, 212, 196, 255]);
+            let (cx, cy, blue) = (x + in_by + k(22.0), y + h / 2.0, [219, 212, 196, 255]);
             line(&mut pix, (cx - k(5.0), cy), (cx - k(1.5), cy + k(3.5)), blue, k(2.0));
             line(&mut pix, (cx - k(1.5), cy + k(3.5)), (cx + k(5.5), cy - k(3.5)), blue, k(2.0));
         }
         let ty = y + (h - block.height) / 2.0;
-        p.put(&mut pix, block, x + k(38.0), ty, 0.0, bottom);
+        p.put(&mut pix, block, x + in_by + k(38.0), ty, 0.0, bottom);
         hits.push(([x, y, column, h], i));
     }
     Drawn { pix, at, hits }

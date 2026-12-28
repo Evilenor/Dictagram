@@ -90,7 +90,7 @@ enum After {
 
 /// Which list the floating menu shows.
 #[derive(Clone, Copy)]
-enum Menu { Tray, Language, Mic, Silence }
+enum Menu { Tray, Language, Mic, Silence, Files }
 
 /// Choices for "stop after silence", in seconds; 0 never stops.
 const SILENCE: [u32; 5] = [0, 3, 5, 10, 20];
@@ -156,6 +156,8 @@ struct App {
     menu_closed: Option<Instant>,
     menu_open: bool,
     menu_s: f32,
+    /// The settings row that opened it.
+    menu_from: Option<Item>,
     hover: usize,
 
     // the settings window
@@ -187,6 +189,12 @@ fn with(f: impl FnOnce(&mut App) -> Option<After>) -> Option<After> {
 
 fn paused(mic: &Option<audio::Mic>) -> bool {
     mic.as_ref().is_some_and(|m| m.paused.load(Ordering::Relaxed))
+}
+
+/// The short name of the model that writes a language, such as "en-fa".
+fn model_name(code: &str) -> String {
+    let pack = dictagram::asr::pack_for(&dictagram::models_dir(), code);
+    pack.and_then(|p| p.file_stem().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default()
 }
 
 fn scale_of(monitor: HMONITOR) -> f32 {
@@ -528,7 +536,7 @@ impl App {
             }
         }
         let window = unsafe { GetForegroundWindow() };
-        let paste = self.cfg.paste && !sys::out_of_reach(window) && sys::takes_text();
+        let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window) && sys::takes_text();
         // a sentence that follows the last one gets a space, so the two don't stick together
         let spaced;
         let text = if paste && sys::follows_on(window) && text.starts_with(char::is_alphanumeric) {
@@ -607,6 +615,7 @@ impl App {
                 return list;
             }
             Menu::Silence => return SILENCE.iter().enumerate().map(|(i, &s)| popup::entry(300 + i as u32, &silence_name(s), s == self.cfg.auto_stop)).collect(),
+            Menu::Files => return self.file_entries(),
             _ => {}
         }
         let tray = matches!(kind, Menu::Tray);
@@ -626,6 +635,7 @@ impl App {
             for (i, code) in all.iter().enumerate().filter(|(_, c)| self.cfg.parked(c) == parked) {
                 let mut e = popup::entry(101 + i as u32, language_name(code), *code == self.cfg.lang);
                 e.dim = parked;
+                e.tag = model_name(code);
                 list.push(e);
             }
         }
@@ -640,14 +650,19 @@ impl App {
 
     fn draw_menu(&mut self) -> popup::Drawn {
         let (at, work) = (self.menu_at, work_area(self.menu_at.0, self.menu_at.1));
-        popup::draw(&mut self.painter, &self.menu, self.hover, self.menu_s, (at.1 - work.top) as f32, self.menu_back.as_ref(), |w, h| {
-            (at.0.min(work.right - w).max(work.left), (at.1 - h).max(work.top))
+        // towards whichever side has more room
+        let down = work.bottom - at.1 > at.1 - work.top;
+        let tallest = if down { work.bottom - at.1 } else { at.1 - work.top };
+        popup::draw(&mut self.painter, &self.menu, self.hover, self.menu_s, tallest as f32, self.menu_back.as_ref(), |w, h| {
+            let y = if down { at.1.min(work.bottom - h) } else { at.1 - h };
+            (at.0.min(work.right - w).max(work.left), y.max(work.top))
         })
     }
 
-    /// Opens the menu with its lower left corner at (x, bottom), in screen pixels.
+    /// Opens the menu at (x, bottom) in screen pixels: above that point, or below it if there is more room.
     fn open_menu(&mut self, kind: Menu, x: i32, bottom: i32) {
         self.close_menu();
+        self.menu_from = None;
         self.menu = self.entries(kind);
         (self.menu_at, self.hover) = ((x, bottom), usize::MAX);
         self.menu_s = scale_of(unsafe { MonitorFromPoint(POINT { x, y: bottom }, MONITOR_DEFAULTTONEAREST) });
@@ -669,6 +684,7 @@ impl App {
         let t = 1.0 - (self.menu_born.elapsed().as_secs_f32() / 0.18).min(1.0);
         let ease = 1.0 - t * t * t;
         let slide = ((1.0 - ease) * 12.0 * self.menu_s) as i32;
+        let slide = if drawn.at.1 >= self.menu_at.1 { -slide } else { slide };
         canvas::present(self.popup, &drawn.pix, drawn.at.0, drawn.at.1 + slide, (255.0 * ease) as u8);
     }
 
@@ -710,6 +726,11 @@ impl App {
     fn click_menu(&mut self, x: f32, y: f32) -> Option<After> {
         let i = self.menu_hits.iter().find(|h| inside(h.0, x, y))?.1;
         let id = self.menu.get(i)?.id;
+        // the files list stays open while you tick languages and models
+        if id >= 500 {
+            self.pick_for_files(id);
+            return None;
+        }
         self.close_menu();
         match id {
             1 => {
@@ -728,9 +749,7 @@ impl App {
             },
             5 => {
                 (self.tab, self.scroll) = (Tab::Languages, 0.0);
-                if self.visible {
-                    self.cancel();
-                }
+                self.leave();
                 self.show_page();
             }
             6 => {
@@ -758,13 +777,95 @@ impl App {
         None
     }
 
+    /// Leaves the panel for the settings window without throwing away what was said.
+    fn leave(&mut self) {
+        if !self.visible || self.finishing {
+            return;
+        }
+        if self.shared.lock().unwrap().words.is_empty() {
+            self.cancel();
+        } else {
+            self.target = self.page; // never typed into our own window: copied, and kept in history
+            self.finish();
+        }
+    }
+
+    /// The Transcribe page's list: which languages a file is written in, and by which model.
+    fn file_entries(&self) -> Vec<popup::Entry> {
+        let dir = dictagram::models_dir();
+        let all = sys::languages();
+        let chosen: Vec<&str> = self.cfg.file_langs.split(',').filter(|c| all.iter().any(|h| h == c)).collect();
+        let mut list = vec![popup::entry(500, "Auto-Detect", chosen.is_empty())];
+        for parked in [false, true] {
+            if parked && all.iter().any(|c| self.cfg.parked(c)) {
+                list.push(popup::header("Archived"));
+            }
+            for (i, code) in all.iter().enumerate().filter(|(_, c)| self.cfg.parked(c) == parked) {
+                let used = model_name(code);
+                let mut e = popup::entry(501 + i as u32, language_name(code), chosen.contains(&code.as_str()));
+                (e.dim, e.tag) = (parked, used.clone());
+                list.push(e);
+                // several models for it: pick one right here
+                let own: Vec<(usize, &str)> = download::PACKS.iter().enumerate()
+                    .filter(|(_, p)| dir.join(p.0).exists() && p.0.trim_end_matches(".tzf").split('-').any(|c| c == code))
+                    .map(|(n, p)| (n, p.0))
+                    .collect();
+                if own.len() < 2 {
+                    continue;
+                }
+                for (n, file) in own {
+                    let stem = file.trim_end_matches(".tzf");
+                    let names: Vec<&str> = stem.split('-').map(language_name).collect();
+                    let label = if names.len() == 1 { format!("{} only", names[0]) } else { names.join(" + ") };
+                    let mut e = popup::entry(1000 + i as u32 * 100 + n as u32, &label, stem == used);
+                    (e.indent, e.dim, e.tag) = (true, parked, file.into());
+                    list.push(e);
+                }
+            }
+        }
+        list.push(popup::separator());
+        list.push(popup::entry(5, "Manage languages and models\u{2026}", false));
+        list
+    }
+
+    fn pick_for_files(&mut self, id: u32) {
+        let all = sys::languages();
+        match id {
+            500 => self.cfg.file_langs.clear(),
+            501..1000 => {
+                if let Some(code) = all.get(id as usize - 501) {
+                    let mut on: Vec<&str> = self.cfg.file_langs.split(',').filter(|c| all.iter().any(|h| h == c)).collect();
+                    match on.iter().position(|c| c == code) {
+                        Some(i) => drop(on.remove(i)),
+                        None => on.push(code),
+                    }
+                    self.cfg.file_langs = on.join(",");
+                }
+            }
+            _ => {
+                let (lang, pack) = ((id - 1000) / 100, (id - 1000) % 100);
+                if let (Some(code), Some(p)) = (all.get(lang as usize), download::PACKS.get(pack as usize)) {
+                    let _ = std::fs::write(dictagram::models_dir().join(format!("{code}.use")), p.0.trim_end_matches(".tzf"));
+                }
+            }
+        }
+        self.cfg.save();
+        if id == 500 {
+            self.close_menu();
+        } else {
+            self.menu = self.entries(Menu::Files);
+            self.paint_menu();
+        }
+        self.refresh();
+    }
+
     fn click(&mut self, x: f32, y: f32) -> Option<After> {
         let hit = self.hits.iter().find(|h| inside(h.0, x, y))?.1;
         match hit {
             Hit::Cancel => self.cancel(),
             Hit::Send => self.finish(),
             Hit::Gear => {
-                self.cancel();
+                self.leave();
                 self.show_page();
             }
             Hit::Language => {
@@ -778,7 +879,8 @@ impl App {
                 }
             }
             Hit::Copy => {
-                let text = jobs::plain(&self.shared.lock().unwrap().words);
+                let heard = jobs::plain(&self.shared.lock().unwrap().words);
+                let text = dictagram::asr::tidy(&heard, self.cfg.no_period, self.cfg.latin_digits);
                 if sys::deliver(self.main, &text, false, false) {
                     self.copied = Some(Instant::now());
                 }
@@ -1148,7 +1250,7 @@ fn main() {
             mic: None, visible: false, finishing: false, utterance: 0, pending: HashMap::new(), target: null_mut(), since: now, spoken: Duration::ZERO,
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false,
-            menu: Vec::new(), menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, hover: 0,
+            menu: Vec::new(), menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
             listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
         };

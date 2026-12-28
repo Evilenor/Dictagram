@@ -13,7 +13,7 @@ pub enum Tab { Dictation, Files, Languages, Models, History }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Item { Win(u8),
     Tab(Tab), Subs(Style), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
-    File, FileLang(&'static str), Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
+    File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Github, DataFolder,
@@ -234,7 +234,7 @@ enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power,
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
-        Item::Shortcut => Icon::Key, Item::Language => Icon::Globe, Item::Mixed => Icon::Swap,
+        Item::Shortcut => Icon::Key, Item::Language | Item::FileLangs => Icon::Globe, Item::Mixed => Icon::Swap,
         Item::Paragraphs => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::Autostart => Icon::Power,
@@ -442,7 +442,9 @@ impl Page<'_> {
                     let a = [x + w - 9.0 * s - wide, y + h / 2.0 - 14.0 * s, wide, 28.0 * s];
                     fill(&mut self.pix, a, 14.0 * s, [255, 255, 255, 20]);
                     self.text(t, a[0], a[1] + 5.0 * s, a[2] - 16.0 * s, 13.0, WHITE, true, Some(Align::Center));
-                    self.p.glyph(&mut self.pix, '\u{E76C}', a[0] + wide - 15.0 * s, y + h / 2.0, 9.0 * s, GREY);
+                    // down for a list that drops, right for what opens elsewhere
+                    let drops = matches!(r.item, Some(Item::Language | Item::Mic | Item::Silence | Item::FileLangs));
+                    self.p.glyph(&mut self.pix, if drops { '\u{E70D}' } else { '\u{E76C}' }, a[0] + wide - 15.0 * s, y + h / 2.0, 9.0 * s, GREY);
                 }
                 Right::Pill(t) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
@@ -801,7 +803,7 @@ impl Page<'_> {
         self.y += h + 8.0 * s;
     }
 
-    fn files(&mut self, job: &Option<Job>, style: Style, queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str) {
+    fn files(&mut self, job: &Option<Job>, style: Style, queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str, folder: &str) {
         let (s, x, w) = (self.s, self.x, self.w);
         let y = self.y;
         self.card([x, y, w, 96.0 * s], 18.0);
@@ -821,17 +823,20 @@ impl Page<'_> {
             self.waiting(queue);
         }
         if job.is_some() || !queue.is_empty() {
-            self.title("Options");
+            self.title("Options for the next file");
         }
-        let auto = !langs.iter().any(|l| l.1);
-        let mut speech = vec![("Auto", auto, Item::FileLang(""))];
-        speech.extend(langs.iter().map(|&(c, on)| (dictagram::asr::language_name(c), on, Item::FileLang(c))));
-        let note = match langs.iter().filter(|l| l.1).count() {
-            0 => "Every downloaded language, switching as the speaker does",
-            1 => "Locked: speech in other languages is left out",
-            _ => "Switches between the chosen ones only",
+        let name = dictagram::asr::language_name;
+        let picked: Vec<&str> = langs.iter().filter(|l| l.1).map(|l| l.0).collect();
+        let (value, note) = match picked.as_slice() {
+            [] => ("Auto-Detect".to_string(), "Every active language, switching as the speaker does".to_string()),
+            [one] => {
+                let model = dictagram::asr::pack_for(std::path::Path::new(folder), one).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+                (name(one).to_string(), format!("Only this is written  \u{b7}  model {}", model.unwrap_or_default()))
+            }
+            [a, b] => (format!("{} + {}", name(a), name(b)), "Switches between these two only".to_string()),
+            more => (format!("{} languages", more.len()), "Switches between the chosen ones only".to_string()),
         };
-        self.chips("Spoken language", note, &speech);
+        self.group(vec![row("Spoken language", &note, Right::Value(value), Item::FileLangs)]);
         let kinds = [("SRT", "srt"), ("VTT", "vtt"), ("Text", "txt"), ("Lyrics LRC", "lrc"), ("JSON", "json")].map(|(n, k)| (n, formats.split(',').any(|x| x == k), Item::Format(k)));
         self.chips("Save as", "One or several", &kinds);
         let folder = std::path::Path::new(out_dir).file_name().map_or_else(|| out_dir.to_string(), |n| n.to_string_lossy().into_owned());
@@ -1037,7 +1042,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Settings and history", "Kept in your user folder", Right::Value("Open".into()), Item::DataFolder),
             ]);
         }
-        Tab::Files => g.files(&m.job, m.subtitles, &m.queue, &m.file_langs, &m.formats, &m.out_dir),
+        Tab::Files => g.files(&m.job, m.subtitles, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder),
         Tab::Languages | Tab::Models => {
             g.languages(m);
             if m.query.is_empty() {

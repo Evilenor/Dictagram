@@ -90,6 +90,10 @@ pub fn render(dir: &Path) {
     let list = [popup::entry(100, "Auto-Detect", true), popup::entry(101, "Persian", false), popup::entry(102, "English", false), popup::entry(103, "Turkish", false), popup::header("Archived"), popup::Entry { dim: true, ..popup::entry(104, "Azerbaijani", false) }, popup::separator(), popup::entry(5, "Add languages\u{2026}", false)];
     let menu = popup::draw(&mut p, &list, 2, 1.5, 620.0, Some(&back), |_, _| (380, 200));
     save(dir, "menu.png", &desk, &menu.pix, menu.at.0, menu.at.1);
+    let row = |id, label: &str, on, indent, tag: &str| popup::Entry { indent, tag: tag.into(), ..popup::entry(id, label, on) };
+    let pick = [row(500, "Auto-Detect", false, false, ""), row(501, "Persian", true, false, "en-fa"), row(1000, "Persian only", false, true, "fa.tzf"), row(1001, "English + Persian", true, true, "en-fa.tzf"), row(502, "English", true, false, "en-fa"), popup::header("Archived"), popup::Entry { dim: true, ..row(503, "Azerbaijani", false, false, "az") }, popup::separator(), row(5, "Manage languages and models\u{2026}", false, false, "")];
+    let menu = popup::draw(&mut p, &pick, 3, 1.5, 620.0, Some(&back), |_, _| (380, 100));
+    save(dir, "menu-files.png", &desk, &menu.pix, menu.at.0, menu.at.1);
     let long: Vec<_> = (0..40).map(|i| popup::entry(101 + i, &format!("Language number {}", i + 1), i == 3)).collect();
     let menu = popup::draw(&mut p, &long, 7, 1.5, 620.0, Some(&back), |_, _| (10, 10));
     save(dir, "menu-long.png", &desk, &menu.pix, menu.at.0, menu.at.1);

@@ -239,9 +239,8 @@ impl App {
 
     /// Typing on the Languages page searches the list.
     fn type_char(&mut self, code: u32) {
-        if code == 27 && self.query.is_empty() && !self.capturing {
-            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(self.page, 0) };
-            return;
+        if code == 27 {
+            return; // Escape is handled as a key press
         }
         if !matches!(self.tab, Tab::Languages | Tab::History) || self.capturing {
             return;
@@ -250,7 +249,6 @@ impl App {
             8 => {
                 self.query.pop();
             }
-            27 => self.query.clear(),
             _ => match char::from_u32(code) {
                 Some(c) if !c.is_control() && self.query.chars().count() < 24 => self.query.push(c),
                 _ => return,
@@ -289,6 +287,11 @@ impl App {
         // later entries lie on top of earlier ones
         let item = self.page_hits.iter().rev().find(|h| inside(h.0, x, y))?.1;
         self.status.clear();
+        // a click anywhere else gives up waiting for a new shortcut, and brings the old one back
+        if self.capturing && item != Item::Shortcut {
+            self.capturing = false;
+            self.register();
+        }
         match item {
             Item::Win(n) => unsafe {
                 if n == 2 {
@@ -301,15 +304,21 @@ impl App {
                 self.capturing = true;
                 unsafe { UnregisterHotKey(self.main, TOGGLE) };
             }
-            Item::Language | Item::Mic | Item::Silence => {
-                let mut at = POINT { x: 0, y: 0 };
-                unsafe { GetCursorPos(&mut at) };
-                let menu = match item {
-                    Item::Mic => Menu::Mic,
-                    Item::Silence => Menu::Silence,
-                    _ => Menu::Language,
-                };
-                self.open_menu(menu, at.x, at.y);
+            Item::Language | Item::Mic | Item::Silence | Item::FileLangs => {
+                // a second click on the row that opened the list closes it
+                let toggled = self.menu_from == Some(item) && self.menu_closed.is_some_and(|t| t.elapsed() < Duration::from_millis(250));
+                if !toggled {
+                    let mut at = POINT { x: 0, y: 0 };
+                    unsafe { GetCursorPos(&mut at) };
+                    let menu = match item {
+                        Item::Mic => Menu::Mic,
+                        Item::Silence => Menu::Silence,
+                        Item::FileLangs => Menu::Files,
+                        _ => Menu::Language,
+                    };
+                    self.open_menu(menu, at.x, at.y);
+                    self.menu_from = Some(item);
+                }
             }
             Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Digits => self.toggle(item),
             Item::TalkKey(name) => {
@@ -361,17 +370,6 @@ impl App {
             Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
             Item::Subs(style) => {
                 self.cfg.subtitles = style.name().into();
-                self.cfg.save();
-                self.refresh();
-            }
-            Item::FileLang(code) => {
-                let mut on: Vec<&str> = self.cfg.file_langs.split(',').filter(|c| !c.is_empty() && !code.is_empty()).collect();
-                match on.iter().position(|c| *c == code) {
-                    Some(i) => drop(on.remove(i)),
-                    None if !code.is_empty() => on.push(code),
-                    None => {}
-                }
-                self.cfg.file_langs = on.join(",");
                 self.cfg.save();
                 self.refresh();
             }
@@ -563,6 +561,15 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             a.animate();
             None
         }),
+        0x0006 => with(|a| {
+            // left for another app while waiting for a shortcut: keep the old one working
+            if a.capturing {
+                a.capturing = false;
+                a.register();
+                a.refresh();
+            }
+            None
+        }),
         0x0005 => with(|a| {
             a.refresh();
             None
@@ -603,7 +610,15 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }
         WM_LBUTTONUP => with(|a| a.click_page(point(lp).0, point(lp).1)),
         WM_KEYDOWN | WM_SYSKEYDOWN => with(|a| {
-            a.capture(wp as u16);
+            // Escape: give up a new shortcut, else clear the search, else close the window
+            if wp as u16 != VK_ESCAPE || a.capturing {
+                a.capture(wp as u16);
+            } else if a.query.is_empty() {
+                unsafe { PostMessageW(a.page, WM_CLOSE, 0, 0) };
+            } else {
+                a.query.clear();
+                a.refresh();
+            }
             None
         }),
         WM_CHAR => with(|a| {
