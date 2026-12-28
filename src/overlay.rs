@@ -46,7 +46,8 @@ const FIELD_TOP: f32 = 52.0;
 const LINE: f32 = 22.0;
 
 const WHITE: Rgba = [255, 255, 255, 255];
-const ACCENT: Rgba = [88, 168, 243, 255];
+/// Telegram's blue, as on the app icon.
+const ACCENT: Rgba = [49, 169, 229, 255];
 const GREY: Rgba = [142, 145, 152, 255];
 const PILL: [u8; 3] = [12, 12, 15];
 const BAR: [u8; 3] = [12, 12, 15];
@@ -238,7 +239,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     for i in 0..DOTS {
         let heard = (i + m.trail.len()).checked_sub(DOTS).map_or(0.0, |j| m.trail[j]);
         let n = i as f32 / (DOTS - 1) as f32;
-        let hue = if n < 0.5 { blend([84, 214, 236, 255], ACCENT, n * 2.0) } else { blend(ACCENT, [162, 124, 255, 255], n * 2.0 - 1.0) };
+        let hue = if n < 0.5 { blend([84, 214, 236, 255], [88, 168, 243, 255], n * 2.0) } else { blend([88, 168, 243, 255], [162, 124, 255, 255], n * 2.0 - 1.0) };
         for j in -4i32..=4 {
             let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
             let c = if lit { [hue[0], hue[1], hue[2], (90.0 + 165.0 * n) as u8] } else { [255, 255, 255, 14] };
@@ -367,7 +368,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
             let r = k(base + grow * level + w * (0.7 + wave * level));
             (bx + r * a.cos(), mid + r * a.sin())
         }).collect();
-        polygon(&mut pix, &rim, [34, 153, 240, alpha]);
+        polygon(&mut pix, &rim, [ACCENT[0], ACCENT[1], ACCENT[2], alpha]);
     }
     crate::mark::button(&mut pix, bx, mid, k(32.0 + 3.0 * level), level, t);
     hits.push(([bx - k(36.0), mid - k(36.0), k(72.0), k(72.0)], Hit::Send));

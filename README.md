@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/Icon/Main.png" width="112" alt="Dictagram icon"></p>
+
 # Dictagram
 
 Offline dictation for Windows. Hold **Right Ctrl**, speak, let go, and the text lands where your cursor was.
@@ -22,6 +24,11 @@ For English and Persian take **English, Persian** and **English, Russian, Ukrain
 
 دیکته‌ی کاملاً آفلاین برای ویندوز. کلید `Right Ctrl` را نگه دارید، حرف بزنید و رها کنید تا متن همان‌جایی که مکان‌نماست نوشته شود. برای حالت هندزفری دو بار پشت سر هم بزنید (یا با `Ctrl+Shift+Space` شروع و تمام کنید).
 صدای شما از کامپیوتر خارج نمی‌شود. تشخیص گفتار با موتور متن‌باز tinyasr از تلگرام انجام می‌شود. این پروژه مستقل است و وابسته به تلگرام نیست.
+
+## Icon
+
+A send dart leaving a text cursor, on Telegram's blue. `src/mark.rs` draws it, and
+`cargo run --release --example icon` writes the files in `assets/Icon`.
 
 ## License
 

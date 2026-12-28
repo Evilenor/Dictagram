@@ -1,4 +1,4 @@
-//! The app mark: a send dart leaving a text cursor, on blue. The cursor lies close to the
+//! The app mark: a send dart leaving a text cursor, on Telegram's blue. The cursor lies close to the
 //! disc and the dart floats above it: what you say is sent from where you type.
 //! build.rs turns it into the .ico; the settings window and the popup's send button draw
 //! it live.
@@ -14,6 +14,9 @@ const TOP: f32 = 112.0;
 const STEM_W: f32 = 30.0;
 const SERIF_T: f32 = 28.0;
 const SERIF_L: f32 = 90.0;
+/// The share of the icon Telegram Desktop's disc takes at every size; ours matches, so the two
+/// sit level on the taskbar and in the tray.
+const FILL: f32 = 226.0 / 256.0;
 
 /// Shadows as (x, y, blur, strength). The icon's dart casts a wide soft one and a close
 /// one, so it floats well above the cursor, which barely leaves the disc.
@@ -26,9 +29,10 @@ const CARET: [Cast; 2] = [(-7.0, 11.0, 11.0, 0.22), (-2.0, 3.0, 2.0, 0.20)];
 /// is left out; up to 24 px (the tray) the dart stands alone.
 pub fn draw(n: u32) -> Pixmap {
     let mut pix = Pixmap::new(n, n).unwrap();
-    let view = Transform::from_scale(n as f32 / 512.0, n as f32 / 512.0);
     let tiny = n <= 24;
-    let back = PathBuilder::from_circle(256.0, 256.0, if tiny { 256.0 } else { 248.0 }).expect("disc");
+    let radius = if tiny { 256.0 } else { 248.0 };
+    let view = Transform::from_scale(n as f32 / 512.0, n as f32 / 512.0).pre_concat(scaled(FILL * 256.0 / radius));
+    let back = PathBuilder::from_circle(256.0, 256.0, radius).expect("disc");
     pix.fill_path(&back, &blue(), FillRule::Winding, view, None);
     if tiny {
         plane(&mut pix, view, scaled(1.12), 250.0, None, &[LOW]);
@@ -72,7 +76,7 @@ fn lit(pix: &mut Pixmap, view: Transform, r: f32) {
     paint.shader = LinearGradient::new(
         Point::from_xy(160.0, 0.0),
         Point::from_xy(352.0, 512.0),
-        vec![stop(0.0, 255, 255, 255, 140), stop(0.5, 255, 255, 255, 0), stop(1.0, 0, 40, 90, 110)],
+        vec![stop(0.0, 255, 255, 255, 140), stop(0.5, 255, 255, 255, 0), stop(1.0, 0, 55, 85, 110)],
         SpreadMode::Pad,
         Transform::identity(),
     )
@@ -101,27 +105,27 @@ fn cursor(pix: &mut Pixmap, view: Transform, n: u32) {
     let (x, w, t, l) = if n < 40 { (STEM - 8.0, 42.0, 40.0, 104.0) } else { (STEM, STEM_W, SERIF_T, SERIF_L) };
     let (top, end, w, l) = (TOP, 512.0 - TOP, w / 2.0, l / 2.0);
     let (r, f) = (9.0, 14.0);
-    let px = 512.0 / n as f32;
-    let snap = |v: f32| if n < 48 { (v / px).round() * px } else { v };
+    // small sizes put the edges on whole pixels
+    let snap = |v: f32, k: f32, o: f32| if n < 48 { ((v * k + o).round() - o) / k } else { v };
     let Some(beam) = rounded(&[
         (x - l, top, r), (x + l, top, r), (x + l, top + t, r), (x + w, top + t, f),
         (x + w, end - t, f), (x + l, end - t, r), (x + l, end, r), (x - l, end, r),
         (x - l, end - t, r), (x - w, end - t, f), (x - w, top + t, f), (x - l, top + t, r),
-    ].map(|(a, b, r)| (snap(a), snap(b), r))) else {
+    ].map(|(a, b, r)| (snap(a, view.sx, view.tx), snap(b, view.sy, view.ty), r))) else {
         return;
     };
     for cast in CARET {
         shadow(pix, &beam, view, cast);
     }
     if n >= 48 {
-        slab(pix, &beam, view, 8, &solid(0x86, 0xBD, 0xE8));
+        slab(pix, &beam, view, 8, &solid(0x82, 0xC0, 0xE0));
     }
     let stop = |at, r, g, b| GradientStop::new(at, Color::from_rgba8(r, g, b, 255));
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
     paint.shader = LinearGradient::new(
         Point::from_xy(x, top),
         Point::from_xy(x, end),
-        vec![stop(0.0, 0xE6, 0xF4, 0xFE), stop(1.0, 0xBA, 0xDC, 0xF7)],
+        vec![stop(0.0, 0xE5, 0xF5, 0xFC), stop(1.0, 0xB8, 0xDE, 0xF2)],
         SpreadMode::Pad,
         Transform::identity(),
     )
@@ -158,14 +162,14 @@ fn plane(pix: &mut Pixmap, view: Transform, place: Transform, notch: f32, fold: 
         shadow(pix, &dart, view, cast);
     }
     if notch == NOTCH {
-        slab(pix, &dart, view, 14, &solid(0x97, 0xC8, 0xEC));
+        slab(pix, &dart, view, 14, &solid(0x93, 0xCB, 0xE6));
     }
     pix.fill_path(&dart, &solid(255, 255, 255), FillRule::Winding, view, None);
     let Some((crest, trough)) = fold else { return };
     let Some(wave) = wave(crest, trough).transform(place) else { return };
     let Some(mut inside) = Mask::new(pix.width(), pix.height()) else { return };
     inside.fill_path(&dart, FillRule::Winding, true, view);
-    pix.fill_path(&wave, &solid(0xC4, 0xE4, 0xFA), FillRule::Winding, view, Some(&inside));
+    pix.fill_path(&wave, &solid(0xC2, 0xE6, 0xF6), FillRule::Winding, view, Some(&inside));
 }
 
 /// A soft shadow of `shape`, cast down and back, only on what is already painted.
@@ -180,7 +184,7 @@ fn shadow(pix: &mut Pixmap, shape: &Path, view: Transform, (dx, dy, soft, streng
     }
     for (p, s) in pix.data_mut().chunks_exact_mut(4).zip(a) {
         let (k, under) = (s * strength, p[3] as f32 / 255.0);
-        for (c, ink) in p[..3].iter_mut().zip([7.0, 62.0, 112.0]) {
+        for (c, ink) in p[..3].iter_mut().zip([4.0, 66.0, 100.0]) {
             *c = (*c as f32 * (1.0 - k) + ink * under * k).round() as u8;
         }
     }
@@ -222,7 +226,7 @@ fn blue() -> Paint<'static> {
     p.shader = LinearGradient::new(
         Point::from_xy(256.0, 0.0),
         Point::from_xy(256.0, 512.0),
-        vec![stop(0.0, 0x34, 0xB3, 0xF1), stop(1.0, 0x1B, 0x86, 0xD9)],
+        vec![stop(0.0, 0x31, 0xA9, 0xE5), stop(1.0, 0x08, 0x7E, 0xB9)],
         SpreadMode::Pad,
         Transform::identity(),
     )

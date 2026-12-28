@@ -172,8 +172,8 @@ pub struct Model {
 
 const WHITE: Rgba = [244,245,248,255];
 const GREY: Rgba = [138,138,138,255];
-const BLUE: Rgba = [88,168,243,255];
-const LINK: Rgba = [88,168,243,255];
+const BLUE: Rgba = [49,169,229,255]; // Telegram's blue, as on the app icon
+const LINK: Rgba = BLUE;
 const GREEN: Rgba = [76,190,110,255];
 const RED: Rgba = [232,115,122,255];
 const PURPLE: Rgba = [160,130,230,255];
@@ -649,8 +649,8 @@ impl Page<'_> {
         use crate::overlay::slab;
         let s = self.s;
         thread_local!(static LOGO: std::cell::RefCell<Option<Pixmap>> = const { std::cell::RefCell::new(None) });
-        let side = (44.0 * s).round() as u32;
-        let (x, y) = ((18.0 * s).round() as i32, (9.0 * s).round() as i32);
+        let side = (48.0 * s).round() as u32;
+        let (x, y) = ((16.0 * s).round() as i32, (7.0 * s).round() as i32);
         LOGO.with_borrow_mut(|logo| {
             if logo.as_ref().is_none_or(|l| l.width() != side) { *logo = Some(crate::mark::draw(side)); }
             if let Some(l) = logo { self.pix.draw_pixmap(x, y, l.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None); }
