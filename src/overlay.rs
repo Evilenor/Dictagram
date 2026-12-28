@@ -369,8 +369,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         }).collect();
         polygon(&mut pix, &rim, [34, 153, 240, alpha]);
     }
-    disc(&mut pix, bx, mid, k(32.0 + 3.0 * level), [34, 153, 240, 255]);
-    plane(&mut pix, bx - k(1.0), mid + k(0.5), k(29.0 + 3.0 * level), WHITE);
+    crate::mark::button(&mut pix, bx, mid, k(32.0 + 3.0 * level), level, t);
     hits.push(([bx - k(36.0), mid - k(36.0), k(72.0), k(72.0)], Hit::Send));
 
     let open = (0.2 + v.age / 0.18).min(1.0); // the panel fades in

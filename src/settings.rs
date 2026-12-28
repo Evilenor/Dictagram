@@ -648,11 +648,13 @@ impl Page<'_> {
     fn sidebar(&mut self, tab: Tab, _pill: f32, open: [f32; 4]) {
         use crate::overlay::slab;
         let s = self.s;
-        static LOGO: std::sync::OnceLock<Pixmap> = std::sync::OnceLock::new();
-        let logo = LOGO.get_or_init(|| Pixmap::decode_png(include_bytes!(concat!(env!("OUT_DIR"), "/icon.png"))).expect("logo"));
-        let k = 44.0 * s / logo.width() as f32;
-        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-        self.pix.draw_pixmap(0, 0, logo.as_ref(), &paint, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, 18.0 * s, 9.0 * s), None);
+        thread_local!(static LOGO: std::cell::RefCell<Option<Pixmap>> = const { std::cell::RefCell::new(None) });
+        let side = (44.0 * s).round() as u32;
+        let (x, y) = ((18.0 * s).round() as i32, (9.0 * s).round() as i32);
+        LOGO.with_borrow_mut(|logo| {
+            if logo.as_ref().is_none_or(|l| l.width() != side) { *logo = Some(crate::mark::draw(side)); }
+            if let Some(l) = logo { self.pix.draw_pixmap(x, y, l.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None); }
+        });
         let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
             let o = open[i].clamp(0.0, 1.2);

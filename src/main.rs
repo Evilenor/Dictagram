@@ -8,6 +8,7 @@ mod downloads;
 mod folders;
 mod history;
 mod jobs;
+mod mark;
 mod glow;
 mod overlay;
 mod page;
