@@ -23,6 +23,11 @@ pub struct Config {
     pub paragraphs: bool,
     pub paste: bool,
     pub enter: bool,
+    /// Put the cursor in a text box when it is not in one, and which box to take.
+    pub find_box: bool,
+    pub largest_box: bool,
+    /// Say how to get the words back when they may not have landed.
+    pub paste_note: bool,
     pub autostart: bool,
     /// Look for new versions and download them; installing is still asked.
     pub auto_update: bool,
@@ -63,7 +68,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl and Ctrl+Shift+Space.
     pub fn new() -> Config {
-        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
+        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
     }
 
     pub fn load() -> Config {
@@ -78,6 +83,9 @@ impl Config {
                 "paragraphs" => c.paragraphs = v == "true",
                 "paste" => c.paste = v == "true",
                 "enter" => c.enter = v == "true",
+                "find_box" => c.find_box = v == "true",
+                "largest_box" => c.largest_box = v == "true",
+                "paste_note" => c.paste_note = v == "true",
                 "autostart" => c.autostart = v == "true",
                 "auto_update" => c.auto_update = v == "true",
                 "auto_stop" => c.auto_stop = v.parse().unwrap_or(0),
@@ -103,8 +111,8 @@ impl Config {
     pub fn save(&self) {
         let c = self;
         let text = format!(
-            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nout_dir={}\n",
-            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.out_dir
+            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\n",
+            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text);
     }

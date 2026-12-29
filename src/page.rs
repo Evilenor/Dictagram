@@ -178,6 +178,9 @@ impl App {
             paragraphs: self.cfg.paragraphs,
             paste: self.cfg.paste,
             enter: self.cfg.enter,
+            find_box: self.cfg.find_box,
+            largest_box: self.cfg.largest_box,
+            paste_note: self.cfg.paste_note,
             autostart: self.cfg.autostart && !sys::autostart_blocked(),
             languages,
             mic: if self.cfg.mic.is_empty() { "Windows default".into() } else { self.cfg.mic.clone() },
@@ -270,6 +273,8 @@ impl App {
             Item::Paragraphs => self.cfg.paragraphs = !self.cfg.paragraphs,
             Item::Paste => self.cfg.paste = !self.cfg.paste,
             Item::Enter => self.cfg.enter = !self.cfg.enter,
+            Item::FindBox => self.cfg.find_box = !self.cfg.find_box,
+            Item::PasteNote => self.cfg.paste_note = !self.cfg.paste_note,
             Item::KeepHistory => self.cfg.history = !self.cfg.history,
             Item::Sounds => {
                 self.cfg.sounds = !self.cfg.sounds;
@@ -326,7 +331,8 @@ impl App {
                     self.menu_from = Some(item);
                 }
             }
-            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Digits => self.toggle(item),
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Digits | Item::FindBox | Item::PasteNote => self.toggle(item),
+            Item::PickBox(big) => self.cfg.largest_box = big,
             Item::TalkKey(name) => {
                 self.cfg.talk_key = name.into();
                 sys::set_talk_key(name);

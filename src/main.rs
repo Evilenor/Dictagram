@@ -309,7 +309,7 @@ impl App {
         (self.pill, self.copied) = (Default::default(), None);
         self.heard.clear();
         jobs::DICTATING.store(true, Ordering::SeqCst);
-        field::warm_up(self.cfg.paste);
+        field::warm_up(if self.cfg.paste { self.seek() } else { field::Seek::Off });
         unsafe {
             self.target = GetForegroundWindow();
             for timer in [2, 3, 4] {
@@ -565,6 +565,14 @@ impl App {
         }
     }
 
+    fn seek(&self) -> field::Seek {
+        match (self.cfg.find_box, self.cfg.largest_box) {
+            (false, _) => field::Seek::Off,
+            (true, false) => field::Seek::Lowest,
+            (true, true) => field::Seek::Largest,
+        }
+    }
+
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
     fn deliver(&mut self, id: u64, target: HWND, text: &str) -> bool {
         let tidied = dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits);
@@ -583,7 +591,7 @@ impl App {
         let window = unsafe { GetForegroundWindow() };
         let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window);
         let way = if paste { field::Way::Typed } else { field::Way::Copied };
-        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way }, self.main, WM_FIELD);
+        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way, seek: self.seek() }, self.main, WM_FIELD);
         true
     }
 
@@ -596,7 +604,7 @@ impl App {
 
     /// The text box has the keyboard, or there is none: the words are typed or copied.
     fn place(&mut self) {
-        for field::Job { id, window, text, way } in field::done() {
+        for field::Job { id, window, text, way, .. } in field::done() {
             // closed with Escape while the box was being looked for
             if worker::CANCELLED.load(Ordering::SeqCst) != id {
                 self.put_away(id);
@@ -625,6 +633,9 @@ impl App {
         }
         if paste && !enter {
             sys::pasted(window);
+        }
+        if !self.cfg.paste_note {
+            return;
         }
         let note = match way {
             field::Way::Typed => return,

@@ -90,6 +90,14 @@ unsafe fn focus_of(uia: Obj) -> Focus {
     }
 }
 
+/// Whether to move the keyboard to a text box, and which one to take when there are several.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Seek {
+    Off,
+    Lowest,
+    Largest,
+}
+
 /// A VARIANT holding a whole number.
 #[repr(C)]
 struct Variant {
@@ -111,13 +119,13 @@ struct Field {
     element: Com,
     kind: i32,
     name: String,
-    /// How low it sits, how big it is.
-    rank: (i32, i64),
+    /// What it is chosen by: how low it sits and how big it is, in the order asked for.
+    rank: (i64, i64),
 }
 
 /// The box in `window` a message would be written in: the lowest one, which is where message
 /// boxes sit. Search boxes are left alone, so dictated words never start a search.
-unsafe fn find(uia: Obj, window: HWND) -> Option<Field> {
+unsafe fn find(uia: Obj, window: HWND, seek: Seek) -> Option<Field> {
     // File Explorer has only its address and search bars, and words do not belong in either
     if class_of(window) == "CabinetWClass" {
         return None;
@@ -157,7 +165,8 @@ unsafe fn find(uia: Obj, window: HWND) -> Option<Field> {
             let mut r: RECT = std::mem::zeroed();
             method::<unsafe extern "system" fn(Obj, *mut RECT) -> i32>(e, 43)(e, &mut r);
             let (w, h) = (r.right.min(frame.right) - r.left.max(frame.left), r.bottom.min(frame.bottom) - r.top.max(frame.top));
-            let rank = (r.bottom, w as i64 * h as i64);
+            let (low, area) = (r.bottom as i64, w as i64 * h as i64);
+            let rank = if seek == Seek::Largest { (area, low) } else { (low, area) };
             if w < 200 || h < 12 || best.as_ref().is_some_and(|b| rank <= b.rank) {
                 continue;
             }
@@ -220,9 +229,9 @@ fn describes_itself(window: HWND) -> bool {
 static SEARCHING: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
 
 /// Finds the text box of `window` and gives it the keyboard. True when a box has it.
-unsafe fn focus_box(uia: Obj, window: HWND, give_up: &AtomicBool) -> bool {
+unsafe fn focus_box(uia: Obj, window: HWND, seek: Seek, give_up: &AtomicBool) -> bool {
     unsafe {
-        let mut field = find(uia, window);
+        let mut field = find(uia, window, seek);
         // a browser builds its accessibility tree when first asked, so an empty answer is asked again
         for _ in 0..3 {
             if field.is_some() || !describes_itself(window) || give_up.load(Relaxed) || GetForegroundWindow() != window {
@@ -233,7 +242,7 @@ unsafe fn focus_box(uia: Obj, window: HWND, give_up: &AtomicBool) -> bool {
             if focus_of(uia) == Focus::Typing {
                 return true;
             }
-            field = find(uia, window);
+            field = find(uia, window, seek);
         }
         let Some(field) = field else { return false };
         if give_up.load(Relaxed) || GetForegroundWindow() != window {
@@ -250,7 +259,7 @@ unsafe fn focus_box(uia: Obj, window: HWND, give_up: &AtomicBool) -> bool {
 /// Run when dictation starts, on a side thread: the keyboard is brought to the text box while
 /// you are still speaking, so even a program that is slow to answer is ready in time. It is also
 /// the first question a browser gets, which is what makes it build its accessibility tree.
-pub fn warm_up(may_move: bool) {
+pub fn warm_up(seek: Seek) {
     // a test build never touches the desktop
     if cfg!(feature = "uitest") {
         return;
@@ -260,8 +269,8 @@ pub fn warm_up(may_move: bool) {
     std::thread::spawn(move || {
         with_uia(|uia| unsafe {
             let window = target as HWND;
-            if focus_of(uia) != Focus::Typing && may_move && !is_shell(window) && !is_terminal(window) {
-                focus_box(uia, window, &AtomicBool::new(false));
+            if focus_of(uia) != Focus::Typing && seek != Seek::Off && !is_shell(window) && !is_terminal(window) {
+                focus_box(uia, window, seek, &AtomicBool::new(false));
             }
         });
         let mut searching = SEARCHING.lock().unwrap();
@@ -289,6 +298,7 @@ pub struct Job {
     pub text: String,
     /// Going in: `Copied` when it must not be typed. Coming out: what to do.
     pub way: Way,
+    pub seek: Seek,
 }
 
 static DONE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
@@ -304,7 +314,7 @@ pub fn send(job: Job, notify: HWND, message: u32) {
                 if job.way != Way::Copied {
                     let (window, started) = (job.window as HWND, Instant::now());
                     // whatever goes wrong while asking, the words are still delivered
-                    job.way = std::panic::catch_unwind(|| way_for(job.window as HWND)).unwrap_or(Way::Copied);
+                    job.way = std::panic::catch_unwind(|| way_for(job.window as HWND, job.seek)).unwrap_or(Way::Copied);
                     log(window, job.way, started.elapsed());
                 }
                 DONE.lock().unwrap().push(job);
@@ -339,7 +349,7 @@ fn log(window: HWND, way: Way, took: Duration) {
 
 /// Where the words can go in `window`, which is given the keyboard first if need be.
 /// Each question has its own thread: a program that has stopped answering must not stall the queue.
-fn way_for(window: HWND) -> Way {
+fn way_for(window: HWND, seek: Seek) -> Way {
     #[cfg(feature = "uitest")]
     if true {
         let told = |name: &str| std::env::var_os("DG_HITS").is_some_and(|d| std::path::PathBuf::from(d).join(name).exists());
@@ -365,8 +375,8 @@ fn way_for(window: HWND) -> Way {
         with_uia(|uia| unsafe {
             let focus = focus_of(uia);
             let _ = tx.send((focus, false));
-            if focus != Focus::Typing {
-                let there = focus_box(uia, target as HWND, &stop);
+            if focus != Focus::Typing && seek != Seek::Off {
+                let there = focus_box(uia, target as HWND, seek, &stop);
                 let _ = tx.send((focus, there));
             }
         })
@@ -408,7 +418,7 @@ mod tests {
             for window in windows {
                 let (start, mut id) = (Instant::now(), 0);
                 unsafe { GetWindowThreadProcessId(window, &mut id) };
-                let found = unsafe { find(uia, window) };
+                let found = unsafe { find(uia, window, Seek::Lowest) };
                 let what = found.map_or("nothing".into(), |f| format!("type {} {:?} bottom {}", f.kind, f.name.chars().take(30).collect::<String>(), f.rank.0));
                 println!("pid={id} [{}] {} ms -> {what}", class_of(window), start.elapsed().as_millis());
             }
@@ -474,11 +484,11 @@ mod tests {
             focused();
         }
         if std::env::var_os("DG_COLD").is_none() {
-            warm_up(true);
+            warm_up(Seek::Lowest);
             std::thread::sleep(Duration::from_millis(1500));
         }
         let started = Instant::now();
-        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed }, null_mut(), 0);
+        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed, seek: Seek::Lowest }, null_mut(), 0);
         let job = loop {
             if let Some(job) = done().pop() {
                 break job;

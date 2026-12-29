@@ -349,6 +349,18 @@ Case 'removing a model' {
   Check 'Persian still works with what is left' ($x -match '[\u0600-\u06FF]{3}') "$x $(Read-Hit 'errors.txt')"
   $env:DICTAGRAM_MODELS = $models
 }
+Case 'finding the text box settings' {
+  Boot @{ paste_note = 'false' }; [IO.File]::WriteAllText("$hits\no_target", '')
+  $x = Dictate 'en'
+  Check 'note off: copied quietly' ($x -match 'report' -and !(Read-Hit 'toast.txt') -and !(Read-Hit 'balloon.txt')) "$(Read-Hit 'toast.txt') $(Read-Hit 'balloon.txt')"
+  Remove-Item "$hits\no_target"
+  Boot; Open-Settings; Click 'Tab(Dictation)'; Click 'FindBox'; Click 'PasteNote'
+  $saved = Get-Content "$data\settings.txt" -Raw
+  Check 'both switches turn off and are saved' ($saved -match 'find_box=false' -and $saved -match 'paste_note=false') $saved
+  Click 'FindBox'; Click 'PickBox(true)'
+  $saved = Get-Content "$data\settings.txt" -Raw
+  Check 'on again, the largest box can be chosen' ($saved -match 'find_box=true' -and $saved -match 'largest_box=true') $saved
+}
 } finally {
   Kill-Test
   $env:APPDATA = $appData; Remove-Item Env:DG_HITS, Env:DICTAGRAM_MODELS -EA SilentlyContinue
