@@ -1197,6 +1197,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             a.show_page();
             None
         }),
+        // another program asks us to quit: the installer, before it replaces the file
+        WM_CLOSE => {
+            unsafe { PostQuitMessage(0) };
+            return 0;
+        }
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT, // never steal the focus from where you type
         _ if msg != 0 && msg == TASKBAR.load(Ordering::Relaxed) => {
             add_tray(hwnd);

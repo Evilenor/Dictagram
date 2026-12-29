@@ -12,31 +12,12 @@ fn main() {
         return;
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    std::fs::write(out.join("app.ico"), ico(&[16, 20, 24, 32, 40, 48, 64, 128, 256])).unwrap();
+    std::fs::write(out.join("app.ico"), mark::ico(&[16, 20, 24, 32, 40, 48, 64, 128, 256])).unwrap();
     std::fs::write(out.join("app.manifest"), MANIFEST).unwrap();
     let quoted = |p: &Path| p.display().to_string().replace('\\', "\\\\");
     let rc = format!("1 ICON \"{}\"\n1 24 \"{}\"\n", quoted(&out.join("app.ico")), quoted(&out.join("app.manifest")));
     std::fs::write(out.join("app.rc"), rc).unwrap();
     embed_resource::compile(out.join("app.rc"), embed_resource::NONE).manifest_required().unwrap();
-}
-
-/// An .ico file holding one PNG per size.
-fn ico(sizes: &[u32]) -> Vec<u8> {
-    let images: Vec<(u32, Vec<u8>)> = sizes.iter().map(|&n| (n, mark::draw(n).encode_png().unwrap())).collect();
-    let mut file = vec![0, 0, 1, 0];
-    file.extend((images.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * images.len();
-    for (n, png) in &images {
-        let side = if *n >= 256 { 0 } else { *n as u8 };
-        file.extend([side, side, 0, 0, 1, 0, 32, 0]);
-        file.extend((png.len() as u32).to_le_bytes());
-        file.extend((offset as u32).to_le_bytes());
-        offset += png.len();
-    }
-    for (_, png) in &images {
-        file.extend_from_slice(png);
-    }
-    file
 }
 
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

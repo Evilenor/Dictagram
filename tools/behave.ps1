@@ -172,8 +172,10 @@ Case 'languages' {
   Boot
   $fa = Dictate 'fa_00'
   Check 'Auto: Persian speech gives Persian text' ($fa -match '[\u0600-\u06FF]{3}') $fa
-  $tr = Dictate 'tr_00'
-  Check 'Auto: Turkish speech gives Turkish text' ($tr -cmatch '[\u0131\u015F\u011F\u0130\u015E]') $tr
+  if (Test-Path "$models\tr-az.tzf") {
+    $tr = Dictate 'tr_00'
+    Check 'Auto: Turkish speech gives Turkish text' ($tr -cmatch '[\u0131\u015F\u011F\u0130\u015E]') $tr
+  } else { '  skip  Turkish speech: its model is not installed' }
   $mix = Dictate 'mixed'
   Check 'Auto: English then Persian in one breath keeps both' ($mix -match 'report' -and $mix -match '[\u0600-\u06FF]{3}') $mix
   Boot @{ archived = 'tr,az' }

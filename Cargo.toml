@@ -72,4 +72,4 @@ panic = "unwind"
 strip = true
 
 [workspace]
-exclude = ["engine"]
+exclude = ["engine", "setup"]

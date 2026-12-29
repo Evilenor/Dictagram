@@ -11,19 +11,31 @@ with a panel inspired by Telegram's voice dictation. An independent project, **n
 
 - Live text while you speak, automatic language detection, mixed Persian + English
 - Auto-paste, optional auto-send with Enter
-- Audio files to text, subtitles (`.srt`) and timed lyrics (`.lrc`)
+- Audio and video files to text and subtitles (`.srt`, `.vtt`, `.txt`, `.lrc`, `.json`)
 - 75 languages, about 30-40 MB each, downloaded from inside the app
 - Pure Rust, no runtime to install
 
 ## Start
 
-Download `Dictagram.exe` from [Releases](../../releases), run it, and download a language on the settings page.
+Download `Dictagram-Setup.exe` from [Releases](../../releases) and run it. It installs to
+`Program Files\The Evilenor\Dictagram`; remove it from Windows' Apps list (your models and settings stay).
+`Dictagram.exe` on the same page runs without installing. Then download a language on the settings page.
 For English and Persian take **English, Persian** and **English, Russian, Ukrainian** (the stronger English model).
 
 ## فارسی
 
 دیکته‌ی کاملاً آفلاین برای ویندوز. کلید `Right Ctrl` را نگه دارید، حرف بزنید و رها کنید تا متن همان‌جایی که مکان‌نماست نوشته شود. برای حالت هندزفری دو بار پشت سر هم بزنید (یا با `Ctrl+Shift+Space` شروع و تمام کنید).
 صدای شما از کامپیوتر خارج نمی‌شود. تشخیص گفتار با موتور متن‌باز tinyasr از تلگرام انجام می‌شود. این پروژه مستقل است و وابسته به تلگرام نیست.
+
+## Build
+
+```
+cargo build --release                               # target\release\Dictagram.exe
+cargo build --release --manifest-path setup\Cargo.toml # setup\target\release\Dictagram-Setup.exe
+```
+
+The installer packs the app, so build the app first. Tests are the scripts in `tools\`, run through
+`tools\uitest-run.ps1` on a desktop nobody sees.
 
 ## Icon
 

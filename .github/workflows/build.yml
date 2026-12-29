@@ -24,6 +24,9 @@ jobs:
       - name: Build
         run: cargo build --release
 
+      - name: Installer
+        run: cargo build --release --manifest-path setup/Cargo.toml
+
       - name: Smoke test (real models, synthetic English speech)
         shell: powershell
         run: |
@@ -63,7 +66,7 @@ jobs:
       - name: Package
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item target/release/Dictagram.exe, target/release/dictagram-cli.exe, LICENSE, README.md dist
+          Copy-Item target/release/Dictagram.exe, target/release/dictagram-cli.exe, setup/target/release/Dictagram-Setup.exe, LICENSE, README.md dist
           Compress-Archive dist/* Dictagram-windows-x64.zip
           Get-ChildItem dist, Dictagram-windows-x64.zip | Format-Table Name, Length
 
@@ -80,10 +83,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete nightly --yes --cleanup-tag 2>$null
-          gh release create nightly Dictagram-windows-x64.zip target/release/Dictagram.exe --prerelease --title 'Nightly build' --notes "Automatic build of $env:GITHUB_SHA" --target $env:GITHUB_SHA
+          gh release create nightly setup/target/release/Dictagram-Setup.exe Dictagram-windows-x64.zip target/release/Dictagram.exe --prerelease --title 'Nightly build' --notes "Automatic build of $env:GITHUB_SHA" --target $env:GITHUB_SHA
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME Dictagram-windows-x64.zip target/release/Dictagram.exe --generate-notes
+        run: gh release create $env:GITHUB_REF_NAME setup/target/release/Dictagram-Setup.exe Dictagram-windows-x64.zip target/release/Dictagram.exe --generate-notes
