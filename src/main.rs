@@ -1311,6 +1311,7 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_ref().and_then(|a| a.to_str()) {
         Some("--render") => return render::render(args.next().unwrap_or_else(|| ".".into()).as_ref()),
+        Some("--promo") => return render::promo(args.next().unwrap_or_else(|| ".".into()).as_ref()),
         Some("--selftest") => return jobs::selftest(args.next().unwrap_or_default().into(), args.next().unwrap_or_default().into()),
         Some("--download") => {
             let name = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();

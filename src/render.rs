@@ -123,7 +123,7 @@ pub fn render(dir: &Path) {
         }
         let _ = settings::draw(p, model, 885, 840, 1.5, scroll, false).0.save_png(dir.join(name));
     };
-    model.hover = Some(settings::Item::Tab(Tab::Files));
+    model.hover = None;
     page("settings.png", &model, &mut p, 0.0);
     let _ = settings::draw(&mut p, &model, 885, 2500, 1.5, 0.0, false).0.save_png(dir.join("dictation_tall.png"));
     model.tab = Tab::Languages;
@@ -135,7 +135,7 @@ pub fn render(dir: &Path) {
     page("files.png", &model, &mut p, 0.0);
     let running = (model.job.take(), std::mem::take(&mut model.queue));
     model.staged = vec!["E01 - The End.mkv".into(), "گفتگوی تیم.m4a".into(), "lecture.mp4".into()];
-    model.hover = Some(settings::Item::Tab(Tab::History));
+    model.hover = None;
     page("files_ready.png", &model, &mut p, 0.0);
     model.hover = None;
     model.staged.clear();
@@ -172,4 +172,76 @@ pub fn render(dir: &Path) {
         times += &format!("{:?}: {:.1} ms\n", ["Dictation", "Files", "Languages", "", "History", "About"][tab as usize], start.elapsed().as_secs_f32() * 1000.0 / 40.0);
     }
     let _ = std::fs::write(dir.join("timing.txt"), times);
+}
+
+/// `--promo DIR`: the panel in action, frame by frame at 20 a second, for the README animation.
+pub fn promo(dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let mut p = Painter::new();
+    let (w, h) = (1100u32, 640u32);
+    let mut stage = Pixmap::new(w, h).expect("stage");
+    for (i, px) in stage.data_mut().chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
+        let near = (1.0 - ((x - 550.0).powi(2) / 1.9 + (y - 640.0).powi(2)).sqrt() / 640.0).max(0.0);
+        px.copy_from_slice(&[(11.0 + 14.0 * near) as u8, (13.0 + 40.0 * near) as u8, (20.0 + 84.0 * near) as u8, 255]);
+    }
+    let scenes = [
+        ("English", "Hold right control and just speak. Your words appear while you are still talking."),
+        ("Persian", "امروز با تیم یه meeting داریم و بعدش این feature جدید رو push می‌کنیم روی GitHub."),
+    ];
+    let mut frames = Vec::new();
+    let mut view = overlay::View { language: "Auto".into(), was: String::new(), swap: 1.0, age: 0.0, copied: false, words: Vec::new(), ms: 0, level: 0.0, paused: false, finishing: false, polishing: false, clock: 0.0, message: String::new() };
+    let start = std::time::Instant::now();
+    let mut tick = 0u32;
+    let mut shoot = |view: &mut overlay::View, p: &mut Painter| {
+        let due = start + std::time::Duration::from_millis(50 * tick as u64);
+        std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
+        let t = tick as f32 * 0.05;
+        (view.age, view.clock, view.ms) = (t, t, (t * 1000.0) as u128);
+        view.swap = (view.swap + 0.14).min(1.0);
+        let (pix, _) = overlay::draw(p, view, 2.0, None);
+        let mut frame = stage.clone();
+        frame.draw_pixmap((w as i32 - pix.width() as i32) / 2, h as i32 - pix.height() as i32 - 16, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        frames.push(frame);
+        tick += 1;
+    };
+    let voice = |i: u32| ((i as f32 * 0.55).sin().abs() * 0.6 + (i as f32 * 0.19).cos().abs() * 0.4).min(1.0);
+    let mut i = 0u32;
+    for (language, text) in scenes {
+        view.words.clear();
+        view.polishing = false;
+        for _ in 0..12 {
+            view.level = 0.05;
+            shoot(&mut view, &mut p);
+        }
+        view.was = std::mem::replace(&mut view.language, language.into());
+        view.swap = 0.0;
+        for word in text.split(' ') {
+            let n = view.words.len();
+            if n >= 2 {
+                view.words[n - 2].1 = Kind::Final;
+            }
+            view.words.push((word.to_string(), Kind::Tail, false));
+            for _ in 0..5 {
+                i += 1;
+                view.level = voice(i);
+                shoot(&mut view, &mut p);
+            }
+        }
+        for word in &mut view.words {
+            word.1 = Kind::Final;
+        }
+        view.polishing = true;
+        for _ in 0..18 {
+            view.level = 0.0;
+            shoot(&mut view, &mut p);
+        }
+        view.polishing = false;
+        for _ in 0..22 {
+            shoot(&mut view, &mut p);
+        }
+    }
+    for (n, frame) in frames.iter().enumerate() {
+        let _ = frame.save_png(dir.join(format!("{n:04}.png")));
+    }
 }
