@@ -16,6 +16,7 @@ mod popup;
 mod render;
 mod settings;
 mod sys;
+mod update;
 mod worker;
 
 use std::cell::RefCell;
@@ -47,6 +48,14 @@ use crate::overlay::Hit;
 use crate::settings::{Item, Tab};
 use crate::sys::{Config, wide};
 use crate::worker::{Cmd, Shared};
+
+/// Tells the windows that something about an update changed.
+pub(crate) fn update_news(hwnd: isize) -> impl Fn() + Clone + Send + 'static {
+    move || {
+        PAGE_NEWS.store(true, Ordering::SeqCst);
+        news(hwnd);
+    }
+}
 
 const WM_ENGINE: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
@@ -624,6 +633,9 @@ impl App {
         if let Some(n) = notice {
             self.balloon(&n);
             self.status = n;
+        }
+        if let Some(n) = update::announce() {
+            self.balloon(&n);
         }
         for (id, text) in results {
             let Some(target) = self.pending.remove(&id) else { continue };
@@ -1300,6 +1312,8 @@ fn main() {
             listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
         };
         app.register();
+        update::AUTO.store(app.cfg.auto_update, Ordering::SeqCst);
+        update::watch(update_news(main as isize));
         if sys::installed().is_empty() {
             app.tab = Tab::Languages;
             app.status = "Download a language to begin. It then runs entirely on this PC.".into();

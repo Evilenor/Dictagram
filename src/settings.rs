@@ -8,7 +8,7 @@ use crate::jobs::{Job, JobState};
 use dictagram::subs::{STYLES, Style};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Dictation, Files, Languages, Models, History }
+pub enum Tab { Dictation, Files, Languages, Models, History, About }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Item { Win(u8),
@@ -16,7 +16,7 @@ pub enum Item { Win(u8),
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
-    TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Github, DataFolder,
+    TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     Forget(usize), Export, Unqueue(usize), OutHere, OutPick,
     Start, Unstage(usize), ClearStaged,
 }
@@ -162,6 +162,8 @@ pub struct Model {
     pub folder: String,
     pub space: String,
     pub keep_history: bool,
+    pub update: crate::update::State,
+    pub auto_update: bool,
     /// (when, text), newest first.
     pub history: Vec<(String, String)>,
     pub languages: Vec<Lang>,
@@ -234,7 +236,7 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip }
+enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info }
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
@@ -244,7 +246,7 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder => Icon::Folder, Item::Import => Icon::Box,
         Item::Sounds => Icon::Sound, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
-        Item::Reset => Icon::Reset, Item::Github => Icon::Link, Item::Export => Icon::Save,
+        Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save,
         _ => return None,
     })
 }
@@ -292,7 +294,7 @@ impl Page<'_> {
             Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
-            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}',
+            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => '\u{E946}',
         };
         let s = self.s;
         self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
@@ -338,10 +340,10 @@ impl Page<'_> {
 
     /// The lit header. It only moves for a moment after the window opens, so it is painted into a
     /// picture of its own and copied until something about it changes: scrolling costs nothing.
-    fn hero(&mut self, keys: &str) {
+    fn hero(&mut self, keys: &str, tall: f32, paint: fn(&mut Self, &str, Area, f32)) {
         type Kept = Option<((u32, u32, u32, String), Pixmap)>;
         thread_local!(static KEPT: std::cell::RefCell<Kept> = Default::default());
-        let (s, wide, high) = (self.s, self.w.round(), (108.0 * self.s).round());
+        let (s, wide, high) = (self.s, self.w.round(), (tall * self.s).round());
         let pad = (28.0 * s).ceil() + 1.0; // as far as the light reaches
         let moment = (self.entered.min(2.4) * 30.0).floor() / 30.0;
         let wanted = (wide as u32, s.to_bits(), moment.to_bits(), keys.to_string());
@@ -349,13 +351,13 @@ impl Page<'_> {
             if kept.as_ref().is_none_or(|k| k.0 != wanted) {
                 let empty = Pixmap::new((wide + 2.0 * pad) as u32, (high + 2.0 * pad) as u32).expect("header size");
                 let page = std::mem::replace(&mut self.pix, empty);
-                self.paint_hero(keys, [pad, pad, wide, high], moment);
+                paint(self, keys, [pad, pad, wide, high], moment);
                 *kept = Some((wanted, std::mem::replace(&mut self.pix, page)));
             }
             let picture = &kept.as_ref().expect("just made").1;
             lay(&mut self.pix, picture, (self.x.round() - pad) as i32, (self.y.round() - pad) as i32);
         });
-        self.y += 134.0 * s;
+        self.y += (tall + 26.0) * s;
     }
 
     fn paint_hero(&mut self, says: &str, a: Area, moment: f32) {
@@ -664,9 +666,97 @@ impl Page<'_> {
         self.hits.push((a, item));
     }
 
+    fn about(&mut self, m: &Model) {
+        use crate::update::State;
+        self.hero("about", 172.0, Page::paint_about);
+        let modes = [("Automatic", true), ("Manual", false)].map(|(name, on)| (name, m.auto_update == on, Item::AutoUpdate(on)));
+        self.chips("Updates", "Automatic downloads new versions from GitHub; you say when to install", &modes);
+        let check = Some(("Check now", Item::UpdateCheck));
+        let (label, note, action) = match &m.update {
+            State::Unknown => ("Not checked yet".to_string(), "", check),
+            State::Checking => ("Looking for a new version\u{2026}".into(), "", None),
+            State::Latest => ("You have the latest version".into(), "", check),
+            State::Unpublished => ("No release is published yet".into(), "", check),
+            State::Found(r) => (format!("Version {} is available", r.version), "", Some(("Download", Item::UpdateGet))),
+            State::Downloading(r) => (format!("Downloading version {}\u{2026}", r.version), "", None),
+            State::Ready(r) => (format!("Version {} is ready", r.version), "Windows asks once; settings and models stay", Some(("Install", Item::UpdateInstall))),
+            State::Failed(e) => ("The update did not work".into(), e.as_str(), Some(("Try again", Item::UpdateCheck))),
+        };
+        let (right, item) = action.map_or((Right::Nothing, None), |(t, i)| (Right::Pill(t), Some(i)));
+        self.group(vec![Row { label, note: note.into(), right, item, extra: None, badge: None }]);
+        self.support();
+        let visit = |name: &str, note: &str, address: &'static str| row(name, note, Right::Value("Open".into()), Item::Web(address));
+        self.title("Credits");
+        self.group(vec![
+            visit("TinyASR speech models", "Telegram's on-device models, on Hugging Face", "https://huggingface.co/TelegramMessenger/TinyASR"),
+            visit("tinyasr recognizer", "The engine in Rust, by dkaraush, GPL-3.0", "https://github.com/dkaraush/tinyasr"),
+            visit("Dictator", "Telegram's dictation app for Mac; this design follows it", "https://github.com/TelegramMessenger/Dictator"),
+            visit("Telegram for Android", "Icons and type, GPL-2.0 or later", "https://github.com/DrKLO/Telegram"),
+            visit("Silero VAD", "Finds where speech starts and ends, MIT", "https://github.com/snakers4/silero-vad"),
+        ]);
+        self.title("The Evilenor");
+        self.links(&[
+            ("Website", "https://the-evilenor.vercel.app"),
+            ("GitHub", "https://github.com/Evilenor"),
+            ("X", "https://x.com/evilenor0"),
+            ("Telegram", "https://t.me/TheEvilenor"),
+        ]);
+        self.group(vec![
+            visit("Source code", "github.com/Evilenor/Dictagram", "https://github.com/Evilenor/Dictagram"),
+            row("Settings and history", "Kept in your user folder", Right::Value("Open".into()), Item::DataFolder),
+        ]);
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        self.text("An independent project, not made by or affiliated with Telegram.", x, y, w, 11.5, GREY, false, Some(Align::Center));
+        self.y += 24.0 * s;
+    }
+
+    /// The top of the About page: the app's own mark, its name and what it promises.
+    fn paint_about(&mut self, _: &str, a: Area, moment: f32) {
+        let (s, [x, y, w, _]) = (self.s, a);
+        crate::overlay::slab(&mut self.pix, a, 24.0 * s, [12, 12, 15], true, s);
+        crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7 + moment, 0.45, false);
+        let logo = crate::mark::draw((64.0 * s).round() as u32);
+        let left = (x + w / 2.0 - logo.width() as f32 / 2.0).round() as i32;
+        self.pix.draw_pixmap(left, (y + 16.0 * s).round() as i32, logo.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
+        self.text("Dictagram", x, y + 84.0 * s, w, 22.0, WHITE, true, Some(Align::Center));
+        self.text(concat!("Version ", env!("CARGO_PKG_VERSION")), x, y + 116.0 * s, w, 12.0, LINK, true, Some(Align::Center));
+        self.text("Made for Telegram fans. Your voice and text never leave this PC.", x, y + 141.0 * s, w, 12.5, GREY, false, Some(Align::Center));
+    }
+
+    /// The way to help the project along.
+    fn support(&mut self) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        self.card([x, y, w, 84.0 * s], 24.0);
+        disc(&mut self.pix, x + 38.0 * s, y + 42.0 * s, 20.0 * s, [232, 115, 122, 46]);
+        self.p.glyph(&mut self.pix, '\u{EB52}', x + 38.0 * s, y + 42.0 * s, 18.0 * s, RED);
+        let room = w - 216.0 * s;
+        self.text("Support Dictagram", x + 70.0 * s, y + 20.0 * s, room, 15.0, WHITE, true, None);
+        let note = self.fit("Free and open source. A donation keeps it growing.", room, 12.0);
+        self.text(&note, x + 70.0 * s, y + 44.0 * s, room, 12.0, GREY, false, None);
+        self.button(x + w - 134.0 * s, y + 25.0 * s, "Donate", LINK, Item::Web("https://the-evilenor.vercel.app/support"));
+        self.y += 98.0 * s;
+    }
+
+    /// A row of round-ended buttons that open in the browser.
+    fn links(&mut self, links: &[(&str, &'static str)]) {
+        self.heading();
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        self.card([x, y, w, 58.0 * s], 23.0);
+        let n = links.len() as f32;
+        let each = (w - 22.0 * s - (n - 1.0) * 8.0 * s) / n;
+        for (i, &(name, address)) in links.iter().enumerate() {
+            let a = [x + 11.0 * s + i as f32 * (each + 8.0 * s), y + 11.0 * s, each, 36.0 * s];
+            let item = Item::Web(address);
+            fill(&mut self.pix, a, 18.0 * s, [255, 255, 255, if self.hover == Some(item) { 52 } else { 22 }]);
+            self.text(name, a[0], a[1] + 8.0 * s, each, 13.0, WHITE, true, Some(Align::Center));
+            self.hits.push((a, item));
+        }
+        self.y += 72.0 * s;
+    }
+
     /// Circles that spring open under the pointer to say their name.
     /// The four pages as icons in one floating dock; a name shows only while the pointer is on its icon.
-    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 4]) {
+    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 5]) {
         use crate::overlay::slab;
         let s = self.s;
         thread_local!(static LOGO: std::cell::RefCell<Option<Pixmap>> = const { std::cell::RefCell::new(None) });
@@ -676,9 +766,9 @@ impl Page<'_> {
             if logo.as_ref().is_none_or(|l| l.width() != side) { *logo = Some(crate::mark::draw(side)); }
             if let Some(l) = logo { self.pix.draw_pixmap(x, y, l.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None); }
         });
-        let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock)];
+        let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock), (Tab::About, "About", Icon::Info)];
         let (cx, top, step) = (40.0 * s, 78.0 * s, 54.0 * s);
-        let dock = [cx - 28.0 * s, top, 56.0 * s, 4.0 * step + 8.0 * s];
+        let dock = [cx - 28.0 * s, top, 56.0 * s, 5.0 * step + 8.0 * s];
         slab(&mut self.pix, dock, 28.0 * s, [13, 14, 19], true, s);
         crate::canvas::toplight(&mut self.pix, dock, 28.0 * s, 20);
         let first = top + 4.0 * s + step / 2.0;
@@ -745,7 +835,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Talk key" => Some(Icon::Mic), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), _ => None };
+        let icon = match title { "Talk key" => Some(Icon::Mic), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), _ => None };
         let lead = if icon.is_some() { 62.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -981,7 +1071,7 @@ impl Page<'_> {
     }
 }
 
-struct Motion { last: std::time::Instant, tab: Tab, pill: f32, scroll: f32, hover: Option<Item>, glow: f32, moving: bool, open: [f32; 4], speed: [f32; 4] }
+struct Motion { last: std::time::Instant, tab: Tab, pill: f32, scroll: f32, hover: Option<Item>, glow: f32, moving: bool, open: [f32; 5], speed: [f32; 5] }
 static MOTION: std::sync::Mutex<Option<Motion>> = std::sync::Mutex::new(None);
 
 /// Whether something on the page is still easing into place.
@@ -990,12 +1080,12 @@ pub fn moving() -> bool {
 }
 
 /// One frame of the sliding selection, the smooth scroll and the hover fade.
-fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 4]) {
-    let index = match m.tab { Tab::Dictation => 0.0, Tab::Files => 1.0, Tab::Languages | Tab::Models => 2.0, Tab::History => 3.0 };
-    let wanted = [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History].map(|t| if m.hover == Some(Item::Tab(t)) { 1.0f32 } else { 0.0 });
+fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 5]) {
+    let index = match m.tab { Tab::Dictation => 0.0, Tab::Files => 1.0, Tab::Languages | Tab::Models => 2.0, Tab::History => 3.0, Tab::About => 4.0 };
+    let wanted = [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::About].map(|t| if m.hover == Some(Item::Tab(t)) { 1.0f32 } else { 0.0 });
     let now = std::time::Instant::now();
     let mut lock = MOTION.lock().unwrap();
-    let o = lock.get_or_insert(Motion { last: now, tab: m.tab, pill: index, scroll, hover: m.hover, glow: 1.0, moving: false, open: wanted, speed: [0.0; 4] });
+    let o = lock.get_or_insert(Motion { last: now, tab: m.tab, pill: index, scroll, hover: m.hover, glow: 1.0, moving: false, open: wanted, speed: [0.0; 5] });
     let dt = (now - o.last).as_secs_f32().min(0.03);
     let k = 1.0 - (-18.0 * dt).exp();
     o.last = now;
@@ -1007,10 +1097,10 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 4]) {
     o.scroll += (scroll - o.scroll) * k;
     o.glow += (1.0 - o.glow) * k;
     // cards are still rising for the first moment on every tab; only Dictation's header keeps moving longer
-    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || m.entered < 1.6 || (m.tab == Tab::Dictation && m.entered < 2.4);
+    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || m.entered < 1.6 || (matches!(m.tab, Tab::Dictation | Tab::About) && m.entered < 2.4);
     if !o.moving { (o.pill, o.scroll, o.glow) = (index, scroll, 1.0); }
     // a spring with a little overshoot
-    for i in 0..4 {
+    for i in 0..5 {
         o.speed[i] = (o.speed[i] + (wanted[i] - o.open[i]) * 380.0 * dt) * (-24.0 * dt).exp();
         o.open[i] += o.speed[i] * dt;
         if (wanted[i] - o.open[i]).abs() < 0.004 && o.speed[i].abs() < 0.05 {
@@ -1070,7 +1160,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             g.hero(&match crate::sys::talk_label(&m.talk) {
                 Some(key) => format!("Hold {key} and speak"),
                 None => format!("Press {} and speak", m.shortcut),
-            });
+            }, 108.0, Page::paint_hero);
             let keys = [("Right Ctrl", "rctrl"), ("Right Alt", "ralt"), ("Caps Lock", "caps"), ("Off", "off")]
                 .map(|(name, key)| (name, m.talk == key, Item::TalkKey(key)));
             let about = match m.talk.as_str() {
@@ -1115,11 +1205,6 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
                 row(if armed { "Click again to reset everything" } else { "Reset all settings" }, "", Right::Nothing, Item::Reset),
             ]);
-            g.title("About");
-            g.group(vec![
-                row(concat!("Dictagram ", env!("CARGO_PKG_VERSION")), "Your voice and text never leave this PC. Open source, GPL-3.0", Right::Value("GitHub".into()), Item::Github),
-                row("Settings and history", "Kept in your user folder", Right::Value("Open".into()), Item::DataFolder),
-            ]);
         }
         Tab::Files => g.files(&m.job, m.subtitles, &m.staged, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder),
         Tab::Languages | Tab::Models => {
@@ -1129,6 +1214,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             }
         }
         Tab::History => g.history(m),
+        Tab::About => g.about(m),
     }
     if g.pending.is_some() {
         g.group(Vec::new());
@@ -1147,7 +1233,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     g.hits.retain(|(a, _)| a[1] + a[3] / 2.0 > 62.0 * s);
     let column_right = g.x + g.w;
     g.sidebar(m.tab, pill, open);
-    let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", _ => "Languages" };
+    let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About => "About", _ => "Languages" };
     let a = [g.x, 16.0 * s, (name.len() as f32 * 8.4 + 34.0) * s, 30.0 * s];
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));

@@ -110,7 +110,7 @@ pub fn render(dir: &Path) {
         ],
         query: String::new(), status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
-        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true,
+        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, update: crate::update::State::Latest, auto_update: true,
         history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into()), ("12-27 13:58".into(), fa.into())],
         packs: [("en-fa.tzf", "English + Persian", State::Missing), ("fa.tzf", "Persian", State::Installed), ("tr-az.tzf", "Turkish + Azerbaijani", State::Installed), ("ar.tzf", "Arabic", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }), ("fr-de.tzf", "French + German", State::Partial(9_000_000)), ("ja.tzf", "Japanese", State::Failed("network error: the connection was reset".into())), ("zh.tzf", "Chinese", State::Missing)]
             .into_iter().enumerate().map(|(pack, (file, title, state))| settings::Pack { pack, file, title: title.into(), bytes: 31_300_000, state }).collect(),
@@ -147,17 +147,24 @@ pub fn render(dir: &Path) {
     page("models.png", &model, &mut p, 0.0);
     model.tab = Tab::History;
     page("history.png", &model, &mut p, 0.0);
+    model.tab = Tab::About;
+    model.entered = 2.4;
+    model.hover = None;
+    page("about.png", &model, &mut p, 0.0);
+    let _ = settings::draw(&mut p, &model, 885, 1600, 1.5, 0.0, false).0.save_png(dir.join("about_tall.png"));
+    model.update = crate::update::State::Ready(crate::update::Release { version: "0.2.0".into(), url: String::new(), sha256: String::new() });
+    page("about_ready.png", &model, &mut p, 420.0);
 
     // what one frame of the settings window costs, at the size and scale of a 125% screen
     let mut times = String::new();
-    for tab in [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History] {
+    for tab in [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::About] {
         (model.tab, model.hover) = (tab, None);
         let start = std::time::Instant::now();
         for i in 0..40 {
             model.entered = i as f32 * 0.04;
             std::hint::black_box(settings::draw(&mut p, &model, 737, 700, 1.25, 0.0, false));
         }
-        times += &format!("{:?}: {:.1} ms\n", ["Dictation", "Files", "Languages", "", "History"][tab as usize], start.elapsed().as_secs_f32() * 1000.0 / 40.0);
+        times += &format!("{:?}: {:.1} ms\n", ["Dictation", "Files", "Languages", "", "History", "About"][tab as usize], start.elapsed().as_secs_f32() * 1000.0 / 40.0);
     }
     let _ = std::fs::write(dir.join("timing.txt"), times);
 }

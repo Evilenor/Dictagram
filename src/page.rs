@@ -186,6 +186,8 @@ impl App {
             folder: models_dir().display().to_string(),
             space,
             keep_history: self.cfg.history,
+            update: crate::update::STATE.lock().unwrap().clone(),
+            auto_update: self.cfg.auto_update,
             history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone())).collect() } else { Vec::new() },
             query: self.query.clone(),
             status: self.status.clone(),
@@ -341,12 +343,23 @@ impl App {
                         sys::set_autostart(false);
                     }
                     self.cfg = sys::Config::new();
+                    crate::update::AUTO.store(self.cfg.auto_update, Ordering::SeqCst);
                     self.register();
                     let _ = self.tx.send(crate::worker::Cmd::Wake);
                     self.status = "All settings are back to how they were installed.".into();
                 }
             }
-            Item::Github => open(std::path::Path::new("https://github.com/Evilenor/Dictagram")),
+            Item::Web(address) => open(std::path::Path::new(address)),
+            Item::AutoUpdate(on) => {
+                self.cfg.auto_update = on;
+                crate::update::AUTO.store(on, Ordering::SeqCst);
+                if on {
+                    crate::update::check(true, crate::update_news(self.main as isize));
+                }
+            }
+            Item::UpdateCheck => crate::update::check(self.cfg.auto_update, crate::update_news(self.main as isize)),
+            Item::UpdateGet => crate::update::check(true, crate::update_news(self.main as isize)),
+            Item::UpdateInstall => crate::update::install(crate::update_news(self.main as isize)),
             Item::DataFolder => open(&sys::data_dir()),
             Item::Forget(i) => {
                 if i < self.history.len() {

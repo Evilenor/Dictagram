@@ -24,6 +24,8 @@ pub struct Config {
     pub paste: bool,
     pub enter: bool,
     pub autostart: bool,
+    /// Look for new versions and download them; installing is still asked.
+    pub auto_update: bool,
     /// Seconds of silence that end hands-free dictation; 0 keeps listening.
     pub auto_stop: u32,
     /// Microphone by name; empty: the Windows default.
@@ -61,7 +63,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl and Ctrl+Shift+Space.
     pub fn new() -> Config {
-        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
+        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
     }
 
     pub fn load() -> Config {
@@ -77,6 +79,7 @@ impl Config {
                 "paste" => c.paste = v == "true",
                 "enter" => c.enter = v == "true",
                 "autostart" => c.autostart = v == "true",
+                "auto_update" => c.auto_update = v == "true",
                 "auto_stop" => c.auto_stop = v.parse().unwrap_or(0),
                 "mic" => c.mic = v.to_string(),
                 "history" => c.history = v == "true",
@@ -100,8 +103,8 @@ impl Config {
     pub fn save(&self) {
         let c = self;
         let text = format!(
-            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nout_dir={}\n",
-            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.out_dir
+            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nout_dir={}\n",
+            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.out_dir
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text);
     }

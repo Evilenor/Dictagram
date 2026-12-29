@@ -4,7 +4,8 @@
 
 Offline dictation for Windows. Hold **Right Ctrl**, speak, let go, and the text lands where your cursor was.
 Tap it twice to keep listening hands-free, or start and stop with **Ctrl+Shift+Space**.
-Your voice never leaves the PC; the internet is only used to download language models.
+Made for Telegram fans who want privacy: your voice and text never leave the PC. The internet is only used to
+download language models and to ask GitHub for a new version (set updates to Manual on the About page to stop that).
 
 It runs on [tinyasr](https://github.com/dkaraush/tinyasr), the small speech recognizer Telegram open-sourced,
 with a panel inspired by Telegram's voice dictation. An independent project, **not affiliated with Telegram**.
@@ -19,7 +20,7 @@ with a panel inspired by Telegram's voice dictation. An independent project, **n
 
 Download `Dictagram-Setup.exe` from [Releases](../../releases) and run it. It installs to
 `Program Files\The Evilenor\Dictagram`; remove it from Windows' Apps list (your models and settings stay).
-`Dictagram.exe` on the same page runs without installing. Then download a language on the settings page.
+Then download a language on the settings page.
 For English and Persian take **English, Persian** and **English, Russian, Ukrainian** (the stronger English model).
 
 ## فارسی
@@ -34,8 +35,24 @@ cargo build --release                               # target\release\Dictagram.e
 cargo build --release --manifest-path setup\Cargo.toml # setup\target\release\Dictagram-Setup.exe
 ```
 
-The installer packs the app, so build the app first. Tests are the scripts in `tools\`, run through
+`tools\dist.ps1` does both and leaves the installer in `dist\`. Tests are the scripts in `tools\`, run through
 `tools\uitest-run.ps1` on a desktop nobody sees.
+
+## Releasing
+
+Raise `version` in `Cargo.toml`, run `tools\dist.ps1`, then publish a GitHub release tagged `vX.Y.Z` with
+`dist\Dictagram-Setup.exe` attached. Installed copies find it, check its SHA-256 and offer to install it.
+
+## Credits
+
+The speech recognition is Telegram's work: the [TinyASR models](https://huggingface.co/TelegramMessenger/TinyASR)
+and what they can do are theirs. Dictagram only puts them into a Windows app. Icons and type come from
+[Telegram for Android](https://github.com/DrKLO/Telegram) (see `assets/telegram/NOTICE.txt`), and speech
+detection is [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
+
+## Support
+
+Dictagram is free. [Donations](https://the-evilenor.vercel.app/support) keep it improving.
 
 ## Icon
 

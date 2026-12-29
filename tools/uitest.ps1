@@ -139,6 +139,13 @@ try {
   Check 'all five formats written' ((Get-ChildItem "$t\out" | ForEach-Object Extension | Sort-Object) -join ' ') '.json .lrc .srt .txt .vtt'
   Check 'the text is what was said' ([bool]((Get-Content "$t\out\second.txt" -Raw) -match 'second')) 'True'
   Click 'OutHere'; Check 'next to the file again' (Cfg out_dir) ''
+  Click 'Tab(About)'
+  Click 'AutoUpdate(false)'; Check 'updates set to manual' (Cfg auto_update) 'false'
+  Click 'AutoUpdate(true)'; Check 'updates set to automatic' (Cfg auto_update) 'true'
+  Remove-Item "$t\hits\update.txt" -EA SilentlyContinue; Click 'UpdateCheck'; Check 'Check now asks for a new version' (Get-Content "$t\hits\update.txt" -EA SilentlyContinue) 'check'
+  foreach ($u in 'https://the-evilenor.vercel.app/support', 'https://huggingface.co/TelegramMessenger/TinyASR', 'https://github.com/dkaraush/tinyasr', 'https://the-evilenor.vercel.app', 'https://github.com/Evilenor', 'https://x.com/evilenor0', 'https://t.me/TheEvilenor', 'https://github.com/Evilenor/Dictagram') {
+    Click "Web(`"$u`")"; Check "opens $u" (Get-Content "$t\hits\opened.txt" -EA SilentlyContinue) $u
+  }
   Click 'Win(2)'; Check 'close button hides the window' ([U]::IsWindowVisible($script:page)) 'False'
 } finally {
   Get-Process Dictagram -EA SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force; Start-Sleep -Milliseconds 800
