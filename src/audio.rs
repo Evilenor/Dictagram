@@ -22,6 +22,7 @@ pub struct Mic {
     thread: Option<JoinHandle<()>>,
     started: Instant,
     health: Arc<Health>,
+    _awake: crate::sys::Awake,
 }
 
 #[derive(Default)]
@@ -143,7 +144,7 @@ pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
         waveInClose(wave);
     });
     ready_rx.recv().map_err(|_| "Microphone thread stopped".to_string())??;
-    Ok(Mic { stop, paused, thread: Some(thread), started, health })
+    Ok(Mic { stop, paused, thread: Some(thread), started, health, _awake: Default::default() })
 }
 
 /// A test build never opens a microphone: it hears the file named in DG_HITS\mic.txt, then silence.
@@ -180,5 +181,5 @@ fn from_file(tx: Sender<Cmd>) -> Mic {
             let _ = tx.send(Cmd::Audio(chunk));
         }
     });
-    Mic { stop, paused, thread: Some(thread), started, health }
+    Mic { stop, paused, thread: Some(thread), started, health, _awake: Default::default() }
 }

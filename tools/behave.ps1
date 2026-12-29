@@ -183,6 +183,13 @@ Case 'languages' {
   $fa = Dictate 'fa_01'
   Check 'Persian chosen: Persian text' ($fa -match '[\u0600-\u06FF]{3}') $fa
 }
+Case 'the screen is kept on only while working' {
+  Boot
+  Say 'en'; Toggle; Start-Sleep 2
+  Check 'held while listening' ((Read-Hit 'awake.txt') -eq 'on ') (Read-Hit 'awake.txt')
+  Esc; Start-Sleep 2
+  Check 'released afterwards' ((Read-Hit 'awake.txt') -eq 'on off ') (Read-Hit 'awake.txt')
+}
 Case 'memory is given back' {
   Boot @{ keep_ready = 30 }
   $x = Dictate 'en'; $script:app.Refresh(); $before = $script:app.PrivateMemorySize64 / 1MB

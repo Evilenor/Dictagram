@@ -39,7 +39,11 @@ pub fn draw(n: u32) -> Pixmap {
     let back = PathBuilder::from_circle(256.0, 256.0, radius).expect("disc");
     pix.fill_path(&back, &blue(), FillRule::Winding, view, None);
     if tiny {
-        plane(&mut pix, view, scaled(1.12), 250.0, None, &[LOW]);
+        // the tray's sizes keep the cursor too: without it the mark is a plain send arrow
+        cursor(&mut pix, view, n);
+        // at 16 px the dart steps one pixel right, so it does not run into the cursor
+        let apart = if n <= 16 { 32.0 } else { 0.0 };
+        plane(&mut pix, view, Transform::from_translate(apart, 0.0).pre_concat(leaving()), NOTCH, None, &[LOW]);
     } else {
         lit(&mut pix, view, 248.0);
         cursor(&mut pix, view, n);

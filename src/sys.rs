@@ -297,6 +297,60 @@ pub fn picked() -> Vec<PathBuf> {
     std::fs::read_to_string(file).unwrap_or_default().lines().map(PathBuf::from).collect()
 }
 
+static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// While one of these is alive the screen stays on, the PC stays awake and no screen saver starts.
+pub struct Awake;
+
+impl Default for Awake {
+    fn default() -> Awake {
+        BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        keeper().unpark();
+        Awake
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        BUSY.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        keeper().unpark();
+    }
+}
+
+/// The one thread that holds the request: Windows ties it to the thread that made it.
+fn keeper() -> &'static std::thread::Thread {
+    use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+    static KEEPER: std::sync::OnceLock<std::thread::JoinHandle<()>> = std::sync::OnceLock::new();
+    KEEPER.get_or_init(|| std::thread::spawn(|| {
+        let mut held = false;
+        loop {
+            let busy = BUSY.load(std::sync::atomic::Ordering::SeqCst) > 0;
+            if busy != held {
+                held = busy;
+                unsafe { SetThreadExecutionState(if busy { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }) };
+                #[cfg(feature = "uitest")]
+                note("awake.txt", if busy { "on " } else { "off " });
+            }
+            if busy {
+                nudge();
+                std::thread::park_timeout(std::time::Duration::from_secs(30));
+            } else {
+                std::thread::park();
+            }
+        }
+    })).thread()
+}
+
+/// A mouse move of no distance: the pointer stays put, and the screen saver's idle clock starts over.
+fn nudge() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT};
+    if cfg!(feature = "uitest") {
+        return;
+    }
+    let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: 0, dwFlags: MOUSEEVENTF_MOVE, time: 0, dwExtraInfo: 0 } } };
+    unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
+}
+
 const APPROVED: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
 /// True when Task Manager's Startup page has switched us off.
