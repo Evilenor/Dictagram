@@ -7,10 +7,10 @@ use crate::canvas::*;
 use crate::jobs::{Job, JobState};
 use dictagram::subs::{STYLES, Style};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab { Dictation, Files, Languages, Models, History }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Item { Win(u8),
     Tab(Tab), Subs(Style), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),

@@ -9,6 +9,10 @@ repository = "https://github.com/Evilenor/Dictagram"
 publish = false
 autobins = false
 
+[features]
+# A test build with its own name that writes down, instead of doing, what would reach your desktop.
+uitest = []
+
 [lib]
 path = "src/lib.rs"
 

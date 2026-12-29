@@ -268,6 +268,10 @@ impl App {
         }
         let open = self.visible;
         self.close_menu();
+        // a chosen language whose model has gone falls back to Auto-Detect, rather than failing every time
+        if !self.cfg.lang.is_empty() && !sys::installed().contains(&self.cfg.lang) {
+            self.cfg.lang.clear();
+        }
         self.utterance += 1;
         {
             let mut s = self.shared.lock().unwrap();
@@ -493,6 +497,8 @@ impl App {
         let behind = self.back.as_ref().map(|b| (b, self.centre, self.bottom + drop));
         let (pix, hits) = overlay::draw(&mut self.painter, &view, self.ps, behind);
         self.hits = hits;
+        #[cfg(feature = "uitest")]
+        sys::probe("panel.txt", &self.hits.iter().map(|(a, h)| format!("{h:?}\t{}\t{}\n", a[0] + a[2] / 2.0, a[1] + a[3] / 2.0)).collect::<String>());
         canvas::present(self.main, &pix, self.centre - pix.width() as i32 / 2, self.bottom - pix.height() as i32 + drop, (255.0 * (1.0 - left * left)) as u8);
     }
 
@@ -527,6 +533,8 @@ impl App {
 
     /// The small note that says where the text went; gone after a moment.
     fn toast(&mut self, message: &str) {
+    #[cfg(feature = "uitest")]
+    sys::note("toast.txt", &format!("{message}\n"));
         self.hits.clear();
         unsafe {
             ShowWindow(self.main, SW_HIDE);
@@ -580,6 +588,8 @@ impl App {
     }
 
     fn balloon(&self, text: &str) {
+    #[cfg(feature = "uitest")]
+    sys::note("balloon.txt", &format!("{text}\n"));
         let mut n = tray_data(self.main);
         n.uFlags = NIF_INFO;
         for (to, from) in n.szInfo.iter_mut().zip(text.encode_utf16().take(255)) {
@@ -599,6 +609,8 @@ impl App {
         };
         let page_news = PAGE_NEWS.swap(false, Ordering::SeqCst) || !results.is_empty() || !error.is_empty() || notice.is_some();
         if !error.is_empty() {
+            #[cfg(feature = "uitest")]
+            sys::note("errors.txt", &format!("{error}\n"));
             if self.visible {
                 self.message = error.clone();
                 release(self.mic.take());
@@ -708,6 +720,8 @@ impl App {
     fn paint_menu(&mut self) {
         let drawn = self.draw_menu();
         self.menu_hits = drawn.hits;
+        #[cfg(feature = "uitest")]
+        sys::probe("menu.txt", &self.menu_hits.iter().map(|(a, i)| format!("{}\t{}\t{}\n", self.menu[*i].id, a[0] + a[2] / 2.0, a[1] + a[3] / 2.0)).collect::<String>());
         let t = 1.0 - (self.menu_born.elapsed().as_secs_f32() / 0.18).min(1.0);
         let ease = 1.0 - t * t * t;
         let slide = ((1.0 - ease) * 12.0 * self.menu_s) as i32;
@@ -982,6 +996,8 @@ const MODELS: &str = "Model files\0*.gz;*.tzf\0All files\0*.*\0";
 
 /// Asks where to write a text file.
 fn save_as(owner: HWND, name: &str) -> Option<PathBuf> {
+    #[cfg(feature = "uitest")]
+    return sys::picked().into_iter().next();
     let (filter, extension) = (wide("Text file\0*.txt\0"), wide("txt"));
     let mut buf = vec![0u16; 1024];
     for (to, from) in buf.iter_mut().zip(name.encode_utf16()) {
@@ -1007,6 +1023,8 @@ fn pick_file(owner: HWND, filter: &str) -> Option<PathBuf> {
 }
 
 fn pick_files(owner: HWND, filter: &str, many: bool) -> Vec<PathBuf> {
+    #[cfg(feature = "uitest")]
+    return sys::picked();
     let filter = wide(filter);
     let mut buf = vec![0u16; 32 * 1024];
     let mut o: OPENFILENAMEW = unsafe { std::mem::zeroed() };
@@ -1231,7 +1249,7 @@ fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let (class, page_class, popup_class) = (wide("DictagramMain"), wide("DictagramSettings"), wide("DictagramMenu"));
-        CreateMutexW(null(), 0, wide("Local\\Dictagram").as_ptr());
+        CreateMutexW(null(), 0, wide(&format!("Local\\{}", sys::APP)).as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let running = FindWindowW(class.as_ptr(), null());
             if !running.is_null() {
@@ -1239,7 +1257,7 @@ fn main() {
             }
             return;
         }
-        sys::heal_autostart();
+        sys::heal_autostart(Config::load().autostart);
         let instance = GetModuleHandleW(null());
         let icon = LoadIconW(instance, 1 as *const u16);
         for (name, proc) in [(&class, main_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (&page_class, page::page_proc), (&popup_class, popup_proc)] {

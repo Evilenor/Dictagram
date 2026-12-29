@@ -188,6 +188,8 @@ fn set_clipboard_once(owner: HWND, text: &str) -> bool {
 
 /// Another program may hold the clipboard for a moment, so try a few times.
 fn set_clipboard(owner: HWND, text: &str) -> bool {
+    #[cfg(feature = "uitest")]
+    return { let _ = owner; probe("clipboard.txt", text); note("delivered.txt", &format!("[{}]\n", text.replace('\n', "|"))); true };
     (0..8).any(|attempt| {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(30));
@@ -197,6 +199,10 @@ fn set_clipboard(owner: HWND, text: &str) -> bool {
 }
 
 fn key(vk: u16, up: bool) {
+    #[cfg(feature = "uitest")]
+    if true {
+        return note("keys.txt", &format!("{vk}{} ", if up { '-' } else { '+' }));
+    }
     let input = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } },
@@ -264,29 +270,53 @@ pub fn deliver(owner: HWND, text: &str, paste: bool, enter: bool) -> bool {
     true
 }
 
+/// The name this copy goes by. A test build keeps to its own, so it never touches yours.
+pub const APP: &str = if cfg!(feature = "uitest") { "Dictagram-uitest" } else { "Dictagram" };
+
+#[cfg(feature = "uitest")]
+pub fn probe(file: &str, text: &str) {
+    if let Some(d) = std::env::var_os("DG_HITS") {
+        let _ = std::fs::write(PathBuf::from(d).join(file), text);
+    }
+}
+
+/// Like probe, but adds to the file: for things that happen more than once.
+#[cfg(feature = "uitest")]
+pub fn note(file: &str, text: &str) {
+    use std::io::Write;
+    if let Some(d) = std::env::var_os("DG_HITS") {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(PathBuf::from(d).join(file)) {
+            let _ = f.write_all(text.as_bytes());
+        }
+    }
+}
+
+#[cfg(feature = "uitest")]
+pub fn picked() -> Vec<PathBuf> {
+    let file = PathBuf::from(std::env::var_os("DG_HITS").unwrap_or_default()).join("pick.txt");
+    std::fs::read_to_string(file).unwrap_or_default().lines().map(PathBuf::from).collect()
+}
+
 const APPROVED: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
 /// True when Task Manager's Startup page has switched us off.
 pub fn autostart_blocked() -> bool {
     use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_BINARY};
     let (mut data, mut len) = ([0u8; 12], 12u32);
-    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), wide("Dictagram").as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), data.as_mut_ptr() as _, &mut len) };
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), wide(APP).as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), data.as_mut_ptr() as _, &mut len) };
     read == 0 && data[0] & 1 == 1
 }
 
-/// Points the startup entry at this copy again, in case the program was moved.
-pub fn heal_autostart() {
-    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
-    let run = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, run.as_ptr(), wide("Dictagram").as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) } == 0;
-    if found && !autostart_blocked() {
+/// Writes the startup entry again when the switch is on: the program may have moved, or the entry been cleared.
+pub fn heal_autostart(wanted: bool) {
+    if wanted && !autostart_blocked() {
         set_autostart(true);
     }
 }
 
 pub fn set_autostart(on: bool) {
     let sub = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    let name = wide("Dictagram");
+    let name = wide(APP);
     unsafe {
         if on {
             // switching it on here also lifts a Task Manager block
@@ -372,6 +402,10 @@ pub fn set_talk_key(name: &str) {
 
 /// A soft two-note tick: rising when listening starts, falling when it ends.
 pub fn tick(start: bool) {
+    #[cfg(feature = "uitest")]
+    if true {
+        return note("ticks.txt", if start { "start " } else { "end " });
+    }
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
     static SOUNDS: std::sync::OnceLock<[Vec<u8>; 2]> = std::sync::OnceLock::new();
     let sounds = SOUNDS.get_or_init(|| [chime(587.0, 880.0), chime(880.0, 587.0)]);
@@ -566,6 +600,10 @@ pub fn warm_up() {
 
 /// `accepts_text` on a thread of its own: a program that has stopped answering must not freeze this one.
 pub fn takes_text() -> bool {
+    #[cfg(feature = "uitest")]
+    if true {
+        return !std::env::var_os("DG_HITS").is_some_and(|d| PathBuf::from(d).join("no_target").exists());
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(accepts_text());

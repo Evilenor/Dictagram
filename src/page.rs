@@ -214,6 +214,8 @@ impl App {
         let model = self.model();
         let (pix, hits, full) = settings::draw(&mut self.painter, &model, w as u32, h as u32, self.s, self.scroll, self.glass);
         (self.page_hits, self.full) = (hits, full);
+        #[cfg(feature = "uitest")]
+        crate::sys::probe("page.txt", &self.page_hits.iter().map(|(a, i)| format!("{i:?}\t{}\t{}\n", a[0] + a[2] / 2.0, a[1] + a[3] / 2.0)).collect::<String>());
         let mut r: RECT = unsafe { std::mem::zeroed() };
         unsafe { GetWindowRect(self.page, &mut r) };
         canvas::present(self.page, &pix, r.left, r.top, 255);
@@ -507,6 +509,8 @@ impl App {
 }
 
 fn open(path: &std::path::Path) {
+    #[cfg(feature = "uitest")]
+    return crate::sys::probe("opened.txt", &path.to_string_lossy());
     let p = wide(&path.to_string_lossy());
     unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), p.as_ptr(), null(), null(), SW_SHOWNORMAL) };
 }
@@ -595,7 +599,10 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }),
         WM_MOUSEMOVE => {
             let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-            unsafe { TrackMouseEvent(&mut track) };
+            // a test posts its moves; the real pointer is elsewhere and must not cancel them
+            if !cfg!(feature = "uitest") {
+                unsafe { TrackMouseEvent(&mut track) };
+            }
             with(|a| {
                 a.hover_at(Some(point(lp)));
                 None

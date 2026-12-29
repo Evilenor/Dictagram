@@ -10,7 +10,7 @@ use dictagram::asr::Kind;
 use crate::canvas::*;
 use crate::glow;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Gear, Language, Send, Copy, Pause, Cancel }
 
 pub struct View {

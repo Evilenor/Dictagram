@@ -232,7 +232,10 @@ impl Engine {
         if let Some(m) = self.loaded.get(&path) {
             return Ok(m.clone());
         }
-        let mut m = Models::load_file(&path, self.dir.join("silero_vad.onnx")).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut m = Models::load_file(&path, self.dir.join("silero_vad.onnx")).map_err(|_| {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            format!("The model {name} is damaged. Remove it under Languages and download it again.")
+        })?;
         m.set_threads(self.threads);
         // optional: splits long text into paragraphs, as Telegram does
         let para = self.dir.join("tinypar.tpar");

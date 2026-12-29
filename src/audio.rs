@@ -68,6 +68,11 @@ fn name_of(id: u32) -> Option<String> {
 
 /// `name`: the chosen microphone; empty, or gone, takes the Windows default.
 pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
+    #[cfg(feature = "uitest")]
+    if true {
+        let _ = name;
+        return Ok(from_file(tx));
+    }
     let device = (0..unsafe { waveInGetNumDevs() }).find(|&i| !name.is_empty() && name_of(i).as_deref() == Some(name)).unwrap_or(WAVE_MAPPER);
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
@@ -139,4 +144,41 @@ pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
     });
     ready_rx.recv().map_err(|_| "Microphone thread stopped".to_string())??;
     Ok(Mic { stop, paused, thread: Some(thread), started, health })
+}
+
+/// A test build never opens a microphone: it hears the file named in DG_HITS\mic.txt, then silence.
+#[cfg(feature = "uitest")]
+fn from_file(tx: Sender<Cmd>) -> Mic {
+    let dir = std::path::PathBuf::from(std::env::var_os("DG_HITS").unwrap_or_default());
+    let named = std::fs::read_to_string(dir.join("mic.txt")).unwrap_or_default();
+    let audio = dictagram::wav::load(std::path::Path::new(named.trim())).unwrap_or_default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let paused = Arc::new(AtomicBool::new(false));
+    let (stopping, pausing) = (stop.clone(), paused.clone());
+    let started = Instant::now();
+    let health = Arc::new(Health::default());
+    let report = health.clone();
+    let thread = std::thread::spawn(move || {
+        let (mut at, mut since) = (0, None);
+        for turn in 1u64.. {
+            if stopping.load(Ordering::SeqCst) && (pausing.load(Ordering::Relaxed) || since.get_or_insert_with(Instant::now).elapsed().as_millis() >= 350) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50 * turn).saturating_sub(started.elapsed()));
+            report.heard_at.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+            if pausing.load(Ordering::Relaxed) {
+                LEVEL.store(0, Ordering::Relaxed);
+                continue;
+            }
+            let chunk: Vec<f32> = (at..at + SAMPLES).map(|i| audio.get(i).copied().unwrap_or(0.0)).collect();
+            at += SAMPLES;
+            let rms = (chunk.iter().map(|x| x * x).sum::<f32>() / SAMPLES as f32).sqrt();
+            if rms > 0.0 {
+                report.sound.store(true, Ordering::Relaxed);
+            }
+            LEVEL.store((rms * 8.0).min(1.0).to_bits(), Ordering::Relaxed);
+            let _ = tx.send(Cmd::Audio(chunk));
+        }
+    });
+    Mic { stop, paused, thread: Some(thread), started, health }
 }

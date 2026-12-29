@@ -11,6 +11,8 @@ use crate::sys::wide;
 
 /// The Windows folder picker.
 pub fn choose(owner: HWND, title: &str) -> Option<PathBuf> {
+    #[cfg(feature = "uitest")]
+    return { let _ = (owner, title); crate::sys::picked().into_iter().next() };
     let title = wide(title);
     let mut buf = [0u16; 1024];
     unsafe {

@@ -27,7 +27,16 @@ pub fn load(path: &Path) -> Result<Vec<f32>, String> {
             return Ok(a);
         }
     }
-    decode(path).or_else(|e| ffmpeg(path).map_err(|f| format!("cannot read this audio ({e}; {f})")))
+    decode(path).or_else(|_| {
+        ffmpeg(path).map_err(|why| {
+            // the decoders' own words mean nothing to the person holding the file
+            if why.starts_with("install ffmpeg") {
+                "Cannot read this file. Some formats, such as Opus voice notes, need ffmpeg installed.".into()
+            } else {
+                "No audio could be read from this file. It may be damaged or not a sound file.".into()
+            }
+        })
+    })
 }
 
 fn decode(path: &Path) -> Result<Vec<f32>, String> {
