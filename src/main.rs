@@ -1381,7 +1381,7 @@ fn main() {
             let files: Vec<&'static str> = download::PACKS.iter().map(|p| p.0).collect();
             app.onboard = Some(settings::onboard::Onboard::new(&sys::keyboard_languages(), &files));
         }
-        let ask = !app.status.is_empty() || app.tab == Tab::Languages;
+        let ask = app.tab == Tab::Languages;
         APP.with(|a| *a.borrow_mut() = Some(app));
         if ask {
             with(|a| {

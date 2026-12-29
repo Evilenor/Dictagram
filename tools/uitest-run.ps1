@@ -21,7 +21,7 @@ public static class Unseen {
   }
 }
 '@
-$done = [Unseen]::Run("powershell -NoProfile -ExecutionPolicy Bypass -Command `"& '$root\tools\$Script' *> '$log'`"", $root, 900000)
+$done = [Unseen]::Run("powershell -NoProfile -ExecutionPolicy Bypass -Command `"try { & '$root\tools\$Script' *> '$log' } catch { ('ERROR: ' + (`$_ | Out-String) + `$_.ScriptStackTrace) | Out-File '$log' -Append }`"", $root, 900000)
 if (!$done) {
   Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape("tools\$Script") } | ForEach-Object { Stop-Process $_.ProcessId -Force }
   Get-Process Dictagram -EA SilentlyContinue | Where-Object { $_.Path -like '*\target\uitest\*' } | Stop-Process -Force
