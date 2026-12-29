@@ -21,7 +21,7 @@
 
 ## Kurulum
 
-`Dictagram-Setup.exe` dosyasını indirip çalıştırın. Kurulum dosyası imzasız olduğu için SmartScreen uyarırsa **More info → Run anyway** seçin. Sonra **Languages** sayfasından dilinizi indirin.
+`Dictagram-Setup.exe` dosyasını indirip çalıştırın. Kurulum dosyası imzasız olduğu için SmartScreen uyarırsa **More info → Run anyway** seçin. İlk açılışta kurulum penceresi klavyelerinize göre dil önerir, modelleri indirir ve nasıl dikte edileceğini gösterir.
 
 ## Kullanım
 

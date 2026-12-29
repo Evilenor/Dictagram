@@ -21,7 +21,7 @@
 
 ## 安装
 
-下载并运行 `Dictagram-Setup.exe`。安装程序未签名，如出现 SmartScreen 提示，请选择 **More info → Run anyway**。然后在 **Languages** 页面下载所需语言。
+下载并运行 `Dictagram-Setup.exe`。安装程序未签名，如出现 SmartScreen 提示，请选择 **More info → Run anyway**。首次运行时，向导会根据您的键盘布局推荐语言、下载模型，并演示如何听写。
 
 ## 使用方法
 

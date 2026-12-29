@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, RECT, SysFreeString, SysStringLen};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SysFreeString, SysStringLen};
 use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect, PostMessageW};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, SendInput};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect, PostMessageW, SetCursorPos, WindowFromPoint};
 use windows_sys::core::GUID;
 
 type Obj = *mut core::ffi::c_void;
@@ -65,6 +66,45 @@ unsafe fn read_only(element: Obj) -> Option<bool> {
     (!value.0.is_null()).then(|| unsafe { number(value.0, 5) != 0 })
 }
 
+fn pressable(kind: i32) -> bool {
+    matches!(kind, 50000 | 50002 | 50005..=50008 | 50012..=50015 | 50018 | 50019 | 50023 | 50024 | 50031)
+}
+
+unsafe fn pattern(element: Obj, id: i32) -> Com {
+    let mut out = null_mut();
+    unsafe { method::<unsafe extern "system" fn(Obj, i32, *mut Obj) -> i32>(element, 16)(element, id, &mut out) };
+    Com(out)
+}
+
+/// What a box holds; None when it will not say, or holds too much to compare.
+unsafe fn text_of(element: Obj) -> Option<String> {
+    const MOST: usize = 20_000;
+    unsafe {
+        let all = pattern(element, 10014); // TextPattern
+        let text = if all.0.is_null() {
+            let value = pattern(element, 10002); // ValuePattern
+            if value.0.is_null() {
+                return None;
+            }
+            string(value.0, 4)
+        } else {
+            let range = object(all.0, 7); // DocumentRange
+            if range.0.is_null() {
+                return None;
+            }
+            let mut out: *const u16 = null();
+            method::<unsafe extern "system" fn(Obj, i32, *mut *const u16) -> i32>(range.0, 12)(range.0, MOST as i32, &mut out);
+            if out.is_null() {
+                return None;
+            }
+            let text = String::from_utf16_lossy(std::slice::from_raw_parts(out, SysStringLen(out) as usize));
+            SysFreeString(out);
+            text
+        };
+        (text.encode_utf16().count() < MOST).then_some(text)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Focus {
     Typing,
@@ -80,7 +120,7 @@ unsafe fn focus_of(uia: Obj) -> Focus {
         }
         match number(element.0, 21) {
             // buttons, links, lists, trees, tabs, sliders and the like
-            50000 | 50002 | 50005..=50008 | 50012..=50015 | 50018 | 50019 | 50023 | 50024 | 50031 => Focus::Elsewhere,
+            kind if pressable(kind) => Focus::Elsewhere,
             // a page you are only reading says so
             DOCUMENT if read_only(element.0) == Some(true) => Focus::Elsewhere,
             EDIT | DOCUMENT => Focus::Typing,
@@ -121,6 +161,7 @@ struct Field {
     name: String,
     /// What it is chosen by: how low it sits and how big it is, in the order asked for.
     rank: (i64, i64),
+    rect: RECT,
 }
 
 /// The box in `window` a message would be written in: the lowest one, which is where message
@@ -183,7 +224,7 @@ unsafe fn find(uia: Obj, window: HWND, seek: Seek) -> Option<Field> {
             if lower.contains("search") || lower.contains("جستجو") {
                 continue;
             }
-            best = Some(Field { element, kind, name, rank });
+            best = Some(Field { element, kind, name, rank, rect: r });
         }
         best
     }
@@ -228,6 +269,9 @@ fn describes_itself(window: HWND) -> bool {
 /// The window whose text box is being looked for, and since when.
 static SEARCHING: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
 
+/// A box that asking for the focus may not be enough for: it has to be clicked before the words go.
+static LOOSE: Mutex<Option<(isize, RECT)>> = Mutex::new(None);
+
 /// Finds the text box of `window` and gives it the keyboard. True when a box has it.
 unsafe fn focus_box(uia: Obj, window: HWND, seek: Seek, give_up: &AtomicBool) -> bool {
     unsafe {
@@ -249,6 +293,11 @@ unsafe fn focus_box(uia: Obj, window: HWND, seek: Seek, give_up: &AtomicBool) ->
             return false;
         }
         method::<unsafe extern "system" fn(Obj) -> i32>(field.element.0, 3)(field.element.0); // SetFocus
+        // A web page shown inside another program's window (WinUI, WPF or WinForms around WebView2)
+        // takes the focus in its own tree without the keyboard following: only a click brings it.
+        if !describes_itself(window) && string(field.element.0, 40) == "Chrome" {
+            *LOOSE.lock().unwrap() = Some((window as isize, field.rect));
+        }
         (0..25).any(|_| {
             std::thread::sleep(Duration::from_millis(30));
             focus_of(uia) == Focus::Typing
@@ -265,6 +314,7 @@ pub fn warm_up(seek: Seek) {
         return;
     }
     let target = unsafe { GetForegroundWindow() } as isize;
+    *LOOSE.lock().unwrap() = None;
     *SEARCHING.lock().unwrap() = Some((target, Instant::now()));
     std::thread::spawn(move || {
         with_uia(|uia| unsafe {
@@ -278,6 +328,105 @@ pub fn warm_up(seek: Seek) {
             *searching = None;
         }
     });
+}
+
+/// A point of the box that nothing is lying on, tried from its far end, then its middle and start.
+unsafe fn spot(uia: Obj, window: HWND, r: RECT) -> Option<POINT> {
+    let (width, y) = (r.right - r.left, (r.top + r.bottom) / 2);
+    for x in [r.right - 12, r.left + width / 2, r.left + 12] {
+        let at = POINT { x, y };
+        unsafe {
+            if GetAncestor(WindowFromPoint(at), GA_ROOT) != window {
+                continue;
+            }
+            let mut hit = null_mut();
+            method::<unsafe extern "system" fn(Obj, POINT, *mut Obj) -> i32>(uia, 7)(uia, at, &mut hit);
+            let hit = Com(hit);
+            if hit.0.is_null() {
+                continue;
+            }
+            let mut h: RECT = std::mem::zeroed();
+            method::<unsafe extern "system" fn(Obj, *mut RECT) -> i32>(hit.0, 43)(hit.0, &mut h);
+            let inside = h.left >= r.left - 8 && h.top >= r.top - 8 && h.right <= r.right + 8 && h.bottom <= r.bottom + 8;
+            let kind = number(hit.0, 21);
+            // the box or something in it, or the pane that holds the page; never a button or a dialog over it
+            if (inside && !pressable(kind)) || matches!(kind, 50032 | 50033) {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+/// Our own clicks carry this, so they are not taken for yours.
+pub const OWN_CLICK: usize = 0x44_47;
+
+/// Clicks the box that was left waiting for it, the way a hand would, and puts the pointer back.
+fn click_box(window: HWND) -> bool {
+    let Some((target, r)) = LOOSE.lock().unwrap().take() else { return false };
+    let held = [1, 2, 4].iter().any(|&button| unsafe { GetAsyncKeyState(button) } < 0);
+    if target != window as isize || held || unsafe { GetForegroundWindow() } != window {
+        return false;
+    }
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || with_uia(|uia| unsafe { let _ = tx.send(spot(uia, target as HWND, r).map(|p| (p.x, p.y))); }));
+    let Ok(Some((x, y))) = rx.recv_timeout(Duration::from_secs(1)) else { return false };
+    unsafe {
+        let mut was: POINT = std::mem::zeroed();
+        GetCursorPos(&mut was);
+        SetCursorPos(x, y);
+        for flag in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
+            let mut input: INPUT = std::mem::zeroed();
+            input.Anonymous.mi.dwFlags = flag;
+            input.Anonymous.mi.dwExtraInfo = OWN_CLICK;
+            SendInput(1, &input, size_of::<INPUT>() as i32);
+        }
+        std::thread::sleep(Duration::from_millis(40));
+        SetCursorPos(was.x, was.y);
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    crate::sys::caret_to_end();
+    true
+}
+
+/// Asks the box that has the keyboard something, without waiting long for a program that is stuck.
+fn ask<T: Send + 'static>(question: unsafe fn(Obj, Obj) -> Option<T>) -> Option<T> {
+    if cfg!(feature = "uitest") {
+        return None;
+    }
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        with_uia(|uia| unsafe {
+            let element = object(uia, 8);
+            if !element.0.is_null() {
+                let _ = tx.send(question(uia, element.0));
+            }
+        })
+    });
+    rx.recv_timeout(Duration::from_secs(1)).ok().flatten()
+}
+
+fn focused_text() -> Option<String> {
+    ask(|_, element| unsafe { text_of(element) })
+}
+
+static LOST: AtomicBool = AtomicBool::new(false);
+
+/// After the paste: a box that still reads exactly as before did not get the words.
+pub fn check(before: String, notify: HWND, message: u32) {
+    let notify = notify as isize;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        if focused_text().is_some_and(|after| after == before) {
+            LOST.store(true, Relaxed);
+            unsafe { PostMessageW(notify as HWND, message, 0, 0) };
+        }
+    });
+}
+
+/// True once when the last paste never showed up.
+pub fn lost() -> bool {
+    LOST.swap(false, Relaxed)
 }
 
 /// What becomes of the words; they are on the clipboard in every case.
@@ -299,6 +448,8 @@ pub struct Job {
     /// Going in: `Copied` when it must not be typed. Coming out: what to do.
     pub way: Way,
     pub seek: Seek,
+    /// Coming out: what the box held just before the words go in, when it will say.
+    pub before: Option<String>,
 }
 
 static DONE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
@@ -314,7 +465,7 @@ pub fn send(job: Job, notify: HWND, message: u32) {
                 if job.way != Way::Copied {
                     let (window, started) = (job.window as HWND, Instant::now());
                     // whatever goes wrong while asking, the words are still delivered
-                    job.way = std::panic::catch_unwind(|| way_for(job.window as HWND, job.seek)).unwrap_or(Way::Copied);
+                    (job.way, job.before) = std::panic::catch_unwind(|| settle(window, job.seek)).unwrap_or((Way::Copied, None));
                     log(window, job.way, started.elapsed());
                 }
                 DONE.lock().unwrap().push(job);
@@ -345,6 +496,17 @@ fn log(window: HWND, way: Way, took: Duration) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let _ = writeln!(file, "{now} {} {way:?} {} ms", class_of(window), took.as_millis());
     }
+}
+
+/// Finds the way in, clicks where only a click will do, and notes what the box held.
+fn settle(window: HWND, seek: Seek) -> (Way, Option<String>) {
+    let mut way = way_for(window, seek);
+    if click_box(window) {
+        let typing = ask(|uia, _| unsafe { Some(focus_of(uia) == Focus::Typing) });
+        way = if typing == Some(true) { Way::Typed } else { Way::Blind };
+    }
+    let before = if way == Way::Typed && !is_terminal(window) { focused_text() } else { None };
+    (way, before)
 }
 
 /// Where the words can go in `window`, which is given the keyboard first if need be.
@@ -419,7 +581,12 @@ mod tests {
                 let (start, mut id) = (Instant::now(), 0);
                 unsafe { GetWindowThreadProcessId(window, &mut id) };
                 let found = unsafe { find(uia, window, Seek::Lowest) };
-                let what = found.map_or("nothing".into(), |f| format!("type {} {:?} bottom {}", f.kind, f.name.chars().take(30).collect::<String>(), f.rank.0));
+                // only how long the text is, never what it says
+                let what = found.map_or("nothing".into(), |f| unsafe {
+                    let held = text_of(f.element.0).map(|t| t.chars().count());
+                    let framework = string(f.element.0, 40);
+                    format!("type {} {:?} bottom {} framework {framework} chars {held:?}", f.kind, f.name.chars().take(30).collect::<String>(), f.rank.0)
+                });
                 println!("pid={id} [{}] {} ms -> {what}", class_of(window), start.elapsed().as_millis());
             }
         });
@@ -488,7 +655,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1500));
         }
         let started = Instant::now();
-        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed, seek: Seek::Lowest }, null_mut(), 0);
+        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed, seek: Seek::Lowest, before: None }, null_mut(), 0);
         let job = loop {
             if let Some(job) = done().pop() {
                 break job;

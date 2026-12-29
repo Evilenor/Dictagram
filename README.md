@@ -50,7 +50,7 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 
 1. Download [`Dictagram-Setup.exe`](https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Setup.exe) and run it.
 2. Windows may show a SmartScreen warning because the installer is not code-signed yet. Choose **More info → Run anyway**. (The full source is in this repo if you would rather build it yourself.)
-3. Open **Languages** and download yours. For English with Persian, take **English + Persian** and **English, Russian, Ukrainian** (the stronger English model).
+3. On first run, a setup window suggests languages from your keyboards, downloads the models and shows how to dictate. Add or remove languages later under **Languages**; for English mixed with Persian, take **English + Persian** and **English, Russian, Ukrainian** (the stronger English model).
 
 ## How to use
 

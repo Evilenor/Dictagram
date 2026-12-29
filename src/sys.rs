@@ -221,6 +221,15 @@ fn key(vk: u16, up: bool) {
     unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
 }
 
+/// Ctrl + End: after a click put the keyboard in a box, new words go after the old ones.
+pub fn caret_to_end() {
+    const VK_END: u16 = 0x23;
+    key(VK_CONTROL, false);
+    key(VK_END, false);
+    key(VK_END, true);
+    key(VK_CONTROL, true);
+}
+
 /// Windows silently drops keys a normal program types into one that runs as administrator.
 pub fn out_of_reach(window: HWND) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -427,10 +436,10 @@ fn watch_input() {
 unsafe extern "system" fn clicked(code: i32, wp: usize, lp: isize) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     if code >= 0 && matches!(wp as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
-        let at = unsafe { &*(lp as *const MSLLHOOKSTRUCT) }.pt;
+        let click = unsafe { &*(lp as *const MSLLHOOKSTRUCT) };
         let mut owner = 0u32;
-        unsafe { GetWindowThreadProcessId(WindowFromPoint(at), &mut owner) };
-        if owner != std::process::id() {
+        unsafe { GetWindowThreadProcessId(WindowFromPoint(click.pt), &mut owner) };
+        if owner != std::process::id() && click.dwExtraInfo != crate::field::OWN_CLICK {
             TOUCHED.store(true, Relaxed);
         }
     }

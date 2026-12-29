@@ -21,7 +21,7 @@
 
 ## Quraşdırma
 
-`Dictagram-Setup.exe` faylını yükləyib işə salın. Quraşdırıcı imzalanmadığı üçün SmartScreen xəbərdarlıq edərsə, **More info → Run anyway** seçin. Sonra **Languages** bölməsindən dilinizi yükləyin.
+`Dictagram-Setup.exe` faylını yükləyib işə salın. Quraşdırıcı imzalanmadığı üçün SmartScreen xəbərdarlıq edərsə, **More info → Run anyway** seçin. İlk açılışda quraşdırma pəncərəsi klaviaturalarınıza görə dil təklif edir, modelləri yükləyir və diktə etməyi göstərir.
 
 ## İstifadə
 

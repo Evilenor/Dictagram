@@ -592,7 +592,7 @@ impl App {
         let window = unsafe { GetForegroundWindow() };
         let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window);
         let way = if paste { field::Way::Typed } else { field::Way::Copied };
-        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way, seek: self.seek() }, self.main, WM_FIELD);
+        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way, seek: self.seek(), before: None }, self.main, WM_FIELD);
         true
     }
 
@@ -605,16 +605,20 @@ impl App {
 
     /// The text box has the keyboard, or there is none: the words are typed or copied.
     fn place(&mut self) {
-        for field::Job { id, window, text, way, .. } in field::done() {
+        for field::Job { id, window, text, way, before, .. } in field::done() {
             // closed with Escape while the box was being looked for
             if worker::CANCELLED.load(Ordering::SeqCst) != id {
                 self.put_away(id);
-                self.type_out(window as HWND, &text, way);
+                self.type_out(window as HWND, &text, way, before);
             }
+        }
+        if field::lost() && self.cfg.paste_note {
+            let note = "Not there? Press Ctrl + V.";
+            if self.visible { self.balloon(note) } else { self.toast(note) }
         }
     }
 
-    fn type_out(&mut self, window: HWND, text: &str, way: field::Way) {
+    fn type_out(&mut self, window: HWND, text: &str, way: field::Way, before: Option<String>) {
         // the keyboard may have moved on while the box was being looked for
         let way = if unsafe { GetForegroundWindow() } == window { way } else { field::Way::Copied };
         let paste = way != field::Way::Copied;
@@ -634,6 +638,12 @@ impl App {
         }
         if paste && !enter {
             sys::pasted(window);
+            // with Return pressed the box empties itself, so there is nothing to compare
+            if self.cfg.paste_note && way == field::Way::Typed {
+                if let Some(before) = before {
+                    field::check(before, self.main, WM_FIELD);
+                }
+            }
         }
         if !self.cfg.paste_note {
             return;
