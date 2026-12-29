@@ -394,6 +394,22 @@ impl App {
                 self.query.clear();
                 self.animate();
             }
+            Item::Setup => {
+                let keys = sys::keyboard_languages();
+                let mut codes = keys.clone();
+                if !codes.contains(&"en") {
+                    codes.push("en");
+                }
+                codes.sort_by_key(|c| *c == "en");
+                let files: Vec<&'static str> = download::PACKS.iter().map(|p| p.0).collect();
+                self.status.clear();
+                for f in settings::starter(&codes, &files) {
+                    if let Some(i) = download::PACKS.iter().position(|p| p.0 == f) {
+                        self.download(i);
+                    }
+                }
+                self.refresh();
+            }
             Item::Auto => self.set_language(String::new()),
             Item::Archive(code) => self.archive(code),
             Item::Select(code) => self.set_language(code.to_string()),
@@ -492,10 +508,14 @@ impl App {
             crate::news(hwnd);
         };
         let pack = download::PACKS[i];
+        let how = match sys::talk_label(&self.cfg.talk_key) {
+            Some(key) => format!("Hold {key} and speak."),
+            None => format!("Press {} and speak.", self.cfg.shortcut_name()),
+        };
         downloads::start(&self.board, pack, post, move |result| {
             let what = pack.0.trim_end_matches(".tzf").split('-').map(language_name).collect::<Vec<_>>().join(", ");
             match result {
-                Ok(()) => shared.lock().unwrap().notice = Some(format!("{what} is ready.")),
+                Ok(()) => shared.lock().unwrap().notice = Some(format!("{what} is ready. {how}")),
                 Err(e) if e != download::STOPPED => shared.lock().unwrap().notice = Some(format!("Download stopped: {e}")),
                 Err(_) => {}
             }

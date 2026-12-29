@@ -18,7 +18,7 @@ pub enum Item { Win(u8),
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     Forget(usize), Export, Unqueue(usize), OutHere, OutPick,
-    Start, Unstage(usize), ClearStaged,
+    Start, Unstage(usize), ClearStaged, Setup,
 }
 
 /// What `ARMED` holds while "reset" or "clear history" waits for its second click.
@@ -41,6 +41,21 @@ pub static OPEN: std::sync::Mutex<&str> = std::sync::Mutex::new("");
 
 /// The model whose trash button was pressed once and now asks "Delete?".
 pub static ARMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// The models a new user needs: the best one for each keyboard language.
+pub fn starter(codes: &[&str], files: &[&'static str]) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for &code in codes {
+        let want = if code == "en" { "en-ru-uk" } else { code };
+        let stem = |f: &'static str| f.trim_end_matches(".tzf");
+        let found = files.iter().copied().find(|f| stem(f) == want)
+            .or_else(|| files.iter().copied().filter(|f| stem(f).split('-').any(|c| c == code)).min_by_key(|f| f.len()));
+        if let Some(f) = found.filter(|f| !out.contains(f)) {
+            out.push(f);
+        }
+    }
+    out
+}
 
 /// Languages with several models get a drop-down that lists each one.
 fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
@@ -579,6 +594,9 @@ impl Page<'_> {
             Row { label: l.name.to_string(), note, right, item, extra, badge: Some(l.code) }
         };
         let query = m.query.to_lowercase();
+        if query.is_empty() && !m.languages.iter().any(|l| matches!(l.state, State::Installed)) {
+            self.welcome(m);
+        }
         if !query.is_empty() {
             let found: Vec<Row> = m.languages.iter().filter(|l| l.name.to_lowercase().contains(&query) || l.native.to_lowercase().contains(&query) || l.code == query).map(row_of).collect();
             if found.is_empty() {
@@ -613,6 +631,25 @@ impl Page<'_> {
             self.title("All languages");
             self.group(with_models(m, others.into_iter().map(row_of).collect()));
         }
+    }
+
+    /// The first run: one button that fetches what this PC's keyboards call for.
+    fn welcome(&mut self, m: &Model) {
+        let mine: Vec<&Lang> = m.languages.iter().filter(|l| l.suggested).collect();
+        let files: Vec<&'static str> = m.packs.iter().map(|p| p.file).collect();
+        let wanted = starter(&mine.iter().map(|l| l.code).collect::<Vec<_>>(), &files);
+        let packs: Vec<&Pack> = m.packs.iter().filter(|p| wanted.contains(&p.file)).collect();
+        let names = mine.iter().map(|l| l.name).collect::<Vec<_>>().join(" + ");
+        let size = mb(packs.iter().map(|p| p.bytes as u64).sum());
+        self.title("Welcome. One step and you can speak");
+        let busy = packs.iter().any(|p| matches!(p.state, State::Loading { .. }));
+        let first = if busy {
+            row("Getting your languages ready", "You will be told here when you can start", Right::Nothing, Item::Tab(Tab::Languages))
+        } else {
+            let note = format!("{size}, matched to your keyboards. Works offline");
+            row(&format!("Download {names}"), &note, Right::Pill("Download"), Item::Setup)
+        };
+        self.group(vec![first]);
     }
 
     fn storage(&mut self, m: &Model) {

@@ -129,6 +129,15 @@ pub fn render(dir: &Path) {
     model.tab = Tab::Languages;
     *settings::OPEN.lock().unwrap() = "fa";
     page("languages.png", &model, &mut p, 0.0);
+    let kept = model.languages.clone();
+    model.languages.iter_mut().for_each(|l| (l.state, l.selected, l.archived) = (State::Missing, false, false));
+    *settings::OPEN.lock().unwrap() = "";
+    let packs = model.packs.clone();
+    model.packs.iter_mut().for_each(|x| x.state = State::Missing);
+    model.languages.iter_mut().for_each(|l| l.suggested = l.code == "fa" || l.code == "en");
+    page("welcome.png", &model, &mut p, 0.0);
+    model.packs = packs;
+    model.languages = kept;
     model.tab = Tab::Files;
     model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), folder: Default::default() });
     model.queue = vec!["interview.mkv".into(), "lecture.mp4".into()];

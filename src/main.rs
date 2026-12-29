@@ -1376,9 +1376,8 @@ fn main() {
         update::watch(update_news(main as isize));
         if sys::installed().is_empty() {
             app.tab = Tab::Languages;
-            app.status = "Download a language to begin. It then runs entirely on this PC.".into();
         }
-        let ask = !app.status.is_empty();
+        let ask = !app.status.is_empty() || app.tab == Tab::Languages;
         APP.with(|a| *a.borrow_mut() = Some(app));
         if ask {
             with(|a| {
