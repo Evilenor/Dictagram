@@ -30,19 +30,24 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Transcribe files**: audio and video to `.srt`, `.vtt`, `.txt`, `.lrc` and `.json`. Dictation always goes first.
 - **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
 
+## See it in action
+
+<p align="center"><img src="assets/screens/dictation.webp" width="820" alt="Dictagram live dictation — hold Right Ctrl, speak, and text lands at your cursor"></p>
+<p align="center"><i>Live dictation, English then mixed Persian + English — 100% offline.</i></p>
+
 ## Screenshots
 
-| Dictation | Languages |
+| 🎙️ Dictation settings | 🌍 73 languages, tiny models |
 |---|---|
-| <img src="assets/screens/settings.png" alt="Dictation settings"> | <img src="assets/screens/languages.png" alt="Language and model manager"> |
+| <img src="assets/screens/settings.png" width="420" alt="Dictation settings"> | <img src="assets/screens/languages.png" width="420" alt="Language and model manager"> |
 
-| Transcribe files | Subtitles |
+| 📁 Transcribe audio & video | 🎬 Subtitles in many scripts |
 |---|---|
-| <img src="assets/screens/files_ready.png" alt="Files waiting to be transcribed"> | <img src="assets/screens/files_done.png" alt="Finished subtitles in many scripts"> |
+| <img src="assets/screens/files_ready.png" width="420" alt="Files waiting to be transcribed"> | <img src="assets/screens/files_done.png" width="420" alt="Finished subtitles in many scripts"> |
 
-| History | About and updates |
+| 🕘 History | ℹ️ About & updates |
 |---|---|
-| <img src="assets/screens/history.png" alt="Dictation history"> | <img src="assets/screens/about.png" alt="About page"> |
+| <img src="assets/screens/history.png" width="420" alt="Dictation history"> | <img src="assets/screens/about.png" width="420" alt="About page"> |
 
 ## Install
 
