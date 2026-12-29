@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "dictagram-setup"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmic-text",
  "embed-resource",
