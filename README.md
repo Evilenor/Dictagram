@@ -11,7 +11,7 @@
 <p align="center">
 <a href="https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Setup.exe"><img src="https://img.shields.io/badge/⬇_Download-Dictagram--Setup.exe-419CFF?style=for-the-badge" alt="Download Dictagram for Windows"></a>
 </p>
-<p align="center"><img src="assets/screens/dictation.webp" width="780" alt="Dictagram live dictation panel typing English, then mixed Persian and English"></p>
+<p align="center"><img src="assets/screens/dictation.webp" width="860" alt="Dictagram live dictation panel typing English, then mixed Persian and English"></p>
 
 Hold **Right Ctrl**, speak, let go. The text lands where you were typing. Your voice never leaves your computer.
 
@@ -29,11 +29,6 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Works in other apps**: finds the text box and pastes. If there is none, the words are kept and you are told to press Ctrl+V.
 - **Transcribe files**: audio and video to `.srt`, `.vtt`, `.txt`, `.lrc` and `.json`. Dictation always goes first.
 - **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
-
-## See it in action
-
-<p align="center"><img src="assets/screens/dictation.webp" width="820" alt="Dictagram live dictation — hold Right Ctrl, speak, and text lands at your cursor"></p>
-<p align="center"><i>Live dictation, English then mixed Persian + English — 100% offline.</i></p>
 
 ## Screenshots
 
