@@ -256,48 +256,6 @@ fn key(vk: u16, up: bool) {
     unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
 }
 
-/// Types the text itself, letter by letter, for boxes that a pasted Ctrl+V never reaches.
-/// A new line is Shift+Enter, so a chat box does not send the message halfway.
-fn spell(text: &str) {
-    #[cfg(feature = "uitest")]
-    if true {
-        return note("typed.txt", text);
-    }
-    let letter = |unit: u16, up: u32| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: unit, dwFlags: KEYEVENTF_UNICODE | up, time: 0, dwExtraInfo: 0 } },
-    };
-    let send = |keys: &mut Vec<INPUT>| {
-        if !keys.is_empty() {
-            unsafe { SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32) };
-            keys.clear();
-            std::thread::sleep(std::time::Duration::from_millis(4));
-        }
-    };
-    let mut keys = Vec::with_capacity(96);
-    for unit in text.encode_utf16() {
-        match unit {
-            0x0D => {}
-            0x0A => {
-                send(&mut keys);
-                key(VK_SHIFT, false);
-                key(VK_RETURN, false);
-                key(VK_RETURN, true);
-                key(VK_SHIFT, true);
-            }
-            _ => {
-                keys.push(letter(unit, 0));
-                keys.push(letter(unit, KEYEVENTF_KEYUP));
-                // never cut between the two halves of one character
-                if keys.len() >= 64 && !(0xD800..0xDC00).contains(&unit) {
-                    send(&mut keys);
-                }
-            }
-        }
-    }
-    send(&mut keys);
-}
-
 /// Ctrl + End: after a click put the keyboard in a box, new words go after the old ones.
 pub fn caret_to_end() {
     const VK_END: u16 = 0x23;
@@ -342,9 +300,8 @@ pub fn out_of_reach(window: HWND) -> bool {
     }
 }
 
-/// Puts the text on the clipboard and, if asked, gets it into the window that has the focus:
-/// by Ctrl+V, or with `spelled` by typing the letters.
-pub fn deliver(owner: HWND, text: &str, paste: bool, enter: bool, spelled: bool) -> bool {
+/// Puts the text on the clipboard and, if asked, types Ctrl+V into the window that has the focus.
+pub fn deliver(owner: HWND, text: &str, paste: bool, enter: bool) -> bool {
     if !set_clipboard(owner, text) {
         return false;
     }
@@ -355,15 +312,11 @@ pub fn deliver(owner: HWND, text: &str, paste: bool, enter: bool, spelled: bool)
                 key(vk, true);
             }
         }
-        if spelled {
-            spell(text);
-        } else {
-            key(VK_CONTROL, false);
-            key(0x56, false);
-            std::thread::sleep(std::time::Duration::from_millis(12));
-            key(0x56, true);
-            key(VK_CONTROL, true);
-        }
+        key(VK_CONTROL, false);
+        key(0x56, false);
+        std::thread::sleep(std::time::Duration::from_millis(12));
+        key(0x56, true);
+        key(VK_CONTROL, true);
         if enter {
             std::thread::sleep(std::time::Duration::from_millis(120));
             key(VK_RETURN, false);

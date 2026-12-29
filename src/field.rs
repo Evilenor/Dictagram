@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SysFreeString, SysStringLen};
 use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, SendInput};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect, PostMessageW, SetCursorPos, WindowFromPoint};
+use windows_sys::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, PostMessageW, SetCursorPos, SetWindowLongPtrW, WS_EX_TRANSPARENT, WindowFromPoint};
 use windows_sys::core::GUID;
 
 type Obj = *mut core::ffi::c_void;
@@ -266,19 +266,37 @@ fn describes_itself(window: HWND) -> bool {
     matches!(class_of(window).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass")
 }
 
+/// A web page shown inside another program's own window (WinUI, WPF, WinForms or Tauri around
+/// WebView2, as in Muse). Browsers and Electron programs are not these.
+fn hosts_web(window: HWND) -> bool {
+    unsafe extern "system" fn each(child: HWND, found: isize) -> i32 {
+        if class_of(child).starts_with("Chrome_") {
+            unsafe { *(found as *mut bool) = true };
+            return 0;
+        }
+        1
+    }
+    let mut found = false;
+    if !describes_itself(window) && !is_terminal(window) {
+        unsafe { EnumChildWindows(window, Some(each), (&raw mut found) as isize) };
+    }
+    found
+}
+
 /// The window whose text box is being looked for, and since when.
 static SEARCHING: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
 
-/// A box that asking for the focus may not be enough for: it has to be clicked before the words go.
+/// A box in a hosted web page: it is only ever clicked, and only if the keyboard is still not seen in a box.
 static LOOSE: Mutex<Option<(isize, RECT)>> = Mutex::new(None);
 
 /// Finds the text box of `window` and gives it the keyboard. True when a box has it.
 unsafe fn focus_box(uia: Obj, window: HWND, seek: Seek, give_up: &AtomicBool) -> bool {
     unsafe {
+        let hosted = hosts_web(window);
         let mut field = find(uia, window, seek);
         // a browser builds its accessibility tree when first asked, so an empty answer is asked again
         for _ in 0..3 {
-            if field.is_some() || !describes_itself(window) || give_up.load(Relaxed) || GetForegroundWindow() != window {
+            if field.is_some() || !(describes_itself(window) || hosted) || give_up.load(Relaxed) || GetForegroundWindow() != window {
                 break;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -292,12 +310,13 @@ unsafe fn focus_box(uia: Obj, window: HWND, seek: Seek, give_up: &AtomicBool) ->
         if give_up.load(Relaxed) || GetForegroundWindow() != window {
             return false;
         }
-        method::<unsafe extern "system" fn(Obj) -> i32>(field.element.0, 3)(field.element.0); // SetFocus
-        // A web page shown inside another program's window (WinUI, WPF or WinForms around WebView2)
-        // takes the focus in its own tree without the keyboard following: only a click brings it.
-        if !describes_itself(window) && string(field.element.0, 40) == "Chrome" {
+        // Such a page takes an asked-for focus in its own tree while the keyboard stays behind, and
+        // asking can take the keyboard out of the box you had clicked. So it is never asked, only clicked.
+        if hosted || (!describes_itself(window) && string(field.element.0, 40) == "Chrome") {
             *LOOSE.lock().unwrap() = Some((window as isize, field.rect));
+            return true;
         }
+        method::<unsafe extern "system" fn(Obj) -> i32>(field.element.0, 3)(field.element.0); // SetFocus
         (0..25).any(|_| {
             std::thread::sleep(Duration::from_millis(30));
             focus_of(uia) == Focus::Typing
@@ -361,16 +380,37 @@ unsafe fn spot(uia: Obj, window: HWND, r: RECT) -> Option<POINT> {
 /// Our own clicks carry this, so they are not taken for yours.
 pub const OWN_CLICK: usize = 0x44_47;
 
+/// The popup may be lying over the very box: while this lives, a click goes through it.
+struct ClickThrough(HWND, isize);
+
+impl ClickThrough {
+    fn new(window: HWND) -> ClickThrough {
+        unsafe {
+            let was = GetWindowLongPtrW(window, GWL_EXSTYLE);
+            SetWindowLongPtrW(window, GWL_EXSTYLE, was | WS_EX_TRANSPARENT as isize);
+            ClickThrough(window, was)
+        }
+    }
+}
+
+impl Drop for ClickThrough {
+    fn drop(&mut self) {
+        unsafe { SetWindowLongPtrW(self.0, GWL_EXSTYLE, self.1) };
+    }
+}
+
 /// Clicks the box that was left waiting for it, the way a hand would, and puts the pointer back.
-fn click_box(window: HWND) -> bool {
-    let Some((target, r)) = LOOSE.lock().unwrap().take() else { return false };
+/// None when no box was waiting; otherwise whether it was clicked.
+fn click_box(window: HWND, popup: HWND) -> Option<bool> {
+    let (target, r) = LOOSE.lock().unwrap().take()?;
     let held = [1, 2, 4].iter().any(|&button| unsafe { GetAsyncKeyState(button) } < 0);
     if target != window as isize || held || unsafe { GetForegroundWindow() } != window {
-        return false;
+        return Some(false);
     }
+    let _through = (!popup.is_null()).then(|| ClickThrough::new(popup));
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || with_uia(|uia| unsafe { let _ = tx.send(spot(uia, target as HWND, r).map(|p| (p.x, p.y))); }));
-    let Ok(Some((x, y))) = rx.recv_timeout(Duration::from_secs(1)) else { return false };
+    let Ok(Some((x, y))) = rx.recv_timeout(Duration::from_secs(1)) else { return Some(false) };
     unsafe {
         let mut was: POINT = std::mem::zeroed();
         GetCursorPos(&mut was);
@@ -386,7 +426,7 @@ fn click_box(window: HWND) -> bool {
     }
     std::thread::sleep(Duration::from_millis(80));
     crate::sys::caret_to_end();
-    true
+    Some(true)
 }
 
 /// Asks the box that has the keyboard something, without waiting long for a program that is stuck.
@@ -418,6 +458,7 @@ pub fn check(before: String, notify: HWND, message: u32) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(700));
         if focused_text().is_some_and(|after| after == before) {
+            note("paste not seen");
             LOST.store(true, Relaxed);
             unsafe { PostMessageW(notify as HWND, message, 0, 0) };
         }
@@ -450,8 +491,6 @@ pub struct Job {
     pub seek: Seek,
     /// Coming out: what the box held just before the words go in, when it will say.
     pub before: Option<String>,
-    /// Coming out: the words have to be typed, because Ctrl+V does not reach this box.
-    pub spelled: bool,
 }
 
 static DONE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
@@ -467,9 +506,10 @@ pub fn send(job: Job, notify: HWND, message: u32) {
                 if job.way != Way::Copied {
                     let (window, started) = (job.window as HWND, Instant::now());
                     // whatever goes wrong while asking, the words are still delivered
-                    (job.way, job.before) = std::panic::catch_unwind(|| settle(window, job.seek)).unwrap_or((Way::Copied, None));
-                    job.spelled = job.way == Way::Typed && hosted_web(window);
-                    log(window, job.way, started.elapsed());
+                    let how;
+                    (job.way, job.before, how) = std::panic::catch_unwind(|| settle(window, job.seek, notify as HWND)).unwrap_or((Way::Copied, None, " failed"));
+                    let web = if hosts_web(window) { " web" } else { "" };
+                    note(&format!("{} {:?} {} ms{web}{how}", class_of(window), job.way, started.elapsed().as_millis()));
                 }
                 DONE.lock().unwrap().push(job);
                 unsafe { PostMessageW(notify as HWND, message, 0, 0) };
@@ -485,8 +525,8 @@ pub fn done() -> Vec<Job> {
     std::mem::take(&mut DONE.lock().unwrap())
 }
 
-/// One line per dictation, with no words in it, so a paste that goes wrong can be explained.
-fn log(window: HWND, way: Way, took: Duration) {
+/// One line per event, with no words in it, so a paste that goes wrong can be explained.
+fn note(line: &str) {
     use std::io::Write;
     if cfg!(any(test, feature = "uitest")) {
         return;
@@ -497,31 +537,22 @@ fn log(window: HWND, way: Way, took: Duration) {
     }
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let _ = writeln!(file, "{now} {} {way:?} {} ms", class_of(window), took.as_millis());
+        let _ = writeln!(file, "{now} {line}");
     }
-}
-
-/// The keyboard is in a text box of a web page shown inside another program's window (WinUI,
-/// WPF or WinForms around WebView2, as in Muse). Browsers and Electron programs are not these.
-fn hosted_web(window: HWND) -> bool {
-    if describes_itself(window) || is_terminal(window) {
-        return false;
-    }
-    ask(|_, element| unsafe {
-        // only a box that surely takes letters: typed into anything else they would be shortcuts
-        Some(string(element, 40) == "Chrome" && (number(element, 21) == EDIT || read_only(element) == Some(false)))
-    }) == Some(true)
 }
 
 /// Finds the way in, clicks where only a click will do, and notes what the box held.
-fn settle(window: HWND, seek: Seek) -> (Way, Option<String>) {
+fn settle(window: HWND, seek: Seek, popup: HWND) -> (Way, Option<String>, &'static str) {
     let mut way = way_for(window, seek);
-    if click_box(window) {
-        let typing = ask(|uia, _| unsafe { Some(focus_of(uia) == Focus::Typing) });
-        way = if typing == Some(true) { Way::Typed } else { Way::Blind };
+    let mut how = "";
+    if let Some(clicked) = click_box(window, popup) {
+        // the click brings the keyboard even to a program that will not say where it is
+        let elsewhere = ask(|uia, _| unsafe { Some(focus_of(uia) == Focus::Elsewhere) }) == Some(true);
+        way = if clicked && !elsewhere { Way::Typed } else { Way::Blind };
+        how = if clicked { " click" } else { " click-missed" };
     }
     let before = if way == Way::Typed && !is_terminal(window) { focused_text() } else { None };
-    (way, before)
+    (way, before, how)
 }
 
 /// Where the words can go in `window`, which is given the keyboard first if need be.
@@ -561,6 +592,8 @@ fn way_for(window: HWND, seek: Seek) -> Way {
     // no answer at all: nothing is known
     let Ok((focus, _)) = rx.recv_timeout(Duration::from_secs(1)) else { return Way::Blind };
     if focus == Focus::Typing {
+        // the keyboard is already in a box, perhaps one you chose: nothing is to be clicked
+        LOOSE.lock().unwrap().take();
         return Way::Typed;
     }
     let there = rx.recv_timeout(Duration::from_secs(4)).is_ok_and(|(_, there)| there);
@@ -670,7 +703,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1500));
         }
         let started = Instant::now();
-        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed, seek: Seek::Lowest, before: None, spelled: false }, null_mut(), 0);
+        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed, seek: Seek::Lowest, before: None }, null_mut(), 0);
         let job = loop {
             if let Some(job) = done().pop() {
                 break job;

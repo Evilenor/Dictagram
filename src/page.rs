@@ -451,7 +451,7 @@ impl App {
             Item::Close => self.shared.lock().unwrap().job = None,
             Item::Copy => {
                 let text = self.shared.lock().unwrap().job.as_ref().map(|j| j.text.clone()).unwrap_or_default();
-                if sys::deliver(self.main, &text, false, false, false) {
+                if sys::deliver(self.main, &text, false, false) {
                     self.status = "Copied to the clipboard.".into();
                 }
             }
@@ -470,7 +470,7 @@ impl App {
                 let dir = models_dir();
                 let mut links: Vec<String> = download::BASE.iter().filter(|f| !dir.join(f.0).exists()).map(|f| download::link(f.0)).collect();
                 links.push(download::link(download::PACKS[i].0));
-                if sys::deliver(self.main, &links.join("\r\n"), false, false, false) {
+                if sys::deliver(self.main, &links.join("\r\n"), false, false) {
                     self.status = format!("Copied {} link(s). Download, then use Import a file.", links.len());
                 }
             }
@@ -491,7 +491,7 @@ impl App {
             }
             Item::Entry(i) => {
                 if let Some(e) = self.history.iter().rev().nth(i)
-                    && sys::deliver(self.main, &e.text, false, false, false)
+                    && sys::deliver(self.main, &e.text, false, false)
                 {
                     self.status = "Copied to the clipboard.".into();
                 }

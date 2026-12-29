@@ -594,10 +594,18 @@ impl App {
                 SetForegroundWindow(target);
             }
         }
-        let window = unsafe { GetForegroundWindow() };
+        // for a moment after one window hands over to another, none is in front
+        let mut window = unsafe { GetForegroundWindow() };
+        for _ in 0..20 {
+            if !window.is_null() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            window = unsafe { GetForegroundWindow() };
+        }
         let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window);
         let way = if paste { field::Way::Typed } else { field::Way::Copied };
-        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way, seek: self.seek(), before: None, spelled: false }, self.main, WM_FIELD);
+        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way, seek: self.seek(), before: None }, self.main, WM_FIELD);
         true
     }
 
@@ -610,11 +618,11 @@ impl App {
 
     /// The text box has the keyboard, or there is none: the words are typed or copied.
     fn place(&mut self) {
-        for field::Job { id, window, text, way, before, spelled, .. } in field::done() {
+        for field::Job { id, window, text, way, before, .. } in field::done() {
             // closed with Escape while the box was being looked for
             if worker::CANCELLED.load(Ordering::SeqCst) != id {
                 self.put_away(id);
-                self.type_out(window as HWND, &text, way, before, spelled);
+                self.type_out(window as HWND, &text, way, before);
             }
         }
         if field::lost() && self.cfg.paste_note {
@@ -623,7 +631,7 @@ impl App {
         }
     }
 
-    fn type_out(&mut self, window: HWND, text: &str, way: field::Way, before: Option<String>, spelled: bool) {
+    fn type_out(&mut self, window: HWND, text: &str, way: field::Way, before: Option<String>) {
         // the keyboard may have moved on while the box was being looked for
         let way = if unsafe { GetForegroundWindow() } == window { way } else { field::Way::Copied };
         let paste = way != field::Way::Copied;
@@ -637,7 +645,7 @@ impl App {
         } else {
             text
         };
-        if !sys::deliver(self.main, text, paste, enter, spelled) {
+        if !sys::deliver(self.main, text, paste, enter) {
             self.balloon("The clipboard is busy, the text was not copied.");
             return;
         }
@@ -897,7 +905,7 @@ impl App {
             }
             6 => {
                 if let Some(e) = self.history.last() {
-                    sys::deliver(self.main, &e.text, false, false, false);
+                    sys::deliver(self.main, &e.text, false, false);
                 }
             }
             100 => self.set_language(String::new()),
@@ -1012,7 +1020,7 @@ impl App {
             Hit::Copy => {
                 let heard = jobs::plain(&self.shared.lock().unwrap().words);
                 let text = dictagram::asr::tidy(&heard, self.cfg.no_period, self.cfg.latin_digits);
-                if sys::deliver(self.main, &text, false, false, false) {
+                if sys::deliver(self.main, &text, false, false) {
                     self.copied = Some(Instant::now());
                 }
                 self.paint();
