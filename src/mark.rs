@@ -1,12 +1,12 @@
-//! The app mark: a send dart leaving a text cursor, on Telegram's blue. The cursor lies close to the
+//! The app mark: a send dart leaving a text cursor, on blue running into royal blue. The cursor lies close to the
 //! disc and the dart floats above it: what you say is sent from where you type.
 //! build.rs turns it into the .ico; the settings window and the popup's send button draw
 //! it live.
 use tiny_skia::*;
 
 /// The disc's blues, top and bottom.
-pub const BLUE: [u8; 3] = [0x31, 0xA9, 0xE5];
-pub const DEEP: [u8; 3] = [0x08, 0x7E, 0xB9];
+pub const BLUE: [u8; 3] = [0x41, 0x9C, 0xFF];
+pub const DEEP: [u8; 3] = [0x20, 0x3F, 0xC4];
 
 /// The dart's size against the disc (Telegram's proportion), and where its back starts.
 const DART: f32 = 0.75;
@@ -84,7 +84,7 @@ fn lit(pix: &mut Pixmap, view: Transform, r: f32) {
     paint.shader = LinearGradient::new(
         Point::from_xy(160.0, 0.0),
         Point::from_xy(352.0, 512.0),
-        vec![stop(0.0, 255, 255, 255, 140), stop(0.5, 255, 255, 255, 0), stop(1.0, 0, 55, 85, 110)],
+        vec![stop(0.0, 255, 255, 255, 140), stop(0.5, 255, 255, 255, 0), stop(1.0, 6, 14, 70, 150)],
         SpreadMode::Pad,
         Transform::identity(),
     )
@@ -126,14 +126,14 @@ fn cursor(pix: &mut Pixmap, view: Transform, n: u32) {
         shadow(pix, &beam, view, cast);
     }
     if n >= 48 {
-        slab(pix, &beam, view, 8, &solid(0x82, 0xC0, 0xE0));
+        slab(pix, &beam, view, 8, &solid(0x8C, 0xB4, 0xF2));
     }
     let stop = |at, r, g, b| GradientStop::new(at, Color::from_rgba8(r, g, b, 255));
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
     paint.shader = LinearGradient::new(
         Point::from_xy(x, top),
         Point::from_xy(x, end),
-        vec![stop(0.0, 0xE5, 0xF5, 0xFC), stop(1.0, 0xB8, 0xDE, 0xF2)],
+        vec![stop(0.0, 0xEC, 0xF4, 0xFF), stop(1.0, 0xC2, 0xDA, 0xFF)],
         SpreadMode::Pad,
         Transform::identity(),
     )
@@ -170,14 +170,14 @@ fn plane(pix: &mut Pixmap, view: Transform, place: Transform, notch: f32, fold: 
         shadow(pix, &dart, view, cast);
     }
     if notch == NOTCH {
-        slab(pix, &dart, view, 14, &solid(0x93, 0xCB, 0xE6));
+        slab(pix, &dart, view, 14, &solid(0x9A, 0xC0, 0xF6));
     }
     pix.fill_path(&dart, &solid(255, 255, 255), FillRule::Winding, view, None);
     let Some((crest, trough)) = fold else { return };
     let Some(wave) = wave(crest, trough).transform(place) else { return };
     let Some(mut inside) = Mask::new(pix.width(), pix.height()) else { return };
     inside.fill_path(&dart, FillRule::Winding, true, view);
-    pix.fill_path(&wave, &solid(0xC2, 0xE6, 0xF6), FillRule::Winding, view, Some(&inside));
+    pix.fill_path(&wave, &solid(0xCF, 0xE2, 0xFF), FillRule::Winding, view, Some(&inside));
 }
 
 /// A soft shadow of `shape`, cast down and back, only on what is already painted.
@@ -297,4 +297,17 @@ pub fn ico(sizes: &[u32]) -> Vec<u8> {
         file.extend_from_slice(png);
     }
     file
+}
+
+#[cfg(test)]
+mod tests {
+    /// Writes the icon files in assets from the drawing: `cargo test export_icons -- --ignored`.
+    #[test]
+    #[ignore = "writes files"]
+    fn export_icons() {
+        std::fs::write("assets/Icon/Dictagram.ico", super::ico(&[16, 20, 24, 32, 40, 48, 64, 128, 256])).unwrap();
+        for n in [256, 512] {
+            super::draw(n).save_png(format!("assets/Icon/Dictagram-{n}.png")).unwrap();
+        }
+    }
 }

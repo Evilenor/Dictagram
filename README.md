@@ -1,10 +1,10 @@
-<p align="center"><img src="assets/Icon/Main.png" width="112" alt="Dictagram icon"></p>
+<p align="center"><img src="assets/Icon/Dictagram-256.png" width="112" alt="Dictagram icon"></p>
 
 # Dictagram
 
 Offline dictation for Windows. Hold **Right Ctrl**, speak, let go, and the text lands where your cursor was.
 Tap it twice to keep listening hands-free, or start and stop with **Ctrl+Shift+Space**.
-Made for Telegram fans who want privacy: your voice and text never leave the PC. The internet is only used to
+Made for Telegram users who care about privacy: your voice and text never leave the PC. The internet is only used to
 download language models and to ask GitHub for a new version (set updates to Manual on the About page to stop that).
 
 It runs on [tinyasr](https://github.com/dkaraush/tinyasr), the small speech recognizer Telegram open-sourced,
@@ -64,4 +64,4 @@ A send dart leaving a text cursor, on Telegram's blue. `src/mark.rs` draws it, a
 GPL-3.0-or-later. The recognizer in `engine/` is from [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)
 (commit `39021c5`, GPL-3.0); it is built here as a Rust library only.
 
-The settings styling follows TelegramMessenger/Dictator (MIT, Copyright (c) 2026 Telegram Messenger LLP).
+The layout of the sound dots follows TelegramMessenger/Dictator (MIT, Copyright (c) 2026 Telegram Messenger LLP).

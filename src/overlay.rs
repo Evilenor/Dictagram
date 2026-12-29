@@ -47,7 +47,7 @@ const LINE: f32 = 22.0;
 
 const WHITE: Rgba = [255, 255, 255, 255];
 /// Telegram's blue, as on the app icon.
-const ACCENT: Rgba = [49, 169, 229, 255];
+const ACCENT: Rgba = [65, 156, 255, 255];
 const GREY: Rgba = [142, 145, 152, 255];
 const PILL: [u8; 3] = [12, 12, 15];
 const BAR: [u8; 3] = [12, 12, 15];

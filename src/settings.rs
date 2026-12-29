@@ -178,7 +178,7 @@ pub struct Model {
 
 const WHITE: Rgba = [244,245,248,255];
 const GREY: Rgba = [138,138,138,255];
-const BLUE: Rgba = [49,169,229,255]; // Telegram's blue, as on the app icon
+const BLUE: Rgba = [65,156,255,255]; // the app icon's blue
 const LINK: Rgba = BLUE;
 const GREEN: Rgba = [76,190,110,255];
 const RED: Rgba = [232,115,122,255];
@@ -668,7 +668,7 @@ impl Page<'_> {
 
     fn about(&mut self, m: &Model) {
         use crate::update::State;
-        self.hero("about", 172.0, Page::paint_about);
+        self.hero("about", 196.0, Page::paint_about);
         let modes = [("Automatic", true), ("Manual", false)].map(|(name, on)| (name, m.auto_update == on, Item::AutoUpdate(on)));
         self.chips("Updates", "Automatic downloads new versions from GitHub; you say when to install", &modes);
         let check = Some(("Check now", Item::UpdateCheck));
@@ -690,7 +690,6 @@ impl Page<'_> {
         self.group(vec![
             visit("TinyASR speech models", "All the speech recognition here is Telegram's work", "https://huggingface.co/TelegramMessenger/TinyASR"),
             visit("tinyasr recognizer", "The engine in Rust, by dkaraush, GPL-3.0", "https://github.com/dkaraush/tinyasr"),
-            visit("Dictator", "Telegram's dictation app for Mac; this design follows it", "https://github.com/TelegramMessenger/Dictator"),
             visit("Telegram for Android", "Icons and type, GPL-2.0 or later", "https://github.com/DrKLO/Telegram"),
             visit("Silero VAD", "Finds where speech starts and ends, MIT", "https://github.com/snakers4/silero-vad"),
         ]);
@@ -720,7 +719,8 @@ impl Page<'_> {
         self.pix.draw_pixmap(left, (y + 16.0 * s).round() as i32, logo.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
         self.text("Dictagram", x, y + 84.0 * s, w, 22.0, WHITE, true, Some(Align::Center));
         self.text(concat!("Version ", env!("CARGO_PKG_VERSION")), x, y + 116.0 * s, w, 12.0, LINK, true, Some(Align::Center));
-        self.text("Made for Telegram fans. Your voice and text never leave this PC.", x, y + 141.0 * s, w, 12.5, GREY, false, Some(Align::Center));
+        self.text("Made for Telegram users who care about privacy", x, y + 141.0 * s, w, 13.5, WHITE, true, Some(Align::Center));
+        self.text("Speak and it types. Your voice never leaves this PC.", x, y + 164.0 * s, w, 12.5, GREY, false, Some(Align::Center));
     }
 
     /// The way to help the project along.
@@ -783,7 +783,7 @@ impl Page<'_> {
         // the raised blue disc slides from one page to the next, over the circles so no icon is ever left bare
         let (py, r) = (first + pill * step, 21.0 * s);
         for (grow, alpha) in [(6.0, 12u8), (4.0, 18), (2.0, 28)] {
-            disc(&mut self.pix, cx, py + 2.0 * s, r + grow * s, [49, 169, 229, alpha]);
+            disc(&mut self.pix, cx, py + 2.0 * s, r + grow * s, [65, 156, 255, alpha]);
         }
         crate::canvas::face(&mut self.pix, [cx - r, py - r, 2.0 * r, 2.0 * r], r, s, 1.0);
         for (i, (t, name, icon)) in entries.into_iter().enumerate() {
@@ -910,7 +910,7 @@ impl Page<'_> {
         let go = [x + w - 16.0 * s - bw, y + 14.0 * s, bw, 36.0 * s];
         for (grow, alpha) in [(5.0, 12u8), (3.0, 18), (1.5, 26)] {
             let g = grow * s;
-            fill(&mut self.pix, [go[0] - g, go[1] - g + 2.0 * s, go[2] + 2.0 * g, go[3] + 2.0 * g], 18.0 * s + g, [49, 169, 229, alpha]);
+            fill(&mut self.pix, [go[0] - g, go[1] - g + 2.0 * s, go[2] + 2.0 * g, go[3] + 2.0 * g], 18.0 * s + g, [65, 156, 255, alpha]);
         }
         crate::canvas::face(&mut self.pix, go, 18.0 * s, s, 1.0);
         if self.hover == Some(Item::Start) {
