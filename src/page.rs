@@ -513,7 +513,7 @@ impl App {
             None => format!("Press {} and speak.", self.cfg.shortcut_name()),
         };
         downloads::start(&self.board, pack, post, move |result| {
-            let what = pack.0.trim_end_matches(".tzf").split('-').map(language_name).collect::<Vec<_>>().join(", ");
+            let what = pack.0.trim_end_matches(".tzf").split('-').map(language_name).collect::<Vec<_>>().join(" + ");
             match result {
                 Ok(()) => shared.lock().unwrap().notice = Some(format!("{what} is ready. {how}")),
                 Err(e) if e != download::STOPPED => shared.lock().unwrap().notice = Some(format!("Download stopped: {e}")),
