@@ -98,7 +98,10 @@ try {
   Pick 500; Check 'files back to Auto-Detect' (Cfg file_langs) ''; Check 'file menu closes' (Open) 'False'
 
   Click 'Tab(Languages)'
-  foreach ($code in 'az', 'tr') {
+  Settle
+  $codes = @(Names | Where-Object { $_ -like 'Archive(*' } | ForEach-Object { ($_ -split '"')[1] } | Select-Object -Unique)
+  Check 'installed languages can be archived' ($codes.Count -ge 2) 'True'
+  foreach ($code in $codes) {
     Click "Archive(`"$code`")"; Check "archive $code" (Cfg archived) $code
     Click "Archive(`"$code`")"; Check "bring back $code" (Cfg archived) ''
   }
@@ -110,7 +113,7 @@ try {
   $seen = foreach ($u in $use) { Click $u; Get-Content "$models\fa.use" -Raw }
   Check 'each choice writes its own model' (@($seen | Select-Object -Unique).Count) 2
   foreach ($c in 'p', 'e') { Post $script:page 0x102 ([int][char]$c) 1; Start-Sleep -Milliseconds 300 }
-  Check 'search narrows the list' (@(Hits page.txt | Where-Object { $_.n -ceq 'Archive("az")' }).Count) 0
+  Check 'search narrows the list' (@(Hits page.txt | Where-Object { $_.n -ceq 'Archive("en")' }).Count) 0
   Post $script:page 0x100 0x1B 1; Start-Sleep -Milliseconds 600
   Check 'Escape clears the search, window stays' ([U]::IsWindowVisible($script:page)) 'True'
 

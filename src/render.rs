@@ -116,6 +116,11 @@ pub fn render(dir: &Path) {
             .into_iter().enumerate().map(|(pack, (file, title, state))| settings::Pack { pack, file, title: title.into(), bytes: 31_300_000, state }).collect(),
     };
     let page = |name: &str, model: &settings::Model, p: &mut Painter, scroll: f32| {
+        // let the sliding disc arrive first, as it has by the time anyone looks
+        for _ in 0..24 {
+            let _ = settings::draw(p, model, 885, 840, 1.5, scroll, false);
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
         let _ = settings::draw(p, model, 885, 840, 1.5, scroll, false).0.save_png(dir.join(name));
     };
     model.hover = Some(settings::Item::Tab(Tab::Files));

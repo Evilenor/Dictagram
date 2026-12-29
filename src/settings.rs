@@ -688,7 +688,7 @@ impl Page<'_> {
         let visit = |name: &str, note: &str, address: &'static str| row(name, note, Right::Value("Open".into()), Item::Web(address));
         self.title("Credits");
         self.group(vec![
-            visit("TinyASR speech models", "Telegram's on-device models, on Hugging Face", "https://huggingface.co/TelegramMessenger/TinyASR"),
+            visit("TinyASR speech models", "All the speech recognition here is Telegram's work", "https://huggingface.co/TelegramMessenger/TinyASR"),
             visit("tinyasr recognizer", "The engine in Rust, by dkaraush, GPL-3.0", "https://github.com/dkaraush/tinyasr"),
             visit("Dictator", "Telegram's dictation app for Mac; this design follows it", "https://github.com/TelegramMessenger/Dictator"),
             visit("Telegram for Android", "Icons and type, GPL-2.0 or later", "https://github.com/DrKLO/Telegram"),
@@ -754,8 +754,7 @@ impl Page<'_> {
         self.y += 72.0 * s;
     }
 
-    /// Circles that spring open under the pointer to say their name.
-    /// The four pages as icons in one floating dock; a name shows only while the pointer is on its icon.
+    /// The pages as icons in one floating dock; a name shows only while the pointer is on its icon.
     fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 5]) {
         use crate::overlay::slab;
         let s = self.s;
