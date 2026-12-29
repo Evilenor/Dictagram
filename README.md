@@ -3,13 +3,23 @@
 <p align="center"><b>Private, offline voice typing for Windows</b><br>Speech to text on your own PC, built on the recognizer Telegram open-sourced.</p>
 <p align="center"><b>English</b> · <a href="docs/README.fa.md">فارسی</a> · <a href="docs/README.tr.md">Türkçe</a> · <a href="docs/README.az.md">Azərbaycanca</a> · <a href="docs/README.ru.md">Русский</a> · <a href="docs/README.ar.md">العربية</a> · <a href="docs/README.zh.md">简体中文</a></p>
 <p align="center">
-<a href="https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Setup.exe"><img src="https://img.shields.io/badge/Download-Windows_10%2F11-419CFF?style=for-the-badge" alt="Download Dictagram for Windows"></a>
+<a href="https://github.com/Evilenor/Dictagram/releases/latest"><img src="https://img.shields.io/github/v/release/Evilenor/Dictagram?style=for-the-badge&color=419CFF" alt="Latest release"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=for-the-badge" alt="GPL-3.0-or-later"></a>
+<img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 and 11">
+<img src="https://img.shields.io/badge/Offline-No%20cloud%2C%20no%20account-2ea44f?style=for-the-badge" alt="Offline, no cloud, no account">
+</p>
+<p align="center">
+<a href="https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Setup.exe"><img src="https://img.shields.io/badge/⬇_Download-Dictagram--Setup.exe-419CFF?style=for-the-badge" alt="Download Dictagram for Windows"></a>
 </p>
 <p align="center"><img src="assets/screens/dictation.webp" width="780" alt="Dictagram live dictation panel typing English, then mixed Persian and English"></p>
 
 Hold **Right Ctrl**, speak, let go. The text lands where you were typing. Your voice never leaves your computer.
 
 Made for Telegram users, and for anyone who cares about privacy.
+
+## Why Dictagram?
+
+Most voice typing sends your voice to a server. Dictagram does the opposite: the recognizer Telegram open-sourced runs **on your PC**, so dictation works offline, with no account and nothing to upload. It is built to feel like a native part of Windows — one key, live text, paste anywhere — while staying light enough to forget it is running.
 
 ## Features
 
@@ -36,8 +46,10 @@ Made for Telegram users, and for anyone who cares about privacy.
 
 ## Install
 
+**Requirements:** Windows 10 or 11 and a microphone.
+
 1. Download [`Dictagram-Setup.exe`](https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Setup.exe) and run it.
-2. Windows may show a SmartScreen warning because the installer is not code-signed. Choose **More info → Run anyway**.
+2. Windows may show a SmartScreen warning because the installer is not code-signed yet. Choose **More info → Run anyway**. (The full source is in this repo if you would rather build it yourself.)
 3. Open **Languages** and download yours. For English with Persian, take **English + Persian** and **English, Russian, Ukrainian** (the stronger English model).
 
 ## How to use
@@ -49,6 +61,32 @@ Made for Telegram users, and for anyone who cares about privacy.
 | Ctrl + Shift + Space | start and finish |
 
 The talk key and the shortcut can be changed in settings. Accuracy depends on the language, your microphone and the noise around you; names and rare words can come out wrong.
+
+## Privacy
+
+- Recognition runs locally with Telegram's TinyASR models — your audio is never uploaded.
+- No account, no analytics, no telemetry.
+- Network access is limited to downloading language models and, unless you set updates to Manual, checking GitHub for a newer release.
+
+## FAQ
+
+**Does it work without internet?**
+Yes, once your language model is downloaded. Dictation and file transcription run entirely on your PC.
+
+**Which languages are supported?**
+73, each as a small model (mostly 30–40 MB) you download inside the app from **Languages**. Mixed Persian + English speech is supported.
+
+**Why does Windows warn me about the installer?**
+The installer is not code-signed yet, so SmartScreen shows a warning for any new unsigned app. Choose **More info → Run anyway**, or build from source below.
+
+**The text did not paste. What happened?**
+If Dictagram cannot find a text box, it keeps your words and tells you to press Ctrl+V. Your dictation is also saved in **History**.
+
+**Can it make subtitles?**
+Yes. Drop audio or video files into **Transcribe** and export `.srt`, `.vtt`, `.txt`, `.lrc` or `.json`.
+
+**Is this an official Telegram app?**
+No. Dictagram is an independent project built on the recognizer Telegram open-sourced. It is not affiliated with or endorsed by Telegram.
 
 ## Build from source
 
@@ -67,7 +105,7 @@ The speech recognition is Telegram's work: the [TinyASR models](https://huggingf
 
 ## Support
 
-Dictagram is free and open source. A [donation](https://the-evilenor.vercel.app/support) or a ⭐ helps it grow.
+Dictagram is free and open source. A [donation](https://the-evilenor.vercel.app/support) or a ⭐ helps it grow. Bug reports and ideas are welcome in [Issues](https://github.com/Evilenor/Dictagram/issues).
 
 [Website](https://the-evilenor.vercel.app) · [GitHub](https://github.com/Evilenor) · [X](https://x.com/evilenor0) · [Telegram](https://t.me/TheEvilenor)
 
