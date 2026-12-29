@@ -5,6 +5,7 @@ mod audio;
 mod canvas;
 mod download;
 mod downloads;
+mod field;
 mod folders;
 mod history;
 mod jobs;
@@ -61,6 +62,7 @@ const WM_ENGINE: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_SHOW: u32 = WM_APP + 3;
 const WM_CTRL: u32 = WM_APP + 4;
+const WM_FIELD: u32 = WM_APP + 5;
 const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
 
@@ -305,7 +307,7 @@ impl App {
         (self.pill, self.copied) = (Default::default(), None);
         self.heard.clear();
         jobs::DICTATING.store(true, Ordering::SeqCst);
-        sys::warm_up();
+        field::warm_up(self.cfg.paste);
         unsafe {
             self.target = GetForegroundWindow();
             for timer in [2, 3, 4] {
@@ -577,7 +579,20 @@ impl App {
             }
         }
         let window = unsafe { GetForegroundWindow() };
-        let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window) && sys::takes_text();
+        let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window);
+        field::send(field::Job { window: window as isize, text: text.to_owned(), paste }, self.main, WM_FIELD);
+    }
+
+    /// The text box has the keyboard, or there is none: the words are typed or copied.
+    fn place(&mut self) {
+        for field::Job { window, text, paste } in field::done() {
+            self.type_out(window as HWND, &text, paste);
+        }
+    }
+
+    fn type_out(&mut self, window: HWND, text: &str, paste: bool) {
+        // the keyboard may have moved on while the box was being looked for
+        let paste = paste && unsafe { GetForegroundWindow() } == window;
         // a sentence that follows the last one gets a space, so the two don't stick together
         let spaced;
         let text = if paste && sys::follows_on(window) && text.starts_with(char::is_alphanumeric) {
@@ -1161,6 +1176,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }),
         WM_CTRL => with(|a| {
             a.ctrl(wp);
+            None
+        }),
+        WM_FIELD => with(|a| {
+            a.place();
             None
         }),
         WM_ENGINE => with(|a| {

@@ -1,0 +1,366 @@
+//! Where the words go. When the keyboard is not in a text box of the window in front,
+//! its text box is found through UI Automation and given the keyboard.
+
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::{HWND, RECT, SysFreeString, SysStringLen};
+use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect, PostMessageW};
+use windows_sys::core::GUID;
+
+type Obj = *mut core::ffi::c_void;
+
+const EDIT: i32 = 50004;
+const DOCUMENT: i32 = 50030;
+
+/// The n-th method of a COM interface.
+unsafe fn method<T>(object: Obj, n: usize) -> T {
+    unsafe { std::mem::transmute_copy(&*(*(object as *const *const usize)).add(n)) }
+}
+
+/// A COM object that is let go of when it goes out of scope.
+struct Com(Obj);
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { method::<unsafe extern "system" fn(Obj) -> u32>(self.0, 2)(self.0) };
+        }
+    }
+}
+
+unsafe fn object(of: Obj, n: usize) -> Com {
+    let mut out = null_mut();
+    unsafe { method::<unsafe extern "system" fn(Obj, *mut Obj) -> i32>(of, n)(of, &mut out) };
+    Com(out)
+}
+
+unsafe fn number(of: Obj, n: usize) -> i32 {
+    let mut out = 0;
+    unsafe { method::<unsafe extern "system" fn(Obj, *mut i32) -> i32>(of, n)(of, &mut out) };
+    out
+}
+
+unsafe fn string(of: Obj, n: usize) -> String {
+    let mut out: *const u16 = null();
+    unsafe {
+        method::<unsafe extern "system" fn(Obj, *mut *const u16) -> i32>(of, n)(of, &mut out);
+        if out.is_null() {
+            return String::new();
+        }
+        let text = String::from_utf16_lossy(std::slice::from_raw_parts(out, SysStringLen(out) as usize));
+        SysFreeString(out);
+        text
+    }
+}
+
+/// Whether the element's value is locked; None when it has no value to ask about.
+unsafe fn read_only(element: Obj) -> Option<bool> {
+    let mut value = null_mut();
+    unsafe { method::<unsafe extern "system" fn(Obj, i32, *mut Obj) -> i32>(element, 16)(element, 10002, &mut value) };
+    let value = Com(value);
+    (!value.0.is_null()).then(|| unsafe { number(value.0, 5) != 0 })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Focus {
+    Typing,
+    Elsewhere,
+    Unsure,
+}
+
+unsafe fn focus_of(uia: Obj) -> Focus {
+    unsafe {
+        let element = object(uia, 8); // GetFocusedElement
+        if element.0.is_null() {
+            return Focus::Unsure;
+        }
+        match number(element.0, 21) {
+            // buttons, links, lists, trees, tabs, sliders and the like
+            50000 | 50002 | 50005..=50008 | 50012..=50015 | 50018 | 50019 | 50023 | 50024 | 50031 => Focus::Elsewhere,
+            // a page you are only reading says so
+            DOCUMENT if read_only(element.0) == Some(true) => Focus::Elsewhere,
+            EDIT | DOCUMENT => Focus::Typing,
+            _ if read_only(element.0) == Some(false) => Focus::Typing,
+            _ => Focus::Unsure,
+        }
+    }
+}
+
+/// A VARIANT holding a whole number.
+#[repr(C)]
+struct Variant {
+    kind: u16,
+    reserved: [u16; 3],
+    value: i64,
+    more: i64,
+}
+
+unsafe fn of_type(uia: Obj, control: i32) -> Com {
+    let value = Variant { kind: 3, reserved: [0; 3], value: control as i64, more: 0 };
+    let mut out = null_mut();
+    unsafe { method::<unsafe extern "system" fn(Obj, i32, Variant, *mut Obj) -> i32>(uia, 23)(uia, 30003, value, &mut out) };
+    Com(out)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+struct Field {
+    element: Com,
+    kind: i32,
+    name: String,
+    /// How low it sits, how big it is.
+    rank: (i32, i64),
+}
+
+/// The box in `window` a message would be written in: the lowest one, which is where message
+/// boxes sit. Search boxes are left alone, so dictated words never start a search.
+unsafe fn find(uia: Obj, window: HWND) -> Option<Field> {
+    // File Explorer has only its address and search bars, and words do not belong in either
+    if class_of(window) == "CabinetWClass" {
+        return None;
+    }
+    unsafe {
+        let mut root = null_mut();
+        method::<unsafe extern "system" fn(Obj, HWND, *mut Obj) -> i32>(uia, 6)(uia, window, &mut root);
+        let root = Com(root);
+        let (edit, document) = (of_type(uia, EDIT), of_type(uia, DOCUMENT));
+        if root.0.is_null() || edit.0.is_null() || document.0.is_null() {
+            return None;
+        }
+        let mut either = null_mut();
+        method::<unsafe extern "system" fn(Obj, Obj, Obj, *mut Obj) -> i32>(uia, 28)(uia, edit.0, document.0, &mut either);
+        let either = Com(either);
+        if either.0.is_null() {
+            return None;
+        }
+        let mut list = null_mut();
+        method::<unsafe extern "system" fn(Obj, i32, Obj, *mut Obj) -> i32>(root.0, 6)(root.0, 4, either.0, &mut list);
+        let list = Com(list);
+        if list.0.is_null() {
+            return None;
+        }
+        let mut frame: RECT = std::mem::zeroed();
+        GetWindowRect(window, &mut frame);
+        let mut best: Option<Field> = None;
+        let count = number(list.0, 3);
+        for i in (count.saturating_sub(400).max(0)..count).rev() {
+            let mut element = null_mut();
+            method::<unsafe extern "system" fn(Obj, i32, *mut Obj) -> i32>(list.0, 4)(list.0, i, &mut element);
+            let element = Com(element);
+            let e = element.0;
+            if e.is_null() {
+                continue;
+            }
+            let mut r: RECT = std::mem::zeroed();
+            method::<unsafe extern "system" fn(Obj, *mut RECT) -> i32>(e, 43)(e, &mut r);
+            let (w, h) = (r.right.min(frame.right) - r.left.max(frame.left), r.bottom.min(frame.bottom) - r.top.max(frame.top));
+            let rank = (r.bottom, w as i64 * h as i64);
+            if w < 60 || h < 12 || best.as_ref().is_some_and(|b| rank <= b.rank) {
+                continue;
+            }
+            // it can take the keyboard, is switched on and on the screen, and is not a password or locked
+            if number(e, 27) == 0 || number(e, 28) == 0 || number(e, 38) != 0 || number(e, 35) != 0 || read_only(e) == Some(true) {
+                continue;
+            }
+            // the browser's address bar is not where a message goes
+            if string(e, 30) == "OmniboxViewViews" || string(e, 29) == "urlbar-input" {
+                continue;
+            }
+            let (kind, name) = (number(e, 21), string(e, 23));
+            let lower = name.to_lowercase();
+            if lower.contains("search") || lower.contains("جستجو") {
+                continue;
+            }
+            best = Some(Field { element, kind, name, rank });
+        }
+        best
+    }
+}
+
+fn with_uia(work: impl FnOnce(Obj)) {
+    const CLASS: GUID = GUID::from_u128(0xff48dba4_60ef_4201_aa87_54103eef594e);
+    const IFACE: GUID = GUID::from_u128(0x30cbe57d_d9d0_452a_ab13_7ac5ac4825ee);
+    unsafe {
+        CoInitializeEx(null(), COINIT_MULTITHREADED as u32);
+        {
+            let mut uia = null_mut();
+            if CoCreateInstance(&CLASS, null_mut(), CLSCTX_INPROC_SERVER, &IFACE, &mut uia) >= 0 {
+                let uia = Com(uia);
+                work(uia.0);
+            }
+        }
+        CoUninitialize();
+    }
+}
+
+fn class_of(window: HWND) -> String {
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) }.max(0) as usize;
+    String::from_utf16_lossy(&name[..n])
+}
+
+/// The desktop or the taskbar has the focus, so there is nowhere to type.
+fn is_shell(window: HWND) -> bool {
+    ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland"].contains(&class_of(window).as_str())
+}
+
+/// Chromium and Firefox windows describe themselves fully, so there "unsure" means "not in a box".
+fn describes_itself(window: HWND) -> bool {
+    matches!(class_of(window).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass")
+}
+
+fn worth_looking(focus: Focus, window: HWND) -> bool {
+    focus == Focus::Elsewhere || (focus == Focus::Unsure && describes_itself(window))
+}
+
+/// The window whose text box is being looked for, and since when.
+static SEARCHING: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
+
+/// Finds the text box of `window` and gives it the keyboard. True when it has it.
+unsafe fn focus_box(uia: Obj, window: HWND, give_up: &AtomicBool) -> bool {
+    unsafe {
+        let Some(field) = find(uia, window) else { return false };
+        if give_up.load(Relaxed) || GetForegroundWindow() != window {
+            return false;
+        }
+        method::<unsafe extern "system" fn(Obj) -> i32>(field.element.0, 3)(field.element.0); // SetFocus
+        (0..10).any(|_| {
+            std::thread::sleep(Duration::from_millis(30));
+            focus_of(uia) == Focus::Typing
+        })
+    }
+}
+
+/// Run when dictation starts, on a side thread: the keyboard is brought to the text box while
+/// you are still speaking, so even a program that is slow to answer is ready in time. It is also
+/// the first question a browser gets, which is what makes it build its accessibility tree.
+pub fn warm_up(may_move: bool) {
+    // a test build never touches the desktop
+    if cfg!(feature = "uitest") {
+        return;
+    }
+    let target = unsafe { GetForegroundWindow() } as isize;
+    *SEARCHING.lock().unwrap() = Some((target, Instant::now()));
+    std::thread::spawn(move || {
+        with_uia(|uia| unsafe {
+            let window = target as HWND;
+            if worth_looking(focus_of(uia), window) && may_move && !is_shell(window) {
+                focus_box(uia, window, &AtomicBool::new(false));
+            }
+        });
+        let mut searching = SEARCHING.lock().unwrap();
+        if searching.is_some_and(|(window, _)| window == target) {
+            *searching = None;
+        }
+    });
+}
+
+/// A dictation on its way to its box.
+pub struct Job {
+    pub window: isize,
+    pub text: String,
+    /// Going in: it should be typed. Coming out: Ctrl+V will reach a text box.
+    pub paste: bool,
+}
+
+static DONE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+
+/// Gets the box ready away from the window's own thread, so a slow program never freezes the
+/// popup, then posts `message` to `notify`. Jobs come out in the order they went in.
+pub fn send(job: Job, notify: HWND, message: u32) {
+    static QUEUE: OnceLock<mpsc::Sender<(Job, isize, u32)>> = OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<(Job, isize, u32)>();
+        std::thread::spawn(move || {
+            for (mut job, notify, message) in rx {
+                job.paste = job.paste && ready(job.window as HWND);
+                DONE.lock().unwrap().push(job);
+                unsafe { PostMessageW(notify as HWND, message, 0, 0) };
+            }
+        });
+        tx
+    });
+    let _ = queue.send((job, notify as isize, message));
+}
+
+/// The jobs that are ready to be typed or copied.
+pub fn done() -> Vec<Job> {
+    std::mem::take(&mut DONE.lock().unwrap())
+}
+
+/// True when Ctrl+V will reach a text box of `window`, which is given the keyboard first if need be.
+/// Each question has its own thread: a program that has stopped answering must not stall the queue.
+fn ready(window: HWND) -> bool {
+    #[cfg(feature = "uitest")]
+    if true {
+        return !std::env::var_os("DG_HITS").is_some_and(|d| std::path::PathBuf::from(d).join("no_target").exists());
+    }
+    if is_shell(window) {
+        return false;
+    }
+    // the search that started with the dictation may still be running
+    let waited = Instant::now();
+    while waited.elapsed() < Duration::from_secs(6)
+        && SEARCHING.lock().unwrap().is_some_and(|(w, since)| w == window as isize && since.elapsed() < Duration::from_secs(10))
+    {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let (tx, rx) = mpsc::channel();
+    let gave_up = Arc::new(AtomicBool::new(false));
+    let (stop, target) = (gave_up.clone(), window as isize);
+    std::thread::spawn(move || {
+        with_uia(|uia| unsafe {
+            let window = target as HWND;
+            let focus = focus_of(uia);
+            let look = worth_looking(focus, window);
+            let _ = tx.send((focus, look));
+            if !look {
+                return;
+            }
+            let there = focus_box(uia, window, &stop);
+            let _ = tx.send((focus, there));
+        })
+    });
+    // no answer at all: type, and the text is on the clipboard either way
+    let Ok((focus, look)) = rx.recv_timeout(Duration::from_secs(1)) else { return true };
+    if !look {
+        return true;
+    }
+    let there = rx.recv_timeout(Duration::from_secs(6)).is_ok_and(|(_, there)| there);
+    gave_up.store(true, Relaxed);
+    there || focus == Focus::Unsure
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible};
+
+    /// Reads the open windows without touching them and names the box each one would get.
+    #[test]
+    #[ignore = "reads the desktop"]
+    fn probe_open_windows() {
+        unsafe extern "system" fn each(window: HWND, list: isize) -> i32 {
+            unsafe {
+                if IsWindowVisible(window) != 0 && IsIconic(window) == 0 && GetWindowTextLengthW(window) > 0 {
+                    (*(list as *mut Vec<HWND>)).push(window);
+                }
+            }
+            1
+        }
+        let mut windows: Vec<HWND> = Vec::new();
+        unsafe { EnumWindows(Some(each), (&raw mut windows) as isize) };
+        with_uia(|uia| {
+            for window in windows {
+                let (start, mut id) = (Instant::now(), 0);
+                unsafe { GetWindowThreadProcessId(window, &mut id) };
+                let found = unsafe { find(uia, window) };
+                let what = found.map_or("nothing".into(), |f| format!("type {} {:?} bottom {}", f.kind, f.name.chars().take(30).collect::<String>(), f.rank.0));
+                println!("pid={id} [{}] {} ms -> {what}", class_of(window), start.elapsed().as_millis());
+            }
+        });
+    }
+}
