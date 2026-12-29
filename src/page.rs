@@ -1,4 +1,5 @@
 //! The settings window: what it shows and what a click, a key or a dropped file does in it.
+use crate::edit;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -236,6 +237,7 @@ impl App {
     }
 
     fn wheel(&mut self, delta: i16) {
+        self.end_edit(edit::KEEP);
         let limit = (self.full - self.client().1 as f32).max(0.0);
         self.scroll = (self.scroll - delta as f32 / 120.0 * 70.0 * self.s).clamp(0.0, limit);
         self.animate();
@@ -394,6 +396,14 @@ impl App {
             Item::ClearStaged => self.staged.clear(),
             Item::OutHere => self.cfg.out_dir.clear(),
             Item::OutPick => return Some(After::ChooseOut),
+            Item::Cue(i) => self.edit_line(i),
+            Item::SaveCues(copy) => {
+                self.end_edit(edit::KEEP);
+                let mut s = self.shared.lock().unwrap();
+                if let Some(said) = s.job.as_mut().map(|j| j.save(copy)) {
+                    s.notice = Some(said.unwrap_or_else(|e| format!("Not saved: {e}")));
+                }
+            }
             Item::Tab(t) => {
                 (self.tab, self.scroll, self.entered) = (t, 0.0, Instant::now());
                 self.query.clear();
@@ -448,7 +458,13 @@ impl App {
                 self.cfg.save();
                 self.refresh();
             }
-            Item::Close => self.shared.lock().unwrap().job = None,
+            Item::Close => {
+                let mut s = self.shared.lock().unwrap();
+                if let Some(old) = s.job.as_mut().filter(|j| j.dirty == 1) {
+                    let _ = old.save(true);
+                }
+                s.job = None;
+            }
             Item::Copy => {
                 let text = self.shared.lock().unwrap().job.as_ref().map(|j| j.text.clone()).unwrap_or_default();
                 if sys::deliver(self.main, &text, false, false) {
@@ -720,6 +736,14 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             unsafe { SetCursor(LoadCursorW(null_mut(), IDC_HAND)) };
             return 1;
         }
+        edit::DONE => with(|a| {
+            // a box already closed may still have something on the way
+            if edit::is(lp) {
+                a.end_edit(wp);
+            }
+            None
+        }),
+        0x0133 /* WM_CTLCOLOREDIT */ => return edit::colors(wp as _),
         WM_LBUTTONUP => with(|a| a.click_page(point(lp).0, point(lp).1)),
         WM_KEYDOWN | WM_SYSKEYDOWN => with(|a| {
             // Escape: give up a new shortcut, else clear the search, else close the window
@@ -768,6 +792,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         WM_CLOSE => {
             unsafe { ShowWindow(hwnd, SW_HIDE) };
             with(|a| {
+                a.end_edit(edit::KEEP);
                 if a.capturing {
                     a.capturing = false;
                     a.register();
@@ -792,4 +817,51 @@ fn confirmed(code: usize) -> bool {
     }
     settings::ARMED.store(code, Relaxed);
     false
+}
+
+impl App {
+    fn cue_area(&self, i: usize) -> Option<[f32; 4]> {
+        self.page_hits.iter().find(|h| h.1 == Item::Cue(i)).map(|h| h.0)
+    }
+
+    fn edit_line(&mut self, i: usize) {
+        self.end_edit(edit::KEEP);
+        let Some(text) = self.shared.lock().unwrap().job.as_ref().and_then(|j| j.cues.get(i).map(|c| c.1.clone())) else { return };
+        self.paint_page();
+        let Some(mut r) = self.cue_area(i) else { return };
+        let mut c: windows_sys::Win32::Foundation::RECT = unsafe { std::mem::zeroed() };
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(self.page, &mut c) };
+        // keep a row of room above and below, so the arrows always find the next line
+        let (top, bottom) = (110.0 * self.s, c.bottom as f32 - 44.0 * self.s);
+        let by = if r[1] + r[3] > bottom { r[1] + r[3] - bottom } else if r[1] < top { r[1] - top } else { 0.0 };
+        if by != 0.0 {
+            self.scroll = (self.scroll + by).max(0.0);
+            self.paint_page();
+            let Some(now) = self.cue_area(i) else { return };
+            r = now;
+        }
+        let s = self.s;
+        settings::EDITING.store(i, std::sync::atomic::Ordering::Relaxed);
+        self.paint_page();
+        let area = [r[0] + 84.0 * s, r[1] + 3.0 * s, r[2] - 94.0 * s, r[3] - 6.0 * s];
+        edit::put(edit::open(self.page, i, &text, area, s, dictagram::subs::rtl(&text)));
+    }
+
+    fn end_edit(&mut self, what: usize) {
+        let Some(f) = edit::take() else { return };
+        settings::EDITING.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
+        let (line, text) = (f.line, f.text());
+        if what != edit::DROP {
+            if let Some(j) = self.shared.lock().unwrap().job.as_mut() {
+                j.set(line, text);
+            }
+        }
+        f.close();
+        self.paint_page();
+        match what {
+            edit::NEXT => self.edit_line(line + 1),
+            edit::BACK if line > 0 => self.edit_line(line - 1),
+            _ => {}
+        }
+    }
 }

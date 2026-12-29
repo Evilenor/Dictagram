@@ -31,6 +31,7 @@ impl Style {
     }
 }
 
+#[derive(Clone)]
 pub struct Cue {
     pub start: f32,
     pub end: f32,
@@ -304,15 +305,16 @@ pub fn cues(words: &[Word], style: Style) -> Vec<Cue> {
 /// Players lay a line out left to right unless told otherwise, which throws the full stop of a
 /// Persian, Arabic, Urdu or Hebrew line to the wrong end.
 fn directed(line: &str) -> String {
+    if rtl(line) { format!("\u{202B}{line}\u{202C}") } else { line.into() }
+}
+
+/// Whether a line reads right to left.
+pub fn rtl(line: &str) -> bool {
     let right = |c: char| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}');
     let letters: Vec<char> = line.chars().filter(|c| c.is_alphabetic()).collect();
     let count = letters.iter().filter(|&&c| right(c)).count();
     // it starts that way, or enough of it is (a sentence that opens with an English name)
-    if letters.first().is_some_and(|&c| right(c)) || count > 0 && count * 5 >= letters.len() * 2 {
-        format!("\u{202B}{line}\u{202C}")
-    } else {
-        line.into()
-    }
+    letters.first().is_some_and(|&c| right(c)) || count > 0 && count * 5 >= letters.len() * 2
 }
 fn stamp(t: f32, comma: char) -> String {
     let ms = (t.max(0.0) as f64 * 1000.0).round() as u64;

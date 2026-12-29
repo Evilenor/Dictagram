@@ -69,21 +69,59 @@ pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style, formats:
     if cues.is_empty() {
         return Err("No speech was found in this file".into());
     }
-    let all = [("srt", subs::srt(&cues)), ("vtt", subs::vtt(&cues)), ("txt", asr::join(words)), ("lrc", subs::lrc(&cues)), ("json", subs::json(&cues))];
-    let mut files: Vec<_> = all.into_iter().filter(|f| formats.split(',').any(|x| x == f.0)).collect();
+    let mut files: Vec<_> = ["srt", "vtt", "txt", "lrc", "json"].into_iter().filter(|k| formats.split(',').any(|x| x == *k)).collect();
     if files.is_empty() {
-        files.push(("srt", subs::srt(&cues)));
+        files.push("srt");
     }
     let mut written = Vec::new();
-    for (ext, text) in files {
+    for ext in files {
         // never overwrite a file that is already there (your own lyrics or subtitles)
         let mut out = path.with_extension(ext);
         if out.exists() {
             out = path.with_extension(format!("dictagram.{ext}"));
         }
-        let text = if ext == "srt" { format!("\u{feff}{}", text.replace('\n', "\r\n")) } else { text };
+        let text = if ext == "txt" { asr::join(words) } else { dressed(ext, &cues) };
         std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
         written.push(out);
     }
     Ok(written)
+}
+
+fn dressed(ext: &str, cues: &[subs::Cue]) -> String {
+    match ext {
+        "vtt" => subs::vtt(cues),
+        "lrc" => subs::lrc(cues),
+        "json" => subs::json(cues),
+        // a line break after each finished sentence, else a space
+        "txt" => cues.iter().map(|c| { let t = c.text(); let end = if t.ends_with(['.', '!', '?', '\u{61f}', '\u{3002}']) { '\n' } else { ' ' }; format!("{t}{end}") }).collect(),
+        _ => format!("\u{feff}{}", subs::srt(cues).replace('\n', "\r\n")),
+    }
+}
+
+/// Edited lines, written over the files a job made, or beside them as the next free version.
+pub fn rewrite(files: &[PathBuf], cues: &[subs::Cue], copy: bool) -> Result<Vec<PathBuf>, String> {
+    let ext = |p: &PathBuf| p.extension().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
+    let version = |n: u32| files.iter().map(|p| p.with_extension(format!("v{n}.{}", ext(p)))).collect::<Vec<_>>();
+    let out = if copy { (2..).map(version).find(|v| v.iter().all(|p| !p.exists())).unwrap_or_default() } else { files.to_vec() };
+    for p in &out {
+        std::fs::write(p, dressed(&ext(p), cues)).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod edits {
+    #[test]
+    fn apply_and_new_version() {
+        let dir = std::env::temp_dir().join(format!("dictagram-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.srt");
+        let cue = |t: &str| vec![super::subs::Cue { start: 1.0, end: 2.0, lines: vec![t.into()] }];
+        super::rewrite(std::slice::from_ref(&file), &cue("old"), false).unwrap();
+        let copy = super::rewrite(std::slice::from_ref(&file), &cue("new"), true).unwrap();
+        assert!(copy[0].ends_with("a.v2.srt"));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("old"));
+        assert!(std::fs::read_to_string(&copy[0]).unwrap().contains("00:00:01,000 --> 00:00:02,000\r\nnew"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

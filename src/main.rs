@@ -4,6 +4,7 @@
 mod audio;
 mod canvas;
 mod download;
+mod edit;
 mod downloads;
 mod field;
 mod folders;

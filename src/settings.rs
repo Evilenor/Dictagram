@@ -21,8 +21,11 @@ pub enum Item { Win(u8),
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     Forget(usize), Export, Unqueue(usize), OutHere, OutPick,
-    Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
+    Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
+
+/// The subtitle line with the edit box on it.
+pub static EDITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 
 /// What `ARMED` holds while "reset" or "clear history" waits for its second click.
 pub const ARM_RESET: usize = usize::MAX - 1;
@@ -1020,8 +1023,28 @@ impl Page<'_> {
     }
 
     /// The subtitles with their times. Only the rows in view are laid out, so a film stays smooth.
-    fn preview(&mut self, cues: &[(f32, String)]) {
+    fn preview(&mut self, j: &Job) {
         self.heading();
+        let cues = &j.cues;
+        let editing = EDITING.load(std::sync::atomic::Ordering::Relaxed);
+        {
+            let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+            if j.dirty > 0 || editing != usize::MAX {
+                for (label, copy, left, bw) in [("Save as new version", true, x + w - 300.0 * s, 166.0 * s), ("Apply to files", false, x + w - 126.0 * s, 126.0 * s)] {
+                    let a = [left, y, bw, 30.0 * s];
+                    if copy {
+                        fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, 30]);
+                    } else {
+                        crate::canvas::face(&mut self.pix, a, 15.0 * s, s, 1.0);
+                    }
+                    self.text(label, left, y + 7.0 * s, bw, 12.5, WHITE, true, Some(Align::Center));
+                    self.hits.push((a, Item::SaveCues(copy)));
+                }
+            } else {
+                self.text("Click a line to fix it", x + 16.0 * s, y + 7.0 * s, w - 16.0 * s, 12.0, GREY, false, None);
+            }
+            self.y += 40.0 * s;
+        }
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let (row, bottom) = (30.0 * s, self.pix.height() as f32);
         let h = cues.len() as f32 * row + 16.0 * s;
@@ -1034,9 +1057,20 @@ impl Page<'_> {
             if at + row < 0.0 || at > bottom {
                 continue;
             }
+            let a = [x + 6.0 * s, at, w - 12.0 * s, row];
+            if editing == i {
+                fill(&mut self.pix, a, 9.0 * s, [28, 30, 38, 255]);
+                outline(&mut self.pix, a, 9.0 * s, [90, 150, 255, 255], 1.4 * s);
+            } else if self.hover == Some(Item::Cue(i)) {
+                fill(&mut self.pix, a, 9.0 * s, [255, 255, 255, 18]);
+            }
+            self.hits.push((a, Item::Cue(i)));
             let t = *start as u32;
             let time = if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) };
             self.text(&time, x + 16.0 * s, at + 6.0 * s, 70.0 * s, 12.0, LINK, false, None);
+            if editing == i {
+                continue;
+            }
             let line = self.fit(line, w - 110.0 * s, 13.0);
             self.text(&line, x + 90.0 * s, at + 5.0 * s, w - 106.0 * s, 13.0, WHITE, false, None);
         }
@@ -1090,7 +1124,7 @@ impl Page<'_> {
         self.styles(style);
         if let Some(j) = job.as_ref().filter(|j| j.state == JobState::Done) {
             self.title("Subtitles");
-            self.preview(&j.cues);
+            self.preview(j);
         }
     }
 

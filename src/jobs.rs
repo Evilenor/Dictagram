@@ -30,6 +30,28 @@ pub struct Job {
     pub saved: String,
     /// Where they were saved.
     pub folder: PathBuf,
+    /// When each line ends, and the files written, for saving edited lines.
+    pub ends: Vec<f32>,
+    pub files: Vec<PathBuf>,
+    /// 0 as saved, 1 edited, 2 edited and kept only as a new version.
+    pub dirty: u8,
+}
+
+impl Job {
+    pub fn set(&mut self, line: usize, text: String) {
+        if let Some(c) = self.cues.get_mut(line).filter(|c| c.1 != text) {
+            c.1 = text;
+            self.dirty = 1;
+        }
+    }
+
+    pub fn save(&mut self, copy: bool) -> Result<String, String> {
+        let cues: Vec<_> = self.cues.iter().zip(&self.ends).filter(|(c, _)| !c.1.is_empty()).map(|((start, text), end)| dictagram::subs::Cue { start: *start, end: *end, lines: vec![text.clone()] }).collect();
+        let out = dictagram::rewrite(&self.files, &cues, copy)?;
+        self.dirty = if copy { 2 } else { 0 };
+        let names: Vec<_> = out.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect();
+        Ok(format!("Saved {}", names.join(", ")))
+    }
 }
 
 pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style, pub only: Vec<String>, pub formats: String, pub out: Option<PathBuf> }
@@ -73,7 +95,11 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 let Some(i) = s.queue.iter().position(|p| *p == r.path) else { continue };
                 s.queue.remove(i);
                 let folder = r.out.clone().unwrap_or_else(|| r.path.parent().map(PathBuf::from).unwrap_or_default());
-                s.job = Some(Job { folder, path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new() });
+                // edits nobody saved are kept beside the files before the next file takes over
+                if let Some(old) = s.job.as_mut().filter(|j| j.dirty == 1) {
+                    let _ = old.save(true);
+                }
+                s.job = Some(Job { folder, path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0 });
             }
             notify();
             let out = (|| -> Result<(String, Vec<(f32, String)>, String), String> {
@@ -105,6 +131,8 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 let written = export(&target, &words, r.style, &r.formats)?;
                 let saved: Vec<String> = written.iter().filter_map(|p| p.extension()).map(|x| format!(".{}", x.to_string_lossy())).collect();
                 let cues = subs::cues(&words, r.style).iter().map(|c| (c.start, c.text())).collect();
+                let ends: Vec<f32> = subs::cues(&words, r.style).iter().map(|c| c.end).collect();
+                set(&|j| (j.ends, j.files) = (ends.clone(), written.clone()));
                 Ok((join(&words), cues, saved.join(" ")))
             })();
             match out {
