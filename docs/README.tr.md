@@ -15,6 +15,7 @@
 - Konuşurken canlı metin ve otomatik dil algılama.
 - 73 dil; Farsça + İngilizce karışık konuşma desteklenir.
 - Ses ve video dosyalarından metin ve altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`).
+- Kendini günceller: yeni sürüm arka planda iner, kırmızı bir nokta haber verir, tıkladığınızda kurulup yeniden başlar. Elle güncelleme de seçilebilir.
 - Hafif; saf Rust ile yazıldı.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>

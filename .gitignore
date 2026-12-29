@@ -11,3 +11,17 @@
 
 # private session notes and screenshots
 /docs/session/
+
+# local test scripts (they stay on this PC)
+/tools/behave.ps1
+/tools/field-test.ps1
+/tools/firstrun-test.ps1
+/tools/setup-test.ps1
+/tools/uitest-run.ps1
+/tools/uitest.ps1
+# developer probes and design drafts
+/examples/accent.rs
+/examples/enprobe.rs
+/assets/Main-html/
+/engine/target/
+/engine/Cargo.lock

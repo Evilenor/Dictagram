@@ -19,6 +19,8 @@ use crate::text::{W, balance_quotes, cap, end_mark, heard_until, is_end, show_qu
 use crate::vad::{CHUNK, VadState};
 use crate::{Models, Word};
 
+use crate::text::EOU_TOKEN;
+
 /// Frames of silence that end a sentence.
 const LONG: usize = 75;
 /// Maximum left context frames a subsequent piece may request (4 s).
@@ -46,6 +48,8 @@ pub struct Transcription<'m> {
     pending: alloc::collections::VecDeque<Vec<Word>>, // multi-piece lookahead (~4 pieces) when tinypar is bound
     ctx_graph: Option<crate::context::ContextGraph>, // context biasing
     eof: bool,
+    lp_sum: f64, // log-probabilities of the tokens given out, for [`Self::confidence`]
+    lp_n: usize,
 }
 
 impl<'m> Transcription<'m> {
@@ -61,7 +65,7 @@ impl<'m> Transcription<'m> {
             vad: VadState::new(), vad_in: false, vad_done: 0,
             lang, beam: beam.max(1), open0: 0, ctx: 0, eou_tried_to: 0, ended: true, last_end: 0.0,
             para: crate::tinypar::ParaState::new(), pending: alloc::collections::VecDeque::new(),
-            ctx_graph: None, eof: false,
+            ctx_graph: None, eof: false, lp_sum: 0.0, lp_n: 0,
         })
     }
 
@@ -182,6 +186,12 @@ impl<'m> Transcription<'m> {
             i = end;
         }
         None
+    }
+
+    /// How sure the model was of what it wrote: the mean log-probability of its tokens (0: certain).
+    /// `None` before anything was written. Comparable between readings of the same audio.
+    pub fn confidence(&self) -> Option<f32> {
+        (self.lp_n > 0).then(|| (self.lp_sum / self.lp_n as f64) as f32)
     }
 
     /// The transcription's language: the model's own code for the one given.
@@ -384,6 +394,14 @@ impl Transcription<'_> {
                 self.eou_tried_to = 0;
                 self.drain_old();
                 continue;
+            }
+            let till = ws[ws.len() - 1].te + 1e-6;
+            for k in tk.iter().filter(|k| k.id != EOU_TOKEN) {
+                let at = k.frame as f64 * 0.04;
+                if at >= o0 && at <= till {
+                    self.lp_sum += k.logp as f64;
+                    self.lp_n += 1;
+                }
             }
             let ended = is_end(&ws[ws.len() - 1].w, &self.m.asr.langs[self.lang]);
             if self.ended {

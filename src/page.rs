@@ -225,6 +225,10 @@ impl App {
         let mut r: RECT = unsafe { std::mem::zeroed() };
         unsafe { GetWindowRect(self.page, &mut r) };
         canvas::present(self.page, &pix, r.left, r.top, 255);
+        // the spinner turns while a new version is on its way
+        if matches!(model.update, crate::update::State::Downloading(_)) {
+            self.animate();
+        }
     }
 
     fn animate(&self) {
@@ -447,7 +451,7 @@ impl App {
             Item::Close => self.shared.lock().unwrap().job = None,
             Item::Copy => {
                 let text = self.shared.lock().unwrap().job.as_ref().map(|j| j.text.clone()).unwrap_or_default();
-                if sys::deliver(self.main, &text, false, false) {
+                if sys::deliver(self.main, &text, false, false, false) {
                     self.status = "Copied to the clipboard.".into();
                 }
             }
@@ -466,7 +470,7 @@ impl App {
                 let dir = models_dir();
                 let mut links: Vec<String> = download::BASE.iter().filter(|f| !dir.join(f.0).exists()).map(|f| download::link(f.0)).collect();
                 links.push(download::link(download::PACKS[i].0));
-                if sys::deliver(self.main, &links.join("\r\n"), false, false) {
+                if sys::deliver(self.main, &links.join("\r\n"), false, false, false) {
                     self.status = format!("Copied {} link(s). Download, then use Import a file.", links.len());
                 }
             }
@@ -487,7 +491,7 @@ impl App {
             }
             Item::Entry(i) => {
                 if let Some(e) = self.history.iter().rev().nth(i)
-                    && sys::deliver(self.main, &e.text, false, false)
+                    && sys::deliver(self.main, &e.text, false, false, false)
                 {
                     self.status = "Copied to the clipboard.".into();
                 }
@@ -739,7 +743,8 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             // long enough for the first run to melt away
             let done = Duration::from_millis(700);
             let hidden = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(a.page) } == 0;
-            if hidden || (a.onboard.is_none() && !settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
+            let fetching = matches!(*crate::update::STATE.lock().unwrap(), crate::update::State::Downloading(_));
+            if hidden || (!fetching && a.onboard.is_none() && !settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
                 unsafe { KillTimer(a.page, 6) };
             }
             None

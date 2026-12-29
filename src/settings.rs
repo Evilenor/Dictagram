@@ -724,11 +724,15 @@ impl Page<'_> {
             State::Unpublished => ("No release is published yet".into(), "", check),
             State::Found(r) => (format!("Version {} is available", r.version), "", Some(("Download", Item::UpdateGet))),
             State::Downloading(r) => (format!("Downloading version {}\u{2026}", r.version), "", None),
-            State::Ready(r) => (format!("Version {} is ready", r.version), "Windows asks once; settings and models stay", Some(("Install", Item::UpdateInstall))),
+            State::Ready(r) => (format!("Version {} is ready", r.version), "Restarts by itself; your settings and models stay", Some(("Update now", Item::UpdateInstall))),
             State::Failed(e) => ("The update did not work".into(), e.as_str(), Some(("Try again", Item::UpdateCheck))),
         };
         let (right, item) = action.map_or((Right::Nothing, None), |(t, i)| (Right::Pill(t), Some(i)));
-        self.group(vec![Row { label, note: note.into(), right, item, extra: None, badge: None }]);
+        if matches!(m.update, State::Downloading(_)) {
+            self.fetching(&label);
+        } else {
+            self.group(vec![Row { label, note: note.into(), right, item, extra: None, badge: None }]);
+        }
         self.support();
         let visit = |name: &str, note: &str, address: &'static str| row(name, note, Right::Value("Open".into()), Item::Web(address));
         self.title("Credits");
@@ -844,6 +848,32 @@ impl Page<'_> {
                 self.text(name, tip[0], tip[1] + 5.0 * s, tip[2], 12.5, WHITE, true, Some(Align::Center));
             }
         }
+    }
+
+    /// The red dot on About's circle while a new version waits, rippling as a page opens.
+    fn update_dot(&mut self, entered: f32) {
+        let s = self.s;
+        let (x, y) = (54.0 * s, (78.0 + 4.0 + 27.0 + 4.0 * 54.0 - 14.0) * s);
+        if entered < 1.5 {
+            let t = (entered / 0.75).fract();
+            disc(&mut self.pix, x, y, (6.0 + 9.0 * t) * s, [255, 69, 58, (90.0 * (1.0 - t)) as u8]);
+        }
+        disc(&mut self.pix, x, y, 7.0 * s, [13, 14, 19, 255]);
+        disc(&mut self.pix, x, y, 5.0 * s, [255, 69, 58, 255]);
+    }
+
+    /// A download under way: a turning ring of dots and what is coming.
+    fn fetching(&mut self, label: &str) {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let turn = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32() * 1.2;
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        self.card([x, y, w, 58.0 * s], 23.0);
+        for i in 0..10 {
+            let a = (i as f32 / 10.0 + turn) * std::f32::consts::TAU;
+            disc(&mut self.pix, x + 34.0 * s + a.cos() * 10.0 * s, y + 29.0 * s + a.sin() * 10.0 * s, 2.0 * s, [65, 156, 255, 25 + 23 * i]);
+        }
+        self.text(label, x + 60.0 * s, y + 19.0 * s, w - 80.0 * s, 14.0, WHITE, true, None);
+        self.y += 72.0 * s;
     }
 
     /// How the subtitles are cut: three choices, and what the chosen one is for.
@@ -1291,6 +1321,9 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     g.hits.retain(|(a, _)| a[1] + a[3] / 2.0 > 62.0 * s);
     let column_right = g.x + g.w;
     g.sidebar(m.tab, pill, open);
+    if matches!(m.update, crate::update::State::Found(_) | crate::update::State::Ready(_)) {
+        g.update_dot(m.entered);
+    }
     let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About => "About", _ => "Languages" };
     let a = [g.x, 16.0 * s, (name.len() as f32 * 8.4 + 34.0) * s, 30.0 * s];
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);

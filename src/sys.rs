@@ -59,6 +59,36 @@ pub struct Config {
     pub out_dir: String,
 }
 
+pub fn updated_from(now: &str) -> bool {
+    let file = data_dir().join("version.txt");
+    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    if before.trim() != now {
+        let _ = std::fs::write(&file, now);
+    }
+    crate::update::newer(now, before.trim())
+}
+
+/// A drawn picture as a Windows icon; the caller destroys it.
+pub fn icon_from(pix: &tiny_skia::Pixmap) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, ICONINFO};
+    let (w, h) = (pix.width() as i32, pix.height() as i32);
+    let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+    for p in pix.pixels() {
+        let c = p.demultiply();
+        bgra.extend([c.blue(), c.green(), c.red(), c.alpha()]);
+    }
+    let zeros = vec![0u8; ((w + 15) / 16 * 2 * h) as usize];
+    unsafe {
+        let color = CreateBitmap(w, h, 1, 32, bgra.as_ptr().cast());
+        let mask = CreateBitmap(w, h, 1, 1, zeros.as_ptr().cast());
+        let icon = CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color });
+        DeleteObject(color as _);
+        DeleteObject(mask as _);
+        icon
+    }
+}
+
 pub fn data_dir() -> PathBuf {
     let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Dictagram");
     let _ = std::fs::create_dir_all(&d);
@@ -214,11 +244,58 @@ fn key(vk: u16, up: bool) {
     if true {
         return note("keys.txt", &format!("{vk}{} ", if up { '-' } else { '+' }));
     }
+    // the scan code a real keyboard would send: some web views drop keys that come without one
+    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
+    // End, the arrows, the Windows keys and the right-hand Ctrl and Alt are "extended" keys
+    let extended = matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C | 0xA3 | 0xA5);
+    let flags = if up { KEYEVENTF_KEYUP } else { 0 } | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 };
     let input = INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } },
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
     };
     unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
+}
+
+/// Types the text itself, letter by letter, for boxes that a pasted Ctrl+V never reaches.
+/// A new line is Shift+Enter, so a chat box does not send the message halfway.
+fn spell(text: &str) {
+    #[cfg(feature = "uitest")]
+    if true {
+        return note("typed.txt", text);
+    }
+    let letter = |unit: u16, up: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: unit, dwFlags: KEYEVENTF_UNICODE | up, time: 0, dwExtraInfo: 0 } },
+    };
+    let send = |keys: &mut Vec<INPUT>| {
+        if !keys.is_empty() {
+            unsafe { SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32) };
+            keys.clear();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    };
+    let mut keys = Vec::with_capacity(96);
+    for unit in text.encode_utf16() {
+        match unit {
+            0x0D => {}
+            0x0A => {
+                send(&mut keys);
+                key(VK_SHIFT, false);
+                key(VK_RETURN, false);
+                key(VK_RETURN, true);
+                key(VK_SHIFT, true);
+            }
+            _ => {
+                keys.push(letter(unit, 0));
+                keys.push(letter(unit, KEYEVENTF_KEYUP));
+                // never cut between the two halves of one character
+                if keys.len() >= 64 && !(0xD800..0xDC00).contains(&unit) {
+                    send(&mut keys);
+                }
+            }
+        }
+    }
+    send(&mut keys);
 }
 
 /// Ctrl + End: after a click put the keyboard in a box, new words go after the old ones.
@@ -265,22 +342,28 @@ pub fn out_of_reach(window: HWND) -> bool {
     }
 }
 
-/// Puts the text on the clipboard and, if asked, types Ctrl+V into the window that has the focus.
-pub fn deliver(owner: HWND, text: &str, paste: bool, enter: bool) -> bool {
+/// Puts the text on the clipboard and, if asked, gets it into the window that has the focus:
+/// by Ctrl+V, or with `spelled` by typing the letters.
+pub fn deliver(owner: HWND, text: &str, paste: bool, enter: bool, spelled: bool) -> bool {
     if !set_clipboard(owner, text) {
         return false;
     }
     if paste {
         // keys of the shortcut that are still held would turn Ctrl+V into something else
-        for vk in [VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL] {
+        for vk in [VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_LCONTROL, VK_RCONTROL] {
             if unsafe { GetAsyncKeyState(vk as i32) } < 0 {
                 key(vk, true);
             }
         }
-        key(VK_CONTROL, false);
-        key(0x56, false);
-        key(0x56, true);
-        key(VK_CONTROL, true);
+        if spelled {
+            spell(text);
+        } else {
+            key(VK_CONTROL, false);
+            key(0x56, false);
+            std::thread::sleep(std::time::Duration::from_millis(12));
+            key(0x56, true);
+            key(VK_CONTROL, true);
+        }
         if enter {
             std::thread::sleep(std::time::Duration::from_millis(120));
             key(VK_RETURN, false);

@@ -58,6 +58,10 @@ pub(crate) fn update_news(hwnd: isize) -> impl Fn() + Clone + Send + 'static {
     }
 }
 
+/// What the tray icon is showing about updates, and whether the last notice was about one.
+static TRAY_NEWS: Mutex<Option<(String, bool)>> = Mutex::new(None);
+static UPDATE_NOTICE: AtomicBool = AtomicBool::new(false);
+
 const WM_ENGINE: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_SHOW: u32 = WM_APP + 3;
@@ -504,6 +508,7 @@ impl App {
             polishing,
             clock: self.since.elapsed().as_secs_f32(),
             message: self.message.clone(),
+            update: update::waiting().is_some(),
         };
         // slides up into place when it opens
         let left = 1.0 - (self.born.elapsed().as_secs_f32() / 0.22).min(1.0);
@@ -592,7 +597,7 @@ impl App {
         let window = unsafe { GetForegroundWindow() };
         let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window);
         let way = if paste { field::Way::Typed } else { field::Way::Copied };
-        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way, seek: self.seek(), before: None }, self.main, WM_FIELD);
+        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way, seek: self.seek(), before: None, spelled: false }, self.main, WM_FIELD);
         true
     }
 
@@ -605,11 +610,11 @@ impl App {
 
     /// The text box has the keyboard, or there is none: the words are typed or copied.
     fn place(&mut self) {
-        for field::Job { id, window, text, way, before, .. } in field::done() {
+        for field::Job { id, window, text, way, before, spelled, .. } in field::done() {
             // closed with Escape while the box was being looked for
             if worker::CANCELLED.load(Ordering::SeqCst) != id {
                 self.put_away(id);
-                self.type_out(window as HWND, &text, way, before);
+                self.type_out(window as HWND, &text, way, before, spelled);
             }
         }
         if field::lost() && self.cfg.paste_note {
@@ -618,7 +623,7 @@ impl App {
         }
     }
 
-    fn type_out(&mut self, window: HWND, text: &str, way: field::Way, before: Option<String>) {
+    fn type_out(&mut self, window: HWND, text: &str, way: field::Way, before: Option<String>, spelled: bool) {
         // the keyboard may have moved on while the box was being looked for
         let way = if unsafe { GetForegroundWindow() } == window { way } else { field::Way::Copied };
         let paste = way != field::Way::Copied;
@@ -632,7 +637,7 @@ impl App {
         } else {
             text
         };
-        if !sys::deliver(self.main, text, paste, enter) {
+        if !sys::deliver(self.main, text, paste, enter, spelled) {
             self.balloon("The clipboard is busy, the text was not copied.");
             return;
         }
@@ -657,6 +662,7 @@ impl App {
     }
 
     fn balloon(&self, text: &str) {
+        UPDATE_NOTICE.store(false, Ordering::SeqCst);
     #[cfg(feature = "uitest")]
     sys::note("balloon.txt", &format!("{text}\n"));
         let mut n = tray_data(self.main);
@@ -694,9 +700,7 @@ impl App {
             self.balloon(&n);
             self.status = n;
         }
-        if let Some(n) = update::announce() {
-            self.balloon(&n);
-        }
+        self.mark_update();
         for (id, text) in results {
             let Some(target) = self.pending.remove(&id) else { continue };
             // the popup stays until the words are placed, so a slow program never looks like a hang
@@ -708,6 +712,26 @@ impl App {
         if page_news {
             self.refresh();
         }
+    }
+
+    /// Shows a waiting update: the dot on the tray icon, and once a notice that leads to About.
+    fn mark_update(&mut self) {
+        let news = update::waiting();
+        let mut shown = TRAY_NEWS.lock().unwrap();
+        if *shown != news {
+            set_tray(self.main, NIM_MODIFY);
+            *shown = news;
+        }
+        drop(shown);
+        if let Some(n) = update::announce() {
+            self.balloon(&n);
+            UPDATE_NOTICE.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn open_about(&mut self) {
+        (self.tab, self.scroll) = (Tab::About, 0.0);
+        self.show_page();
     }
 
     fn entries(&self, kind: Menu) -> Vec<popup::Entry> {
@@ -726,6 +750,10 @@ impl App {
         }
         let tray = matches!(kind, Menu::Tray);
         if tray {
+            if let Some((version, ready)) = update::waiting() {
+                let label = if ready { format!("Update to {version} and restart") } else { format!("Download version {version}") };
+                list.extend([popup::entry(7, &label, false), popup::separator()]);
+            }
             list.extend([popup::entry(1, "Start dictation", false), popup::entry(2, "Transcribe audio file\u{2026}", false)]);
             if !self.history.is_empty() {
                 list.push(popup::entry(6, "Copy last dictation", false));
@@ -854,6 +882,10 @@ impl App {
                 return Some(After::OpenFile);
             }
             3 => self.show_page(),
+            7 => match update::waiting() {
+                Some((_, true)) => update::install(update_news(self.main as isize)),
+                _ => update::check(true, update_news(self.main as isize)),
+            },
             4 => unsafe {
                 Shell_NotifyIconW(NIM_DELETE, &tray_data(self.main));
                 PostQuitMessage(0);
@@ -865,7 +897,7 @@ impl App {
             }
             6 => {
                 if let Some(e) = self.history.last() {
-                    sys::deliver(self.main, &e.text, false, false);
+                    sys::deliver(self.main, &e.text, false, false, false);
                 }
             }
             100 => self.set_language(String::new()),
@@ -961,7 +993,11 @@ impl App {
             Hit::Send => self.finish(),
             Hit::Gear => {
                 self.leave();
-                self.show_page();
+                if update::waiting().is_some() {
+                    self.open_about();
+                } else {
+                    self.show_page();
+                }
             }
             Hit::Language => {
                 // a click on the pill while the menu is up has just closed it
@@ -976,7 +1012,7 @@ impl App {
             Hit::Copy => {
                 let heard = jobs::plain(&self.shared.lock().unwrap().words);
                 let text = dictagram::asr::tidy(&heard, self.cfg.no_period, self.cfg.latin_digits);
-                if sys::deliver(self.main, &text, false, false) {
+                if sys::deliver(self.main, &text, false, false, false) {
                     self.copied = Some(Instant::now());
                 }
                 self.paint();
@@ -1047,18 +1083,41 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
 }
 
 fn add_tray(hwnd: HWND) {
+    set_tray(hwnd, NIM_ADD);
+}
+
+/// The tray icon, with a red dot and a telling tooltip while a new version waits.
+fn set_tray(hwnd: HWND, action: u32) {
+    let news = update::waiting();
     let mut tray = tray_data(hwnd);
     tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     tray.uCallbackMessage = WM_TRAY;
     // the small size, drawn for it, not the big one scaled down
     unsafe {
         let side = GetSystemMetrics(SM_CXSMICON);
-        tray.hIcon = LoadImageW(GetModuleHandleW(null()), 1 as *const u16, IMAGE_ICON, side, side, 0) as HICON;
+        tray.hIcon = if news.is_some() {
+            let mut pix = mark::draw(side as u32);
+            let n = side as f32;
+            canvas::disc(&mut pix, n * 0.72, n * 0.28, n * 0.28, [255, 255, 255, 255]);
+            canvas::disc(&mut pix, n * 0.72, n * 0.28, n * 0.21, [255, 69, 58, 255]);
+            sys::icon_from(&pix)
+        } else {
+            LoadImageW(GetModuleHandleW(null()), 1 as *const u16, IMAGE_ICON, side, side, 0) as HICON
+        };
     }
-    for (to, from) in tray.szTip.iter_mut().zip("Dictagram".encode_utf16()) {
+    let tip = match &news {
+        Some((version, true)) => format!("Dictagram: version {version} is ready to install"),
+        Some((version, false)) => format!("Dictagram: version {version} is available"),
+        None => "Dictagram".into(),
+    };
+    for (to, from) in tray.szTip.iter_mut().zip(tip.encode_utf16().take(127)) {
         *to = from;
     }
-    unsafe { Shell_NotifyIconW(NIM_ADD, &tray) };
+    unsafe {
+        Shell_NotifyIconW(action, &tray);
+        // the taskbar keeps its own copy
+        DestroyIcon(tray.hIcon);
+    }
 }
 
 const AUDIO: &str = "Video and audio\0*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.mpg;*.mpeg;*.3gp;*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus\0All files\0*.*\0";
@@ -1271,6 +1330,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             a.open_menu(Menu::Tray, at.x, at.y + (14.0 * a.s) as i32);
             None
         }),
+        WM_TRAY if lp as u32 == NIN_BALLOONUSERCLICK && UPDATE_NOTICE.load(Ordering::SeqCst) => with(|a| {
+            a.open_about();
+            None
+        }),
         WM_TRAY if lp as u32 == WM_LBUTTONUP => with(|a| {
             a.show_page();
             None
@@ -1383,6 +1446,10 @@ fn main() {
             onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
         };
         app.register();
+        // the installer works silently, so say that it did
+        if sys::updated_from(env!("CARGO_PKG_VERSION")) {
+            app.balloon(concat!("Dictagram was updated to version ", env!("CARGO_PKG_VERSION"), "."));
+        }
         update::AUTO.store(app.cfg.auto_update, Ordering::SeqCst);
         update::watch(update_news(main as isize));
         // a first run gets its own window: welcome, languages, how to speak

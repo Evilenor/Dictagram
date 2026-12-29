@@ -15,6 +15,7 @@
 - 说话时实时显示文字，并自动识别语言。
 - 支持 73 种语言，包括波斯语与英语混合输入。
 - 将音频和视频转为文字与字幕（`srt`、`vtt`、`txt`、`lrc`、`json`）。
+- 自动更新：新版本在后台下载，红点提示，点击后安装并重启。也可改为手动更新。
 - 纯 Rust 编写，小巧轻便。
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>

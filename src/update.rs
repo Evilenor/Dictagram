@@ -225,16 +225,28 @@ pub fn install(news: impl Fn() + Send + 'static) {
         }
         let file = wide(&file_of(&r).to_string_lossy());
         let done = unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), file.as_ptr(), wide("--quiet").as_ptr(), null(), 1) };
-        if done as isize <= 32 {
+        // 5: you said no to Windows' question, so the update simply stays waiting
+        if done as isize == 5 {
+            set(State::Ready(r), &news);
+        } else if done as isize <= 32 {
             set(State::Failed("Windows did not allow the installer to run".into()), &news);
         }
     });
 }
 
+/// The version waiting for you, and whether it is already downloaded.
+pub fn waiting() -> Option<(String, bool)> {
+    match &*STATE.lock().unwrap() {
+        State::Found(r) => Some((r.version.clone(), false)),
+        State::Ready(r) => Some((r.version.clone(), true)),
+        _ => None,
+    }
+}
+
 /// What to say, once, when a new version is waiting.
 pub fn announce() -> Option<String> {
     let State::Ready(r) = &*STATE.lock().unwrap() else { return None };
-    (!TOLD.swap(true, SeqCst)).then(|| format!("Dictagram {} is ready. Open About to install it.", r.version))
+    (!TOLD.swap(true, SeqCst)).then(|| format!("Dictagram {} is ready. Click here to see it and update.", r.version))
 }
 
 /// While automatic updates are on: a look shortly after start, then four times a day.

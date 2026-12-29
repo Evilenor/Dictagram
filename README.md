@@ -28,6 +28,7 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **73 languages**, mostly 30–40 MB per model, downloaded inside the app. Persian + English mixed speech is supported.
 - **Works in other apps**: finds the text box and pastes. If there is none, the words are kept and you are told to press Ctrl+V.
 - **Transcribe files**: audio and video to `.srt`, `.vtt`, `.txt`, `.lrc` and `.json`. Dictation always goes first.
+- **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away.
 - **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
 
 ## Screenshots

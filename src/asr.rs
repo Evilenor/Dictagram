@@ -314,7 +314,30 @@ impl Engine {
         self.read(audio, lang, path)
     }
 
+    /// English that your own language's model writes in its own letters (a Persian accent does this):
+    /// the ear leans to English, however slightly, and the English reading of the same audio is nearly
+    /// as full and nearly as sure. On 40 English and 30 Persian clips no Persian one passed.
+    fn english_after_all(&mut self, audio: &[f32], judge: &str) -> Result<bool, String> {
+        if judge != "fa" || self.detect(audio).is_none_or(|(l, _)| l != "en") {
+            return Ok(false);
+        }
+        let packs = self.packs();
+        let named = |n: &str| packs.iter().find(|p| p.0 == n).map(|p| p.1.clone());
+        let (Some(own), Some(english)) = (named(judge), named("en-fa").or_else(|| self.pack("en"))) else { return Ok(false) };
+        let (en, sure_en) = self.scored(audio, "en", english)?;
+        if letters(&en) < 4 {
+            return Ok(false);
+        }
+        let (fa, sure_fa) = self.scored(audio, judge, own)?;
+        Ok(letters(&en) * 10 >= letters(&fa) * 7 && sure_en - sure_fa >= -0.3)
+    }
+
     fn read(&mut self, audio: &[f32], lang: &str, pack: PathBuf) -> Result<Vec<Word>, String> {
+        Ok(self.scored(audio, lang, pack)?.0)
+    }
+
+    /// `read`, with how sure the model was of what it wrote (0: certain).
+    fn scored(&mut self, audio: &[f32], lang: &str, pack: PathBuf) -> Result<(Vec<Word>, f32), String> {
         let m = self.load(pack)?;
         let mut t = Transcription::new(&m, lang, DEFAULT_BEAM)?;
         let phrases: Vec<&str> = self.phrases.iter().map(String::as_str).collect();
@@ -322,7 +345,8 @@ impl Engine {
         t.push(audio);
         t.push(&[0.0; RATE * 2 / 5]); // silence, so the last word is not cut off
         t.finish();
-        Ok(t.flatten().collect())
+        let words: Vec<Word> = t.by_ref().flatten().collect();
+        Ok((words, t.confidence().unwrap_or(f32::MIN)))
     }
 
     fn hear(&self, audio: &[f32]) -> Option<(String, f32)> {
@@ -404,6 +428,9 @@ impl Engine {
         let Some(judge) = judge else {
             return Ok((hint.into(), self.words(audio, hint)?));
         };
+        if ms < 15_000 && self.english_after_all(audio, &judge)? {
+            return Ok(("en".into(), self.words(audio, "en")?));
+        }
         let own = self.words(audio, &judge)?;
         if latin_share(own.iter().map(|w| w.text.as_str())).is_some_and(|(share, _)| share < 0.5) {
             return Ok((judge, own));
@@ -559,6 +586,8 @@ pub struct Dictation {
     /// Where the last stretch was judged on its own, and the other language it then sounded like.
     recent_at: usize,
     other: String,
+    /// Where the two models were last asked whether this is English.
+    asked_at: usize,
     rules: Rules,
 }
 
@@ -577,7 +606,7 @@ impl Dictation {
         let mut d = Dictation {
             audio: Vec::new(), offset: 0.0, session: None, model: None, lang: String::new(), forced: forced.is_some(), sure: false,
             done: Vec::new(), committed: Vec::new(), open: Vec::new(), tail: Vec::new(),
-            checked_at: 0, switches: 0, listened_at: 0, recent_at: 0, other: String::new(), rules: e.rules.clone(),
+            checked_at: 0, switches: 0, listened_at: 0, recent_at: 0, asked_at: 0, other: String::new(), rules: e.rules.clone(),
         };
         d.restart(e, &lang)?;
         Ok(d)
@@ -617,7 +646,7 @@ impl Dictation {
     fn reset_checks(&mut self) {
         self.checked_at = 0;
         (self.sure, self.switches, self.listened_at) = (false, 0, 0);
-        self.recent_at = 0;
+        (self.recent_at, self.asked_at) = (0, 0);
         self.other.clear();
     }
 
@@ -857,12 +886,17 @@ impl Dictation {
         if self.sure {
             need = need.max(SWITCH);
         }
-        let doubted = if p < need {
+        let mut doubted = if p < need {
             let recent = &self.audio[self.audio.len().saturating_sub(RATE * 5)..];
             ms < 1200 || !self.own_script(e, &lang, recent)?
         } else {
             self.heard_as_own(e, &lang, ms)
         };
+        // your model writes an accented "please call" in your own letters, so ask both models
+        if doubted && lang == "en" && self.lang == "fa" && ms < 6000 && self.audio.len() >= self.asked_at + RATE {
+            self.asked_at = self.audio.len();
+            doubted = !e.english_after_all(&self.audio, "fa")?;
+        }
         if doubted {
             return Ok(());
         }

@@ -15,6 +15,7 @@
 - Danışarkən canlı mətn və dilin avtomatik tanınması.
 - 73 dil; fars + ingilis qarışıq nitqi dəstəklənir.
 - Audio və video fayllardan mətn və altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`).
+- Özü yenilənir: yeni versiya arxa fonda endirilir, qırmızı nöqtə xəbər verir, siz klikləyəndə quraşdırılıb yenidən başlayır. Əl ilə rejim də var.
 - Yüngüldür; təmiz Rust ilə yazılıb.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>

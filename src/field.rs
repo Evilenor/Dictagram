@@ -450,6 +450,8 @@ pub struct Job {
     pub seek: Seek,
     /// Coming out: what the box held just before the words go in, when it will say.
     pub before: Option<String>,
+    /// Coming out: the words have to be typed, because Ctrl+V does not reach this box.
+    pub spelled: bool,
 }
 
 static DONE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
@@ -466,6 +468,7 @@ pub fn send(job: Job, notify: HWND, message: u32) {
                     let (window, started) = (job.window as HWND, Instant::now());
                     // whatever goes wrong while asking, the words are still delivered
                     (job.way, job.before) = std::panic::catch_unwind(|| settle(window, job.seek)).unwrap_or((Way::Copied, None));
+                    job.spelled = job.way == Way::Typed && hosted_web(window);
                     log(window, job.way, started.elapsed());
                 }
                 DONE.lock().unwrap().push(job);
@@ -496,6 +499,18 @@ fn log(window: HWND, way: Way, took: Duration) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let _ = writeln!(file, "{now} {} {way:?} {} ms", class_of(window), took.as_millis());
     }
+}
+
+/// The keyboard is in a text box of a web page shown inside another program's window (WinUI,
+/// WPF or WinForms around WebView2, as in Muse). Browsers and Electron programs are not these.
+fn hosted_web(window: HWND) -> bool {
+    if describes_itself(window) || is_terminal(window) {
+        return false;
+    }
+    ask(|_, element| unsafe {
+        // only a box that surely takes letters: typed into anything else they would be shortcuts
+        Some(string(element, 40) == "Chrome" && (number(element, 21) == EDIT || read_only(element) == Some(false)))
+    }) == Some(true)
 }
 
 /// Finds the way in, clicks where only a click will do, and notes what the box held.
@@ -655,7 +670,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1500));
         }
         let started = Instant::now();
-        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed, seek: Seek::Lowest, before: None }, null_mut(), 0);
+        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed, seek: Seek::Lowest, before: None, spelled: false }, null_mut(), 0);
         let job = loop {
             if let Some(job) = done().pop() {
                 break job;
