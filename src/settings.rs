@@ -682,7 +682,16 @@ impl Page<'_> {
         slab(&mut self.pix, dock, 28.0 * s, [13, 14, 19], true, s);
         crate::canvas::toplight(&mut self.pix, dock, 28.0 * s, 20);
         let first = top + 4.0 * s + step / 2.0;
-        // the raised blue disc slides from one page to the next
+        for (i, o) in open.iter().enumerate() {
+            let (o, cy) = (o.clamp(0.0, 1.0), first + step * i as f32);
+            let a = [cx - 20.0 * s, cy - 20.0 * s, 40.0 * s, 40.0 * s];
+            slab(&mut self.pix, a, 20.0 * s, [27, 29, 38], true, s);
+            crate::canvas::toplight(&mut self.pix, a, 20.0 * s, 18);
+            if o > 0.01 {
+                disc(&mut self.pix, cx, cy, 20.0 * s, [255, 255, 255, (28.0 * o) as u8]);
+            }
+        }
+        // the raised blue disc slides from one page to the next, over the circles so no icon is ever left bare
         let (py, r) = (first + pill * step, 21.0 * s);
         for (grow, alpha) in [(6.0, 12u8), (4.0, 18), (2.0, 28)] {
             disc(&mut self.pix, cx, py + 2.0 * s, r + grow * s, [49, 169, 229, alpha]);
@@ -692,14 +701,6 @@ impl Page<'_> {
             let o = open[i].clamp(0.0, 1.0);
             let cy = first + step * i as f32;
             let on = t == tab || (t == Tab::Languages && tab == Tab::Models);
-            if !on {
-                let a = [cx - 20.0 * s, cy - 20.0 * s, 40.0 * s, 40.0 * s];
-                slab(&mut self.pix, a, 20.0 * s, [27, 29, 38], true, s);
-                crate::canvas::toplight(&mut self.pix, a, 20.0 * s, 18);
-                if o > 0.01 {
-                    disc(&mut self.pix, cx, cy, 20.0 * s, [255, 255, 255, (28.0 * o) as u8]);
-                }
-            }
             self.icon(icon, cx - 14.0 * s, cy - 14.0 * s, if on || o > 0.5 { WHITE } else { [176, 181, 196, 255] });
             self.hits.push(([dock[0], cy - step / 2.0, dock[2], step], Item::Tab(t)));
             if o > 0.35 {
