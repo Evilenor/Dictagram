@@ -63,6 +63,8 @@ const WM_TRAY: u32 = WM_APP + 2;
 const WM_SHOW: u32 = WM_APP + 3;
 const WM_CTRL: u32 = WM_APP + 4;
 const WM_FIELD: u32 = WM_APP + 5;
+/// The timer that brings back news that found the window busy.
+const RETRY: usize = 90;
 const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
 
@@ -564,11 +566,11 @@ impl App {
     }
 
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
-    fn deliver(&mut self, target: HWND, text: &str) {
+    fn deliver(&mut self, id: u64, target: HWND, text: &str) -> bool {
         let tidied = dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits);
         let text = tidied.as_str();
         if text.is_empty() {
-            return;
+            return false;
         }
         if self.cfg.history {
             history::add(&mut self.history, text);
@@ -580,19 +582,35 @@ impl App {
         }
         let window = unsafe { GetForegroundWindow() };
         let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window);
-        field::send(field::Job { window: window as isize, text: text.to_owned(), paste }, self.main, WM_FIELD);
+        let way = if paste { field::Way::Typed } else { field::Way::Copied };
+        field::send(field::Job { id, window: window as isize, text: text.to_owned(), way }, self.main, WM_FIELD);
+        true
+    }
+
+    /// Closes the popup if it is still the one that was waiting for these words.
+    fn put_away(&mut self, id: u64) {
+        if id == self.utterance && self.finishing {
+            self.hide();
+        }
     }
 
     /// The text box has the keyboard, or there is none: the words are typed or copied.
     fn place(&mut self) {
-        for field::Job { window, text, paste } in field::done() {
-            self.type_out(window as HWND, &text, paste);
+        for field::Job { id, window, text, way } in field::done() {
+            // closed with Escape while the box was being looked for
+            if worker::CANCELLED.load(Ordering::SeqCst) != id {
+                self.put_away(id);
+                self.type_out(window as HWND, &text, way);
+            }
         }
     }
 
-    fn type_out(&mut self, window: HWND, text: &str, paste: bool) {
+    fn type_out(&mut self, window: HWND, text: &str, way: field::Way) {
         // the keyboard may have moved on while the box was being looked for
-        let paste = paste && unsafe { GetForegroundWindow() } == window;
+        let way = if unsafe { GetForegroundWindow() } == window { way } else { field::Way::Copied };
+        let paste = way != field::Way::Copied;
+        // Return is pressed only when the words are known to be in a box
+        let enter = self.cfg.enter && way == field::Way::Typed;
         // a sentence that follows the last one gets a space, so the two don't stick together
         let spaced;
         let text = if paste && sys::follows_on(window) && text.starts_with(char::is_alphanumeric) {
@@ -601,14 +619,19 @@ impl App {
         } else {
             text
         };
-        if !sys::deliver(self.main, text, paste, self.cfg.enter && paste) {
+        if !sys::deliver(self.main, text, paste, enter) {
             self.balloon("The clipboard is busy, the text was not copied.");
-        } else if paste && !self.cfg.enter {
-            sys::pasted(window);
-        } else if !paste {
-            const NOTE: &str = "Copied. Press Ctrl + V to paste it.";
-            if self.visible { self.balloon(NOTE) } else { self.toast(NOTE) }
+            return;
         }
+        if paste && !enter {
+            sys::pasted(window);
+        }
+        let note = match way {
+            field::Way::Typed => return,
+            field::Way::Blind => "Not there? Press Ctrl + V.",
+            field::Way::Copied => "Copied. Press Ctrl + V to paste it.",
+        };
+        if self.visible { self.balloon(note) } else { self.toast(note) }
     }
 
     fn balloon(&self, text: &str) {
@@ -654,11 +677,9 @@ impl App {
         }
         for (id, text) in results {
             let Some(target) = self.pending.remove(&id) else { continue };
-            if id == self.utterance && self.finishing {
-                self.hide();
-            }
-            if !text.is_empty() {
-                self.deliver(target, &text);
+            // the popup stays until the words are placed, so a slow program never looks like a hang
+            if !self.deliver(id, target, &text) {
+                self.put_away(id);
             }
         }
         // the popup repaints from its own timer; painting here as well only held back clicks
@@ -1178,17 +1199,25 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             a.ctrl(wp);
             None
         }),
-        WM_FIELD => with(|a| {
-            a.place();
-            None
-        }),
-        WM_ENGINE => with(|a| {
-            NEWS.store(false, Ordering::SeqCst);
-            a.update();
-            None
-        }),
+        WM_FIELD | WM_ENGINE => {
+            if msg == WM_ENGINE {
+                NEWS.store(false, Ordering::SeqCst);
+            }
+            if APP.with(|a| a.try_borrow_mut().is_err()) {
+                unsafe { SetTimer(hwnd, RETRY, 100, None) };
+            }
+            with(|a| {
+                if msg == WM_ENGINE { a.update() } else { a.place() }
+                None
+            })
+        }
         WM_TIMER => with(|a| {
             match wp {
+                RETRY => {
+                    unsafe { KillTimer(a.main, RETRY) };
+                    a.update();
+                    a.place();
+                }
                 1 if a.visible => {
                     a.follow();
                     a.auto_stop();

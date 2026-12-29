@@ -158,7 +158,7 @@ unsafe fn find(uia: Obj, window: HWND) -> Option<Field> {
             method::<unsafe extern "system" fn(Obj, *mut RECT) -> i32>(e, 43)(e, &mut r);
             let (w, h) = (r.right.min(frame.right) - r.left.max(frame.left), r.bottom.min(frame.bottom) - r.top.max(frame.top));
             let rank = (r.bottom, w as i64 * h as i64);
-            if w < 60 || h < 12 || best.as_ref().is_some_and(|b| rank <= b.rank) {
+            if w < 200 || h < 12 || best.as_ref().is_some_and(|b| rank <= b.rank) {
                 continue;
             }
             // it can take the keyboard, is switched on and on the screen, and is not a password or locked
@@ -207,27 +207,40 @@ fn is_shell(window: HWND) -> bool {
     ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland"].contains(&class_of(window).as_str())
 }
 
-/// Chromium and Firefox windows describe themselves fully, so there "unsure" means "not in a box".
-fn describes_itself(window: HWND) -> bool {
-    matches!(class_of(window).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass")
+fn is_terminal(window: HWND) -> bool {
+    ["CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass", "VirtualConsoleClass"].contains(&class_of(window).as_str())
 }
 
-fn worth_looking(focus: Focus, window: HWND) -> bool {
-    focus == Focus::Elsewhere || (focus == Focus::Unsure && describes_itself(window))
+/// Chromium and Firefox build their accessibility tree only once somebody asks.
+fn describes_itself(window: HWND) -> bool {
+    matches!(class_of(window).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass")
 }
 
 /// The window whose text box is being looked for, and since when.
 static SEARCHING: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
 
-/// Finds the text box of `window` and gives it the keyboard. True when it has it.
+/// Finds the text box of `window` and gives it the keyboard. True when a box has it.
 unsafe fn focus_box(uia: Obj, window: HWND, give_up: &AtomicBool) -> bool {
     unsafe {
-        let Some(field) = find(uia, window) else { return false };
+        let mut field = find(uia, window);
+        // a browser builds its accessibility tree when first asked, so an empty answer is asked again
+        for _ in 0..3 {
+            if field.is_some() || !describes_itself(window) || give_up.load(Relaxed) || GetForegroundWindow() != window {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+            // the tree may now show that the keyboard was in a box all along
+            if focus_of(uia) == Focus::Typing {
+                return true;
+            }
+            field = find(uia, window);
+        }
+        let Some(field) = field else { return false };
         if give_up.load(Relaxed) || GetForegroundWindow() != window {
             return false;
         }
         method::<unsafe extern "system" fn(Obj) -> i32>(field.element.0, 3)(field.element.0); // SetFocus
-        (0..10).any(|_| {
+        (0..25).any(|_| {
             std::thread::sleep(Duration::from_millis(30));
             focus_of(uia) == Focus::Typing
         })
@@ -247,7 +260,7 @@ pub fn warm_up(may_move: bool) {
     std::thread::spawn(move || {
         with_uia(|uia| unsafe {
             let window = target as HWND;
-            if worth_looking(focus_of(uia), window) && may_move && !is_shell(window) {
+            if focus_of(uia) != Focus::Typing && may_move && !is_shell(window) && !is_terminal(window) {
                 focus_box(uia, window, &AtomicBool::new(false));
             }
         });
@@ -258,12 +271,24 @@ pub fn warm_up(may_move: bool) {
     });
 }
 
+/// What becomes of the words; they are on the clipboard in every case.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Way {
+    /// A text box has the keyboard: typed.
+    Typed,
+    /// The program does not say where the keyboard is: typed, with a note on how to get them back.
+    Blind,
+    /// Nothing can take them: copied, with a note.
+    Copied,
+}
+
 /// A dictation on its way to its box.
 pub struct Job {
+    pub id: u64,
     pub window: isize,
     pub text: String,
-    /// Going in: it should be typed. Coming out: Ctrl+V will reach a text box.
-    pub paste: bool,
+    /// Going in: `Copied` when it must not be typed. Coming out: what to do.
+    pub way: Way,
 }
 
 static DONE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
@@ -276,7 +301,12 @@ pub fn send(job: Job, notify: HWND, message: u32) {
         let (tx, rx) = mpsc::channel::<(Job, isize, u32)>();
         std::thread::spawn(move || {
             for (mut job, notify, message) in rx {
-                job.paste = job.paste && ready(job.window as HWND);
+                if job.way != Way::Copied {
+                    let (window, started) = (job.window as HWND, Instant::now());
+                    // whatever goes wrong while asking, the words are still delivered
+                    job.way = std::panic::catch_unwind(|| way_for(job.window as HWND)).unwrap_or(Way::Copied);
+                    log(window, job.way, started.elapsed());
+                }
                 DONE.lock().unwrap().push(job);
                 unsafe { PostMessageW(notify as HWND, message, 0, 0) };
             }
@@ -291,19 +321,39 @@ pub fn done() -> Vec<Job> {
     std::mem::take(&mut DONE.lock().unwrap())
 }
 
-/// True when Ctrl+V will reach a text box of `window`, which is given the keyboard first if need be.
+/// One line per dictation, with no words in it, so a paste that goes wrong can be explained.
+fn log(window: HWND, way: Way, took: Duration) {
+    use std::io::Write;
+    if cfg!(any(test, feature = "uitest")) {
+        return;
+    }
+    let path = crate::sys::data_dir().join("paste.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 64 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = writeln!(file, "{now} {} {way:?} {} ms", class_of(window), took.as_millis());
+    }
+}
+
+/// Where the words can go in `window`, which is given the keyboard first if need be.
 /// Each question has its own thread: a program that has stopped answering must not stall the queue.
-fn ready(window: HWND) -> bool {
+fn way_for(window: HWND) -> Way {
     #[cfg(feature = "uitest")]
     if true {
-        return !std::env::var_os("DG_HITS").is_some_and(|d| std::path::PathBuf::from(d).join("no_target").exists());
+        let told = |name: &str| std::env::var_os("DG_HITS").is_some_and(|d| std::path::PathBuf::from(d).join(name).exists());
+        return if told("no_target") { Way::Copied } else if told("blind") { Way::Blind } else { Way::Typed };
     }
     if is_shell(window) {
-        return false;
+        return Way::Copied;
+    }
+    if is_terminal(window) {
+        return Way::Typed;
     }
     // the search that started with the dictation may still be running
     let waited = Instant::now();
-    while waited.elapsed() < Duration::from_secs(6)
+    while waited.elapsed() < Duration::from_secs(5)
         && SEARCHING.lock().unwrap().is_some_and(|(w, since)| w == window as isize && since.elapsed() < Duration::from_secs(10))
     {
         std::thread::sleep(Duration::from_millis(30));
@@ -313,25 +363,26 @@ fn ready(window: HWND) -> bool {
     let (stop, target) = (gave_up.clone(), window as isize);
     std::thread::spawn(move || {
         with_uia(|uia| unsafe {
-            let window = target as HWND;
             let focus = focus_of(uia);
-            let look = worth_looking(focus, window);
-            let _ = tx.send((focus, look));
-            if !look {
-                return;
+            let _ = tx.send((focus, false));
+            if focus != Focus::Typing {
+                let there = focus_box(uia, target as HWND, &stop);
+                let _ = tx.send((focus, there));
             }
-            let there = focus_box(uia, window, &stop);
-            let _ = tx.send((focus, there));
         })
     });
-    // no answer at all: type, and the text is on the clipboard either way
-    let Ok((focus, look)) = rx.recv_timeout(Duration::from_secs(1)) else { return true };
-    if !look {
-        return true;
+    // no answer at all: nothing is known
+    let Ok((focus, _)) = rx.recv_timeout(Duration::from_secs(1)) else { return Way::Blind };
+    if focus == Focus::Typing {
+        return Way::Typed;
     }
-    let there = rx.recv_timeout(Duration::from_secs(6)).is_ok_and(|(_, there)| there);
+    let there = rx.recv_timeout(Duration::from_secs(4)).is_ok_and(|(_, there)| there);
     gave_up.store(true, Relaxed);
-    there || focus == Focus::Unsure
+    match (there, focus) {
+        (true, _) => Way::Typed,
+        (false, Focus::Unsure) => Way::Blind,
+        (false, _) => Way::Copied,
+    }
 }
 
 #[cfg(test)]
@@ -362,5 +413,85 @@ mod tests {
                 println!("pid={id} [{}] {} ms -> {what}", class_of(window), start.elapsed().as_millis());
             }
         });
+    }
+
+    fn type_one(unit: u16) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput};
+        for up in [0, KEYEVENTF_KEYUP] {
+            let mut i: INPUT = unsafe { std::mem::zeroed() };
+            i.r#type = 1;
+            i.Anonymous.ki.wScan = unit;
+            i.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | up;
+            unsafe { SendInput(1, &i, size_of::<INPUT>() as i32) };
+        }
+    }
+
+    /// Runs the real path against the window whose title starts with DG_TITLE (tools\field-test.ps1
+    /// opens them on a desktop nobody sees) and says what happened.
+    #[test]
+    #[ignore = "needs a window of its own"]
+    fn drive_window() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetForegroundWindow};
+        unsafe extern "system" fn each(window: HWND, found: isize) -> i32 {
+            unsafe {
+                let mut name = [0u16; 256];
+                let n = GetWindowTextW(window, name.as_mut_ptr(), 256).max(0) as usize;
+                if String::from_utf16_lossy(&name[..n]).starts_with("DGT ") && IsWindowVisible(window) != 0 {
+                    *(found as *mut isize) = window as isize;
+                    return 0;
+                }
+            }
+            1
+        }
+        let title = |w: HWND| {
+            let mut name = [0u16; 256];
+            let n = unsafe { GetWindowTextW(w, name.as_mut_ptr(), 256) }.max(0) as usize;
+            String::from_utf16_lossy(&name[..n])
+        };
+        let focused = || {
+            with_uia(|uia| unsafe {
+                let e = object(uia, 8);
+                let kind = if e.0.is_null() { 0 } else { number(e.0, 21) };
+                let name = if e.0.is_null() { String::new() } else { string(e.0, 23) };
+                let as_word = match focus_of(uia) { Focus::Typing => "Typing", Focus::Elsewhere => "Elsewhere", Focus::Unsure => "Unsure" };
+                println!("    focused: type {kind} {:?} -> {as_word}", name.chars().take(30).collect::<String>());
+            })
+        };
+        let mut found = 0isize;
+        unsafe { EnumWindows(Some(each), (&raw mut found) as isize) };
+        assert!(found != 0, "no test window");
+        let window = found as HWND;
+        // Windows lets a process take the front only right after its own input: a mouse move of nothing
+        unsafe {
+            let nothing: windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT = std::mem::zeroed();
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::SendInput(1, &nothing, size_of_val(&nothing) as i32);
+            SetForegroundWindow(window);
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        println!("    in front: {} [{}] {:?}", unsafe { GetForegroundWindow() } == window, class_of(window), title(window));
+        // the first question a browser gets should be the one dictation itself asks, unless peeking
+        if std::env::var_os("DG_PEEK").is_some() {
+            focused();
+        }
+        if std::env::var_os("DG_COLD").is_none() {
+            warm_up(true);
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        let started = Instant::now();
+        send(Job { id: 1, window: found, text: "hello".into(), way: Way::Typed }, null_mut(), 0);
+        let job = loop {
+            if let Some(job) = done().pop() {
+                break job;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        println!("    paste: {:?} after {} ms", job.way, started.elapsed().as_millis());
+        // one real keystroke shows where the words would land, without touching the clipboard
+        if job.way != Way::Copied && unsafe { GetForegroundWindow() } == window {
+            type_one(b'z' as u16);
+            std::thread::sleep(Duration::from_millis(350));
+        }
+        focused();
+        println!("    title: {:?}", title(window));
     }
 }

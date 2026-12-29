@@ -133,6 +133,10 @@ Case 'output choices' {
   $x = Dictate 'en'
   Check 'nothing takes text: copied with a note, no keys' ($x -match 'report' -and !(Read-Hit 'keys.txt') -and (Read-Hit 'toast.txt') -match 'Ctrl \+ V') (Read-Hit 'keys.txt')
   Remove-Item "$hits\no_target"
+  Boot @{ enter = 'true' }; [IO.File]::WriteAllText("$hits\blind", '')
+  $x = Dictate 'en'
+  Check 'keyboard unknown: typed, no Return, note says Ctrl+V' ((Read-Hit 'keys.txt') -match '86- 17- $' -and (Read-Hit 'toast.txt') -match 'Press Ctrl \+ V') "$(Read-Hit 'keys.txt') / $(Read-Hit 'toast.txt')"
+  Remove-Item "$hits\blind"
   Boot @{ enter = 'true' }
   $x = Dictate 'en'
   Check 'Enter on: Return follows the paste' ((Read-Hit 'keys.txt') -match '86- 17- 13\+ 13- $') (Read-Hit 'keys.txt')
