@@ -507,7 +507,7 @@ pub fn send(job: Job, notify: HWND, message: u32) {
                     let (window, started) = (job.window as HWND, Instant::now());
                     // whatever goes wrong while asking, the words are still delivered
                     let how;
-                    (job.way, job.before, how) = std::panic::catch_unwind(|| settle(window, job.seek, notify as HWND)).unwrap_or((Way::Copied, None, " failed"));
+                    (job.way, job.before, how) = std::panic::catch_unwind(|| settle(window, job.seek, notify as HWND)).unwrap_or_else(|_| (Way::Copied, None, " failed".into()));
                     let web = if hosts_web(window) { " web" } else { "" };
                     note(&format!("{} {:?} {} ms{web}{how}", class_of(window), job.way, started.elapsed().as_millis()));
                 }
@@ -542,14 +542,25 @@ fn note(line: &str) {
 }
 
 /// Finds the way in, clicks where only a click will do, and notes what the box held.
-fn settle(window: HWND, seek: Seek, popup: HWND) -> (Way, Option<String>, &'static str) {
-    let mut way = way_for(window, seek);
-    let mut how = "";
-    if let Some(clicked) = click_box(window, popup) {
+/// The last value is for the log: how many milliseconds had passed after each step.
+fn settle(window: HWND, seek: Seek, popup: HWND) -> (Way, Option<String>, String) {
+    let started = Instant::now();
+    let mut reused = false;
+    let mut way = way_for(window, seek, &mut reused);
+    let mut how = format!(" found={}", started.elapsed().as_millis());
+    let mut clicked = click_box(window, popup);
+    // a box found when you started talking may have moved since: it is looked for once more
+    if clicked == Some(false) && reused {
+        way = way_for(window, seek, &mut reused);
+        how.push_str(" again");
+        clicked = click_box(window, popup);
+    }
+    if let Some(clicked) = clicked {
         // the click brings the keyboard even to a program that will not say where it is
         let elsewhere = ask(|uia, _| unsafe { Some(focus_of(uia) == Focus::Elsewhere) }) == Some(true);
         way = if clicked && !elsewhere { Way::Typed } else { Way::Blind };
-        how = if clicked { " click" } else { " click-missed" };
+        let what = if clicked { "click" } else { "click-missed" };
+        how.push_str(&format!(" {what}={}", started.elapsed().as_millis()));
     }
     let before = if way == Way::Typed && !is_terminal(window) { focused_text() } else { None };
     (way, before, how)
@@ -557,7 +568,7 @@ fn settle(window: HWND, seek: Seek, popup: HWND) -> (Way, Option<String>, &'stat
 
 /// Where the words can go in `window`, which is given the keyboard first if need be.
 /// Each question has its own thread: a program that has stopped answering must not stall the queue.
-fn way_for(window: HWND, seek: Seek) -> Way {
+fn way_for(window: HWND, seek: Seek, reused: &mut bool) -> Way {
     #[cfg(feature = "uitest")]
     if true {
         let told = |name: &str| std::env::var_os("DG_HITS").is_some_and(|d| std::path::PathBuf::from(d).join(name).exists());
@@ -576,6 +587,9 @@ fn way_for(window: HWND, seek: Seek) -> Way {
     {
         std::thread::sleep(Duration::from_millis(30));
     }
+    // a hosted page is slow to search, so the box found while you were talking is not looked for twice
+    let known = LOOSE.lock().unwrap().is_some_and(|(w, _)| w == window as isize);
+    *reused = known;
     let (tx, rx) = mpsc::channel();
     let gave_up = Arc::new(AtomicBool::new(false));
     let (stop, target) = (gave_up.clone(), window as isize);
@@ -584,7 +598,7 @@ fn way_for(window: HWND, seek: Seek) -> Way {
             let focus = focus_of(uia);
             let _ = tx.send((focus, false));
             if focus != Focus::Typing && seek != Seek::Off {
-                let there = focus_box(uia, target as HWND, seek, &stop);
+                let there = known || focus_box(uia, target as HWND, seek, &stop);
                 let _ = tx.send((focus, there));
             }
         })
