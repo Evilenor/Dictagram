@@ -7,6 +7,9 @@ use crate::canvas::*;
 use crate::jobs::{Job, JobState};
 use dictagram::subs::{STYLES, Style};
 
+#[path = "onboard.rs"]
+pub mod onboard;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab { Dictation, Files, Languages, Models, History, About }
 
@@ -18,7 +21,7 @@ pub enum Item { Win(u8),
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     Forget(usize), Export, Unqueue(usize), OutHere, OutPick,
-    Start, Unstage(usize), ClearStaged, Setup,
+    Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
 
 /// What `ARMED` holds while "reset" or "clear history" waits for its second click.
@@ -148,6 +151,8 @@ pub struct Lang {
 }
 
 pub struct Model {
+    /// Set while the first run is on screen.
+    pub onboard: Option<onboard::Onboard>,
     pub tab: Tab,
     pub job: Option<Job>,
     pub queue: Vec<String>,
@@ -1191,6 +1196,9 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let slide = 0.0;
     let x = 86.0 * s + (w as f32 - 100.0 * s - column) / 2.0;
     let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: false, entered: m.entered, card_no: 0 };
+    if let Some(o) = &m.onboard {
+        return onboard::draw(g, m, o, scroll);
+    }
     if !m.status.is_empty() {
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
@@ -1301,5 +1309,6 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     }
     // a backdrop under the pieces, so clicks never fall through to the apps behind
     underlay(&mut g.pix, s);
+    onboard::leave(&mut g.pix);
     (g.pix, g.hits, full)
 }

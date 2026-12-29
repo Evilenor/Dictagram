@@ -102,6 +102,7 @@ pub fn render(dir: &Path) {
 
     let lang = |code: &'static str, state, selected, suggested| Lang { code, pack: 0, name: language_name(code), native: native_name(code), mb: 33, with: if code == "tr" { "Azerbaijani".into() } else { String::new() }, state, suggested, selected, archived: code == "tr" };
     let mut model = settings::Model {
+        onboard: None,
         tab: Tab::Dictation, job: None, queue: Vec::new(), staged: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
         shortcut: "Ctrl + Shift + Space".into(), talk: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
         languages: vec![
@@ -136,6 +137,21 @@ pub fn render(dir: &Path) {
     model.packs.iter_mut().for_each(|x| x.state = State::Missing);
     model.languages.iter_mut().for_each(|l| l.suggested = l.code == "fa" || l.code == "en");
     page("welcome.png", &model, &mut p, 0.0);
+    let files: Vec<&'static str> = crate::download::PACKS.iter().map(|x| x.0).collect();
+    let mut first = settings::onboard::Onboard::new(&["fa", "en"], &files);
+    let all = std::mem::replace(&mut model.packs, files.iter().enumerate().map(|(pack, file)| settings::Pack { pack, file, title: file.trim_end_matches(".tzf").split('-').map(language_name).collect::<Vec<_>>().join(" + "), bytes: crate::download::PACKS[pack].1, state: State::Missing }).collect());
+    for step in 0..4u8 {
+        first.step = step;
+        first.since = std::time::Instant::now() - std::time::Duration::from_millis(3600);
+        if step == 2 {
+            let i = first.picked[0];
+            model.packs[i].state = State::Loading { done: 13_000_000, total: 33_000_000, speed: 90_000.0, waiting: None, core: false, queued: false };
+        }
+        model.onboard = Some(first.clone());
+        let _ = settings::draw(&mut p, &model, 885, 840, 1.5, 0.0, false).0.save_png(dir.join(format!("first-{step}.png")));
+    }
+    model.onboard = None;
+    model.packs = all;
     model.packs = packs;
     model.languages = kept;
     model.tab = Tab::Files;

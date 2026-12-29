@@ -144,13 +144,14 @@ impl App {
     }
 
     fn model(&self) -> settings::Model {
-        let (languages, packs, space) = if matches!(self.tab, Tab::Languages | Tab::Models) { self.listing() } else { Listing::default() };
+        let (languages, packs, space) = if matches!(self.tab, Tab::Languages | Tab::Models) || self.onboard.is_some() { self.listing() } else { Listing::default() };
         // one lock, released here: a second `lock()` inside the struct below would wait on the first forever
         let (job, queue) = {
             let s = self.shared.lock().unwrap();
             (s.job.clone(), s.queue.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect())
         };
         settings::Model {
+            onboard: self.onboard.clone(),
             tab: self.tab,
             job,
             queue,
@@ -251,7 +252,7 @@ impl App {
         if code == 27 {
             return; // Escape is handled as a key press
         }
-        if !matches!(self.tab, Tab::Languages | Tab::History) || self.capturing {
+        if !matches!(self.tab, Tab::Languages | Tab::History) || self.capturing || self.onboard.is_some() {
             return;
         }
         match code {
@@ -394,6 +395,19 @@ impl App {
                 self.query.clear();
                 self.animate();
             }
+            Item::Onboard(n) => self.first_run(n),
+            Item::Pick(i) => {
+                if let Some(o) = &mut self.onboard {
+                    match o.picked.iter().position(|p| *p == i) {
+                        Some(at) => _ = o.picked.remove(at),
+                        None => o.picked.push(i),
+                    }
+                    // fetched in the order they are listed, the recommended first
+                    let offered = &o.offered;
+                    o.picked.sort_by_key(|p| offered.iter().position(|x| x == p).unwrap_or(usize::MAX));
+                }
+                self.refresh();
+            }
             Item::Setup => {
                 let keys = sys::keyboard_languages();
                 let mut codes = keys.clone();
@@ -499,6 +513,45 @@ impl App {
         self.cfg.save();
         self.refresh();
         None
+    }
+
+    /// The buttons of the first run.
+    fn first_run(&mut self, n: u8) {
+        let Some(o) = &mut self.onboard else { return };
+        let mut fetch = Vec::new();
+        match n {
+            0 => o.go(1),
+            2 => {
+                let dir = models_dir();
+                fetch = o.picked.iter().copied().filter(|&i| !dir.join(download::PACKS[i].0).exists()).collect();
+                o.go(if fetch.is_empty() { 3 } else { 2 });
+            }
+            4 => o.more = !o.more,
+            6 => o.go(3),
+            // done, or put off: the window becomes Settings
+            _ => {
+                self.onboard = None;
+                (self.tab, self.entered) = (Tab::Languages, Instant::now());
+                self.listed.replace(None);
+            }
+        }
+        self.scroll = 0.0;
+        for i in fetch {
+            self.download(i);
+        }
+        self.animate();
+        self.refresh();
+    }
+
+    /// Once everything chosen has arrived, the lesson starts by itself.
+    fn first_run_advance(&mut self) {
+        if let Some(o) = self.onboard.as_mut().filter(|o| o.step == 2) {
+            let dir = models_dir();
+            if o.picked.iter().all(|&i| dir.join(download::PACKS[i].0).exists()) {
+                o.go(3);
+                self.scroll = 0.0;
+            }
+        }
     }
 
     fn download(&mut self, i: usize) {
@@ -681,10 +734,12 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             None
         }),
         WM_TIMER if wp == 6 => with(|a| {
+            a.first_run_advance();
             a.paint_page();
-            let done = Duration::from_millis(260);
+            // long enough for the first run to melt away
+            let done = Duration::from_millis(700);
             let hidden = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(a.page) } == 0;
-            if hidden || (!settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
+            if hidden || (a.onboard.is_none() && !settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
                 unsafe { KillTimer(a.page, 6) };
             }
             None

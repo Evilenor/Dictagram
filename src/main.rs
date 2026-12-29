@@ -190,6 +190,7 @@ struct App {
     /// A switch on its way to the other side.
     flip: Option<(Item, Instant)>,
     entered: Instant,
+    onboard: Option<settings::onboard::Onboard>,
     query: String,
     board: downloads::Board,
     history: Vec<history::Entry>,
@@ -1369,13 +1370,16 @@ fn main() {
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
-            listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
+            onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
         };
         app.register();
         update::AUTO.store(app.cfg.auto_update, Ordering::SeqCst);
         update::watch(update_news(main as isize));
+        // a first run gets its own window: welcome, languages, how to speak
         if sys::installed().is_empty() {
             app.tab = Tab::Languages;
+            let files: Vec<&'static str> = download::PACKS.iter().map(|p| p.0).collect();
+            app.onboard = Some(settings::onboard::Onboard::new(&sys::keyboard_languages(), &files));
         }
         let ask = !app.status.is_empty() || app.tab == Tab::Languages;
         APP.with(|a| *a.borrow_mut() = Some(app));
