@@ -17,6 +17,7 @@
 - Audio və video fayllardan mətn və altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`).
 - Özü yenilənir: yeni versiya arxa fonda endirilir, qırmızı nöqtə xəbər verir, siz klikləyəndə quraşdırılıb yenidən başlayır. Əl ilə rejim də var.
 - Yüngüldür; təmiz Rust ilə yazılıb.
+- Yenidən dinləmək mümkün olan tarixçə (səs yalnız kompüterinizdə qalır, söndürmək olar), danışarkən digər səslərin kəsilməsi, ləğv düyməsi (`Esc`), panel və yapışdırma seçimləri.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 

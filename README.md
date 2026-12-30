@@ -28,6 +28,10 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **73 languages**, mostly 30–40 MB per model, downloaded inside the app. Persian + English mixed speech is supported.
 - **Works in other apps**: finds the text box and pastes. If there is none, the words are kept and you are told to press Ctrl+V.
 - **Transcribe files**: audio and video to `.srt`, `.vtt`, `.txt`, `.lrc` and `.json`. Dictation always goes first. Click any subtitle line to fix it, then apply it to the files or save a new version.
+- **History you can replay**: play, seek, copy or save the audio of recent dictations; starred ones stay until you delete them.
+- **Quiet while you talk**: other sound on your PC is muted during dictation (on by default).
+- **Cancel key**: Esc throws a dictation away. Pick another key or switch it off.
+- **Your panel, your way**: show the words, only your voice, or nothing at all, and choose how text is pasted.
 - **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away.
 - **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
 
@@ -66,6 +70,7 @@ Planned for future updates, with no fixed dates yet:
 |---|---|
 | Tap Right Ctrl | talk hands-free, tap again to finish |
 | Hold Right Ctrl | talk, release to paste |
+| Press Esc | throw the dictation away |
 
 Make it yours under **Dictation**: pick the key (Right Ctrl, Right Alt, Caps Lock, an F key, Insert, Scroll Lock, Menu or a mouse side button) and how it works (tap or hold, hold only, tap only or double-tap). No Right Ctrl on your keyboard (some laptops and tablets have none)? Pick another key on the last page of the first run, or under **Dictation**; you can also press your own key or combination. Accuracy depends on the language, your microphone and the noise around you; names and rare words can come out wrong.
 
@@ -73,6 +78,7 @@ Make it yours under **Dictation**: pick the key (Right Ctrl, Right Alt, Caps Loc
 
 - Recognition runs locally with Telegram's TinyASR models — your audio is never uploaded.
 - No account, no analytics, no telemetry.
+- History keeps your text, and the audio of your last 5 dictations, on this PC only. Under **History** you can keep 10 or 25, choose **No audio**, or switch history off.
 - Network access is limited to downloading language models and, unless you set updates to Manual, checking GitHub for a newer release.
 
 ## FAQ

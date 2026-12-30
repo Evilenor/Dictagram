@@ -17,6 +17,7 @@
 - 将音频和视频转为文字与字幕（`srt`、`vtt`、`txt`、`lrc`、`json`）。
 - 自动更新：新版本在后台下载，红点提示，点击后安装并重启。也可改为手动更新。
 - 纯 Rust 编写，小巧轻便。
+- 可回放的历史记录（录音只保存在你的电脑上，可关闭），说话时自动静音其他声音，取消键（`Esc`），以及面板和粘贴选项。
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 

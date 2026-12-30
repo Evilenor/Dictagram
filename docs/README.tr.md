@@ -17,6 +17,7 @@
 - Ses ve video dosyalarından metin ve altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`).
 - Kendini günceller: yeni sürüm arka planda iner, kırmızı bir nokta haber verir, tıkladığınızda kurulup yeniden başlar. Elle güncelleme de seçilebilir.
 - Hafif; saf Rust ile yazıldı.
+- Yeniden dinlenebilen geçmiş (ses yalnızca bilgisayarınızda kalır, kapatılabilir), konuşurken diğer seslerin kapatılması, iptal tuşu (`Esc`), panel ve yapıştırma seçenekleri.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 
