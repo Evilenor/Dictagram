@@ -13,6 +13,21 @@ pub mod onboard;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab { Dictation, Files, Languages, Models, History, About }
 
+/// The first line is the version these notes belong to; a test holds it to the build's.
+const NOTES: &str = include_str!("../assets/whatsnew.txt");
+/// The notes are unfolded on the About page.
+pub static NEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+mod news_tests {
+    #[test]
+    fn notes_belong_to_this_version() {
+        let mut lines = super::NOTES.lines();
+        assert_eq!(lines.next(), Some(env!("CARGO_PKG_VERSION")));
+        assert!(lines.all(|l| l.split_once('|').is_some()));
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Item { Win(u8),
     Tab(Tab), Subs(Style), Shortcut, ShortcutUse(bool), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
@@ -20,7 +35,7 @@ pub enum Item { Win(u8),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
-    Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
+    News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
 
@@ -286,7 +301,7 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
         Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
-        Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save,
+        Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::News => Icon::Lines,
         _ => return None,
     })
 }
@@ -933,6 +948,7 @@ impl Page<'_> {
         } else {
             self.group(vec![Row { label, note: note.into(), right, item, extra: None, badge: None }]);
         }
+        self.whats_new();
         self.support();
         let visit = |name: &str, note: &str, address: &'static str| row(name, note, Right::Value("Open".into()), Item::Web(address));
         self.title("Credits");
@@ -956,6 +972,18 @@ impl Page<'_> {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         self.text("An independent project, not made by or affiliated with Telegram.", x, y, w, 11.5, GREY, false, Some(Align::Center));
         self.y += 24.0 * s;
+    }
+
+    /// What this version brought: one row until asked for, open by itself after an update.
+    fn whats_new(&mut self) {
+        let open = NEWS.load(std::sync::atomic::Ordering::SeqCst);
+        let mut rows = vec![row(concat!("What\u{2019}s new in ", env!("CARGO_PKG_VERSION")), "", Right::Pill(if open { "Hide" } else { "Show" }), Item::News)];
+        if open {
+            for (label, note) in NOTES.lines().skip(1).filter_map(|l| l.split_once('|')) {
+                rows.push(Row { label: label.into(), note: note.into(), right: Right::Nothing, item: None, extra: None, badge: None });
+            }
+        }
+        self.group(rows);
     }
 
     /// The top of the About page: the app's own mark, its name and what it promises.

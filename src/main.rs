@@ -1592,7 +1592,9 @@ fn main() {
         mute::heal();
         // the installer works silently, so say that it did
         if sys::updated_from(env!("CARGO_PKG_VERSION")) {
-            app.balloon(concat!("Dictagram was updated to version ", env!("CARGO_PKG_VERSION"), "."));
+            settings::NEWS.store(true, Ordering::SeqCst);
+            app.balloon(concat!("Dictagram was updated to version ", env!("CARGO_PKG_VERSION"), ". Click to see what is new."));
+            UPDATE_NOTICE.store(true, Ordering::SeqCst);
         }
         update::AUTO.store(app.cfg.auto_update, Ordering::SeqCst);
         update::watch(update_news(main as isize));

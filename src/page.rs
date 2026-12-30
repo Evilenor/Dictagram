@@ -429,6 +429,9 @@ impl App {
             Item::UpdateCheck => crate::update::check(self.cfg.auto_update, crate::update_news(self.main as isize)),
             Item::UpdateGet => crate::update::check(true, crate::update_news(self.main as isize)),
             Item::UpdateInstall => crate::update::install(crate::update_news(self.main as isize)),
+            Item::News => {
+                settings::NEWS.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+            }
             Item::DataFolder => open(&sys::data_dir()),
             Item::Forget(i) => {
                 if i < self.history.len() {
