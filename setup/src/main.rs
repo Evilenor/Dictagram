@@ -34,6 +34,9 @@ const NOTICES: [(&str, &str); 3] = [
     ("NOTICE.txt", include_str!("../../assets/telegram/NOTICE.txt")),
 ];
 const APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.z"));
+/// The command line for scripts and AI agents, and the skill file that tells an agent how to use it.
+const CLI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cli.z"));
+const SKILL: &str = include_str!("../../assets/skill/SKILL.md");
 /// The app's version, which build.rs reads from its Cargo.toml.
 const VERSION: &str = env!("APP_VERSION");
 const TEST: bool = cfg!(feature = "uitest");
@@ -191,6 +194,31 @@ fn set_autostart(exe: &Path, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Writes dictagram-cli.exe and SKILL.md beside the app; answers the program's size.
+fn install_cli(dir: &Path) -> Result<u64, String> {
+    let bytes = miniz_oxide::inflate::decompress_to_vec(CLI).map_err(|_| "The installer is damaged. Download it again.".to_string())?;
+    let (cli, old) = (dir.join("dictagram-cli.exe"), dir.join("dictagram-cli.old"));
+    let _ = std::fs::remove_file(&old);
+    // a script or an agent may be running it: a running program can be renamed, not overwritten
+    if std::fs::write(&cli, &bytes).is_err() {
+        std::fs::rename(&cli, &old).and_then(|_| std::fs::write(&cli, &bytes))
+            .map_err(|e| format!("Cannot write dictagram-cli.exe. Close what is using it and try again. ({e})"))?;
+        unsafe { MoveFileExW(wide(&old).as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
+    }
+    std::fs::write(dir.join("SKILL.md"), SKILL.replace("{CLI}", &cli.display().to_string())).map_err(|e| format!("Cannot write SKILL.md: {e}"))?;
+    Ok(bytes.len() as u64)
+}
+
+/// Gone now, or at the next restart when it is running.
+fn remove_cli(dir: &Path) {
+    for name in ["SKILL.md", "dictagram-cli.old", "dictagram-cli.exe"] {
+        let file = dir.join(name);
+        if file.exists() && std::fs::remove_file(&file).is_err() {
+            unsafe { MoveFileExW(wide(&file).as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
+        }
+    }
+}
+
 fn install() -> Result<(), String> {
     let p = places();
     let bytes = miniz_oxide::inflate::decompress_to_vec(APP).map_err(|_| "The installer is damaged. Download it again.".to_string())?;
@@ -217,6 +245,7 @@ fn install() -> Result<(), String> {
     for (name, text) in NOTICES {
         std::fs::write(p.dir.join(name), text).map_err(|e| format!("Cannot write {name}: {e}"))?;
     }
+    let cli_size = install_cli(&p.dir)?;
     PROGRESS.store(65, SeqCst);
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let remover = p.dir.join("uninstall.exe");
@@ -238,7 +267,7 @@ fn install() -> Result<(), String> {
         reg_text(k.hive, k.entry, name, &value)?;
     }
     let kept = std::fs::metadata(&remover).map_or(0, |m| m.len());
-    reg_number(k.hive, k.entry, "EstimatedSize", ((bytes.len() as u64 + kept) / 1024) as u32);
+    reg_number(k.hive, k.entry, "EstimatedSize", ((bytes.len() as u64 + cli_size + kept) / 1024) as u32);
     reg_number(k.hive, k.entry, "NoModify", 1);
     reg_number(k.hive, k.entry, "NoRepair", 1);
     set_autostart(&exe, AUTOSTART.load(SeqCst))?;
@@ -252,6 +281,7 @@ fn uninstall() -> Result<(), String> {
     let exe = p.dir.join("Dictagram.exe");
     close_app();
     let _ = std::fs::remove_file(p.dir.join("Dictagram.new"));
+    remove_cli(&p.dir);
     for (name, _) in NOTICES {
         let _ = std::fs::remove_file(p.dir.join(name));
     }
