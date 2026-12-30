@@ -33,7 +33,7 @@ Növbəti yeniləmələr üçün planlaşdırılıb, hələ dəqiq tarix yoxdur:
 
 ## İstifadə
 
-Əlsiz rejim üçün Right Ctrl-a bir dəfə toxunun (bitirmək üçün yenə); danışmaq üçün basıb saxlayın və buraxın; başlamaq və bitirmək üçün Ctrl+Shift+Space. Düyməni və iş rejimini parametrlərdə dəyişə bilərsiniz.
+Əlsiz rejim üçün Right Ctrl-a bir dəfə toxunun (bitirmək üçün yenə); danışmaq üçün basıb saxlayın və buraxın. Klaviaturanızda Right Ctrl yoxdursa, başqa düymə seçin. Düyməni və iş rejimini parametrlərdə dəyişə bilərsiniz.
 
 ## Dəstək
 

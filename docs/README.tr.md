@@ -33,7 +33,7 @@ Sonraki güncellemeler için planlandı, henüz kesin tarih yok:
 
 ## Kullanım
 
-Eller serbest için Right Ctrl’e bir kez dokunun (bitirmek için tekrar); konuşmak için basılı tutup bırakın; başlatıp bitirmek için Ctrl+Shift+Space. Tuşu ve çalışma şeklini ayarlardan değiştirebilirsiniz.
+Eller serbest için Right Ctrl’e bir kez dokunun (bitirmek için tekrar); konuşmak için basılı tutup bırakın. Klavyenizde Right Ctrl yoksa başka bir tuş seçin. Tuşu ve çalışma şeklini ayarlardan değiştirebilirsiniz.
 
 ## Destek
 
