@@ -111,8 +111,8 @@ pub fn render(dir: &Path) {
         ],
         query: String::new(), status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
-        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, update: crate::update::State::Latest, auto_update: true,
-        history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into()), ("12-27 13:58".into(), fa.into())],
+        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
+        history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into(), Some(8), true), ("12-27 13:58".into(), fa.into(), None, false)],
         packs: [("en-fa.tzf", "English + Persian", State::Missing), ("fa.tzf", "Persian", State::Installed), ("tr-az.tzf", "Turkish + Azerbaijani", State::Installed), ("ar.tzf", "Arabic", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }), ("fr-de.tzf", "French + German", State::Partial(9_000_000)), ("ja.tzf", "Japanese", State::Failed("network error: the connection was reset".into())), ("zh.tzf", "Chinese", State::Missing)]
             .into_iter().enumerate().map(|(pack, (file, title, state))| settings::Pack { pack, file, title: title.into(), bytes: 31_300_000, state }).collect(),
     };

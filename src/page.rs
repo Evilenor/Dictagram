@@ -197,7 +197,13 @@ impl App {
             keep_history: self.cfg.history,
             update: crate::update::STATE.lock().unwrap().clone(),
             auto_update: self.cfg.auto_update,
-            history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone())).collect() } else { Vec::new() },
+            mute: self.cfg.mute,
+            keep_clipboard: self.cfg.keep_clipboard,
+            paste_way: self.cfg.paste_way.clone(),
+            cancel: if self.cfg.cancel_vk == 0 { String::new() } else { sys::chord_name(self.cfg.cancel_mods, self.cfg.cancel_vk) },
+            capturing_cancel: self.capturing_cancel,
+            keep_audio: self.cfg.keep_audio,
+            history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star)).collect() } else { Vec::new() },
             query: self.query.clone(),
             status: self.status.clone(),
             hover: self.page_hover,
@@ -286,6 +292,8 @@ impl App {
             Item::Enter => self.cfg.enter = !self.cfg.enter,
             Item::FindBox => self.cfg.find_box = !self.cfg.find_box,
             Item::PasteNote => self.cfg.paste_note = !self.cfg.paste_note,
+            Item::Mute => self.cfg.mute = !self.cfg.mute,
+            Item::KeepClipboard => self.cfg.keep_clipboard = !self.cfg.keep_clipboard,
             Item::KeepHistory => self.cfg.history = !self.cfg.history,
             Item::Sounds => {
                 self.cfg.sounds = !self.cfg.sounds;
@@ -317,6 +325,9 @@ impl App {
         if self.capturing && item != Item::Shortcut {
             self.capturing = false;
             self.register();
+        }
+        if self.capturing_cancel && item != Item::CancelCapture {
+            self.capturing_cancel = false;
         }
         if self.capturing_talk && item != Item::TalkCapture {
             self.capturing_talk = false;
@@ -354,7 +365,7 @@ impl App {
                     self.menu_from = Some(item);
                 }
             }
-            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Digits | Item::FindBox | Item::PasteNote => self.toggle(item),
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard => self.toggle(item),
             Item::PickBox(big) => self.cfg.largest_box = big,
             Item::TalkKey(name) => {
                 self.cfg.talk_key = name.into();
@@ -403,9 +414,40 @@ impl App {
             Item::DataFolder => open(&sys::data_dir()),
             Item::Forget(i) => {
                 if i < self.history.len() {
-                    self.history.remove(self.history.len() - 1 - i);
+                    let at = self.history.len() - 1 - i;
+                    history::forget(&mut self.history, at);
+                }
+            }
+            Item::PasteWay(way) => self.cfg.paste_way = way.into(),
+            Item::CancelKey(vk) => (self.cfg.cancel_vk, self.cfg.cancel_mods) = (vk, 0),
+            Item::CancelCapture => self.capturing_cancel = true,
+            Item::KeepAudio(n) => {
+                self.cfg.keep_audio = n;
+                history::trim(&mut self.history, n as usize);
+                history::save(&self.history);
+            }
+            Item::Play(i) => {
+                if let Some(e) = self.history.iter().rev().nth(i) {
+                    sys::play(&history::recordings().join(&e.audio));
+                }
+            }
+            Item::Again(i) => {
+                if let Some(audio) = self.history.iter().rev().nth(i).map(|e| e.audio.clone()) {
+                    self.status = "Writing the recording out again\u{2026}".into();
+                    let main = self.main as isize;
+                    crate::worker::again(self.shared.clone(), audio, self.forced(), self.cfg.mixed, self.cfg.paragraphs, sys::phrases(), self.cfg.usable(), move || crate::news(main));
+                }
+            }
+            Item::Star(i) => {
+                if i < self.history.len() {
+                    let at = self.history.len() - 1 - i;
+                    self.history[at].star = !self.history[at].star;
                     history::save(&self.history);
                 }
+            }
+            Item::Recordings => {
+                let _ = std::fs::create_dir_all(history::recordings());
+                open(&history::recordings());
             }
             Item::Export => return Some(After::ExportHistory),
             Item::Unqueue(i) => {
@@ -541,8 +583,7 @@ impl App {
             }
             Item::ClearHistory => {
                 if confirmed(settings::ARM_CLEAR) {
-                    self.history.clear();
-                    history::save(&self.history);
+                    history::clear(&mut self.history);
                 }
             }
             Item::Remove(i) if settings::ARMED.compare_exchange(i, usize::MAX, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err() => settings::ARMED.store(i, std::sync::atomic::Ordering::Relaxed),
@@ -557,6 +598,7 @@ impl App {
                 }
             }
         }
+        crate::worker::RECORD.store(self.cfg.history && self.cfg.keep_audio > 0, Ordering::SeqCst);
         self.cfg.save();
         self.refresh();
         None
@@ -621,7 +663,7 @@ impl App {
 
     /// A key pressed while the shortcut row is waiting.
     fn capture(&mut self, vk: u16) {
-        if !self.capturing || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
+        if !(self.capturing || self.capturing_cancel) || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
             return;
         }
         let down = |k: u16| unsafe { GetKeyState(k as i32) } < 0;
@@ -630,6 +672,15 @@ impl App {
             if keys.into_iter().any(down) {
                 mods |= bit;
             }
+        }
+        if self.capturing_cancel {
+            if vk != VK_ESCAPE && mods == 0 && !(VK_F1..=VK_F24).contains(&vk) {
+                return;
+            }
+            (self.cfg.cancel_mods, self.cfg.cancel_vk) = (mods, vk as u32);
+            self.capturing_cancel = false;
+            self.cfg.save();
+            return self.refresh();
         }
         if vk != VK_ESCAPE {
             if mods == 0 && !(VK_F1..=VK_F24).contains(&vk) {
@@ -734,6 +785,9 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 a.refresh();
             }
             // left for another app while waiting for a shortcut: keep the old one working
+            if std::mem::take(&mut a.capturing_cancel) {
+                a.refresh();
+            }
             if a.capturing {
                 a.capturing = false;
                 a.register();
@@ -799,7 +853,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         WM_LBUTTONUP => with(|a| a.click_page(point(lp).0, point(lp).1)),
         WM_KEYDOWN | WM_SYSKEYDOWN => with(|a| {
             // Escape: give up a new shortcut, else clear the search, else close the window
-            if wp as u16 != VK_ESCAPE || a.capturing {
+            if wp as u16 != VK_ESCAPE || a.capturing || a.capturing_cancel {
                 a.capture(wp as u16);
             } else if a.query.is_empty() {
                 unsafe { PostMessageW(a.page, WM_CLOSE, 0, 0) };
@@ -849,6 +903,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                     a.capturing = false;
                     a.register();
                 }
+                a.capturing_cancel = false;
                 a.capturing_talk = false;
                 sys::capture_talk_key(null_mut());
                 a.query.clear();

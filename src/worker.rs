@@ -32,8 +32,10 @@ pub struct Shared {
     pub lang: String,
     /// The language has been recognised, not just assumed.
     pub sure: bool,
-    /// Finished dictations waiting to be delivered.
-    pub results: Vec<(u64, String)>,
+    /// Finished dictations waiting to be delivered, each with its recording ("" when none).
+    pub results: Vec<(u64, String, String)>,
+    /// A recording written out again from History: its file, and the words or what went wrong.
+    pub again: Option<(String, Result<String, String>)>,
     pub error: String,
     pub notice: Option<String>,
 }
@@ -44,10 +46,32 @@ pub static CANCELLED: AtomicU64 = AtomicU64::new(0);
 /// Seconds the models stay in memory when unused (0: for good), as chosen in Settings.
 pub static KEEP_READY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(30);
 
+/// What is heard is written to a file for History.
+pub static RECORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> Sender<Cmd> {
     let (tx, rx) = channel();
     std::thread::spawn(move || run(rx, shared, notify));
     tx
+}
+
+/// Writes a recording out again, with an engine of its own so dictation never waits for it.
+pub fn again(shared: Arc<Mutex<Shared>>, audio: String, forced: Option<String>, mixed: bool, paragraphs: bool, words: (Vec<String>, dictagram::asr::Rules), langs: Vec<String>, notify: impl Fn() + Send + 'static) {
+    std::thread::spawn(move || {
+        let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
+            let mut e = Engine::open(models_dir()).map_err(|_| "Models are missing. Open Settings and download a language.".to_string())?;
+            e.set_paragraphs(paragraphs);
+            e.mixed = mixed;
+            (e.phrases, e.rules) = words;
+            e.only = langs;
+            let file = crate::history::recordings().join(&audio);
+            let (_, found) = dictagram::transcribe_file(&mut e, &file, forced.as_deref(), &mut |_, _| true)?;
+            Ok(join(&found))
+        }))
+        .unwrap_or_else(|_| Err("The recognizer stopped unexpectedly. Please try again.".into()));
+        shared.lock().unwrap().again = Some((audio, outcome));
+        notify();
+    });
 }
 
 fn ready(engine: &mut Option<Engine>) -> Result<&mut Engine, String> {
@@ -63,6 +87,8 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
     let mut current = 0u64;
     let mut last = String::from("fa");
     let mut waiting: Option<Cmd> = None;
+    // the current dictation's sound, for its recording
+    let mut heard: Vec<i16> = Vec::new();
     // the words on screen always say which dictation they belong to
     let show = |d: &Dictation, id: u64| {
         let words = d.words();
@@ -97,6 +123,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                 Cmd::Start { id, forced, mixed, paragraphs, words, langs } => {
                     current = id;
                     dictation = None;
+                    heard.clear();
                     if CANCELLED.load(SeqCst) == id {
                         return Ok(());
                     }
@@ -123,6 +150,10 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                     }
                     if CANCELLED.load(SeqCst) == current {
                         dictation = None;
+                        heard.clear();
+                    } else if RECORD.load(SeqCst) && heard.len() < crate::history::LONGEST {
+                        // kept even if the recognizer fails on it, so it can be tried again
+                        heard.extend(chunk.iter().map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16));
                     }
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
                         d.push(e, &chunk)?;
@@ -138,15 +169,25 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         }
                         return Ok(());
                     }
-                    let mut text = String::new();
+                    let (mut text, mut audio) = (String::new(), String::new());
                     if now {
+                        let mut failed = None;
                         if let (Some(d), Some(e)) = (dictation.take(), engine.as_mut()) {
-                            let (lang, words) = d.finish(e)?;
-                            last = lang;
-                            text = join(&words);
+                            match d.finish(e) {
+                                Ok((lang, words)) => (last, text) = (lang, join(&words)),
+                                Err(err) => failed = Some(err),
+                            }
+                        }
+                        let samples = std::mem::take(&mut heard);
+                        if RECORD.load(SeqCst) && (!text.trim().is_empty() || failed.is_some()) && !samples.is_empty() {
+                            audio = crate::history::keep_recording(&samples).unwrap_or_default();
+                        }
+                        if let Some(err) = failed {
+                            shared.lock().unwrap().results.push((id, String::new(), audio));
+                            return Err(err);
                         }
                     }
-                    shared.lock().unwrap().results.push((id, text));
+                    shared.lock().unwrap().results.push((id, text, audio));
                 }
                 Cmd::Flush => {
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
@@ -155,7 +196,10 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                     }
                     shared.lock().unwrap().polishing = false;
                 }
-                Cmd::Cancel => dictation = None,
+                Cmd::Cancel => {
+                    dictation = None;
+                    heard.clear();
+                }
                 Cmd::Language(forced) => {
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
                         d.set_forced(e, forced.as_deref())?;

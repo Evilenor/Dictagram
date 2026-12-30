@@ -25,3 +25,6 @@
 /assets/Main-html/
 /engine/target/
 /engine/Cargo.lock
+
+# private bug notes (never pushed)
+/docs/bugs/

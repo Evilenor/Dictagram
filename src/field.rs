@@ -451,6 +451,12 @@ fn focused_text() -> Option<String> {
 }
 
 static LOST: AtomicBool = AtomicBool::new(false);
+/// How many pastes were seen not to land, ever.
+static MISSED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn missed() -> u32 {
+    MISSED.load(Relaxed)
+}
 
 /// After the paste: a box that still reads exactly as before did not get the words.
 pub fn check(before: String, notify: HWND, message: u32) {
@@ -460,6 +466,7 @@ pub fn check(before: String, notify: HWND, message: u32) {
         if focused_text().is_some_and(|after| after == before) {
             note("paste not seen");
             LOST.store(true, Relaxed);
+            MISSED.fetch_add(1, Relaxed);
             unsafe { PostMessageW(notify as HWND, message, 0, 0) };
         }
     });

@@ -62,6 +62,23 @@ pub struct Config {
     pub keep_ready: u32,
     /// Folder for subtitles; empty: next to each file.
     pub out_dir: String,
+    /// What the panel shows: "live", "voice" (no words) or "off".
+    pub panel_style: String,
+    /// The panel sits at the top of the screen instead of the bottom.
+    pub panel_top: bool,
+    /// The panel, the menus and the pages move; off keeps them still.
+    pub motion: bool,
+    /// The key that throws a dictation away (0: none), with its modifiers.
+    pub cancel_vk: u32,
+    pub cancel_mods: u32,
+    /// The speakers are silent while you speak.
+    pub mute: bool,
+    /// How words get in: "ctrl-v", "shift-insert", "ctrl-shift-v" or "type".
+    pub paste_way: String,
+    /// The clipboard gets back what it held before a paste.
+    pub keep_clipboard: bool,
+    /// Recordings kept for History; 0 keeps none.
+    pub keep_audio: u32,
 }
 
 pub fn updated_from(now: &str) -> bool {
@@ -103,7 +120,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl and Ctrl+Shift+Space.
     pub fn new() -> Config {
-        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, combo: true, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
+        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, combo: true, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: false, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5 }
     }
 
     pub fn load() -> Config {
@@ -139,6 +156,15 @@ impl Config {
                 "latin_digits" => c.latin_digits = v == "true",
                 "keep_ready" => c.keep_ready = v.parse().unwrap_or(c.keep_ready),
                 "out_dir" => c.out_dir = v.to_string(),
+                "panel_style" if PANEL_STYLES.contains(&v) => c.panel_style = v.to_string(),
+                "panel_top" => c.panel_top = v == "true",
+                "motion" => c.motion = v == "true",
+                "cancel_vk" => c.cancel_vk = v.parse().unwrap_or(c.cancel_vk),
+                "cancel_mods" => c.cancel_mods = v.parse().unwrap_or(0),
+                "mute" => c.mute = v == "true",
+                "paste_way" if PASTE_WAYS.contains(&v) => c.paste_way = v.to_string(),
+                "keep_clipboard" => c.keep_clipboard = v == "true",
+                "keep_audio" => c.keep_audio = v.parse().unwrap_or(c.keep_audio),
                 _ => {}
             }
         }
@@ -153,7 +179,11 @@ impl Config {
             "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\ntalk_mode={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\ncombo={}\n",
             c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir, c.combo
         );
-        let _ = std::fs::write(data_dir().join("settings.txt"), text);
+        let more = format!(
+            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\n",
+            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio
+        );
+        let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
     }
 
     pub fn panel_scale(&self) -> f32 {
@@ -165,22 +195,35 @@ impl Config {
     }
 
     pub fn shortcut_name(&self) -> String {
-        let mut s = String::new();
-        for (bit, name) in [(MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift"), (MOD_WIN, "Win")] {
-            if self.mods & bit != 0 {
-                s.push_str(name);
-                s.push_str(" + ");
-            }
-        }
-        match self.vk as u16 {
-            VK_SPACE => s.push_str("Space"),
-            v @ VK_F1..=VK_F24 => s.push_str(&format!("F{}", v - VK_F1 + 1)),
-            v @ (0x30..=0x39 | 0x41..=0x5A) => s.push(v as u8 as char),
-            v => s.push_str(&format!("key {v}")),
-        }
-        s
+        chord_name(self.mods, self.vk)
     }
 }
+
+/// Keys pressed together, such as "Ctrl + Shift + Space".
+pub fn chord_name(mods: u32, vk: u32) -> String {
+    let mut s = String::new();
+    for (bit, name) in [(MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift"), (MOD_WIN, "Win")] {
+        if mods & bit != 0 {
+            s.push_str(name);
+            s.push_str(" + ");
+        }
+    }
+    let named = [(0x08, "Backspace"), (0x09, "Tab"), (0x0D, "Enter"), (0x13, "Pause"), (0x1B, "Esc"), (0x20, "Space"), (0x21, "Page Up"), (0x22, "Page Down"), (0x23, "End"), (0x24, "Home"), (0x25, "Left"), (0x26, "Up"), (0x27, "Right"), (0x28, "Down"), (0x2D, "Insert"), (0x2E, "Delete"), (0x5D, "Menu"), (0x91, "Scroll Lock"), (0xC0, "`")];
+    match vk as u16 {
+        v @ VK_F1..=VK_F24 => s.push_str(&format!("F{}", v - VK_F1 + 1)),
+        v @ (0x30..=0x39 | 0x41..=0x5A) => s.push(v as u8 as char),
+        v @ 0x60..=0x69 => s.push_str(&format!("Num {}", v - 0x60)),
+        v => match named.iter().find(|n| n.0 == v) {
+            Some(n) => s.push_str(n.1),
+            None => s.push_str(&format!("key {v}")),
+        },
+    }
+    s
+}
+
+pub const PANEL_STYLES: [&str; 3] = ["live", "voice", "off"];
+pub const PASTE_WAYS: [&str; 4] = ["ctrl-v", "shift-insert", "ctrl-shift-v", "type"];
+
 
 const WORDS_HELP: &str = "# Dictagram: my words
 # One name or term per line: recognition leans toward it (Evilenor, Dictagram, ...).
@@ -333,6 +376,179 @@ pub fn deliver(owner: HWND, text: &str, paste: bool, enter: bool) -> bool {
         }
     }
     true
+}
+
+/// What the clipboard holds, format by format: text, pictures, copied files, rich text.
+type Held = Vec<(u32, Vec<u8>)>;
+
+fn clipboard_held(owner: HWND) -> Option<Held> {
+    use windows_sys::Win32::System::DataExchange::{EnumClipboardFormats, GetClipboardData};
+    use windows_sys::Win32::System::Memory::GlobalSize;
+    #[cfg(feature = "uitest")]
+    if true {
+        let _ = owner;
+        let had = std::fs::read_to_string(PathBuf::from(std::env::var_os("DG_HITS").unwrap_or_default()).join("had.txt")).ok()?;
+        return Some(vec![(13, had.encode_utf16().flat_map(u16::to_le_bytes).collect())]);
+    }
+    unsafe {
+        if OpenClipboard(owner) == 0 {
+            return None;
+        }
+        let (mut held, mut total, mut format) = (Held::new(), 0usize, 0);
+        loop {
+            format = EnumClipboardFormats(format);
+            if format == 0 {
+                break;
+            }
+            // these are drawing handles, not memory; Windows makes the bitmap again from the DIB
+            if matches!(format, 2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8E | 0x200..=0x3FF) {
+                continue;
+            }
+            let mem = GetClipboardData(format);
+            if mem.is_null() {
+                continue;
+            }
+            let size = GlobalSize(mem as _);
+            total = total.saturating_add(size);
+            // too much to hold on to
+            if total > 256 << 20 {
+                held.clear();
+                break;
+            }
+            let p = GlobalLock(mem as _) as *const u8;
+            if !p.is_null() {
+                held.push((format, std::slice::from_raw_parts(p, size).to_vec()));
+                GlobalUnlock(mem as _);
+            }
+        }
+        CloseClipboard();
+        (!held.is_empty()).then_some(held)
+    }
+}
+
+fn give_back_now(owner: HWND, held: &Held) {
+    #[cfg(feature = "uitest")]
+    if true {
+        let _ = owner;
+        for (_, bytes) in held {
+            let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            note("gaveback.txt", &format!("[{}]\n", String::from_utf16_lossy(&units)));
+        }
+        return;
+    }
+    unsafe {
+        if !(0..8).any(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            OpenClipboard(owner) != 0
+        }) {
+            return;
+        }
+        EmptyClipboard();
+        for (format, bytes) in held {
+            let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
+            if mem.is_null() {
+                continue;
+            }
+            let p = GlobalLock(mem) as *mut u8;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+                GlobalUnlock(mem);
+                SetClipboardData(*format, mem as _);
+            }
+        }
+        CloseClipboard();
+    }
+}
+
+/// Types the words as a keyboard would, for programs that refuse a paste. A new line goes as
+/// Shift + Enter, so a chat does not send half a message.
+fn type_text(text: &str) {
+    #[cfg(feature = "uitest")]
+    if true {
+        return note("typed.txt", &format!("[{}]\n", text.replace('\n', "|")));
+    }
+    let send = |unit: u16, flags: u32| {
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: unit, dwFlags: KEYEVENTF_UNICODE | flags, time: 0, dwExtraInfo: 0 } },
+        };
+        unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
+    };
+    for (i, unit) in text.encode_utf16().filter(|&u| u != 13).enumerate() {
+        if unit == 10 {
+            key(VK_SHIFT, false);
+            key(VK_RETURN, false);
+            key(VK_RETURN, true);
+            key(VK_SHIFT, true);
+        } else {
+            send(unit, 0);
+            send(unit, KEYEVENTF_KEYUP);
+        }
+        // a slow program loses keys that come all at once
+        if i % 32 == 31 {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+    }
+}
+
+/// Lets go of held modifiers, which would turn the keys that follow into something else.
+fn let_go() {
+    for vk in [VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_LCONTROL, VK_RCONTROL] {
+        if unsafe { GetAsyncKeyState(vk as i32) } < 0 {
+            key(vk, true);
+        }
+    }
+}
+
+/// Puts the words into the window that has the focus, the chosen way. `keep`: what the clipboard
+/// held comes back afterwards. `landed` says whether the paste is still believed to have worked.
+pub fn put(owner: HWND, text: &str, way: &str, keep: bool, enter: bool, landed: fn() -> u32) -> bool {
+    let had = if keep { clipboard_held(owner) } else { None };
+    // typed words go to the clipboard too, so that Ctrl + V has them if they did not land
+    if !set_clipboard(owner, text) {
+        return false;
+    }
+    let_go();
+    if way == "type" {
+        type_text(text);
+    } else {
+        let chord: &[u16] = match way {
+            "shift-insert" => &[VK_SHIFT, VK_INSERT],
+            "ctrl-shift-v" => &[VK_CONTROL, VK_SHIFT, 0x56],
+            _ => &[VK_CONTROL, 0x56],
+        };
+        for &vk in chord {
+            key(vk, false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(12));
+        for &vk in chord.iter().rev() {
+            key(vk, true);
+        }
+    }
+    if let Some(had) = had {
+        give_back(owner as isize, had, landed);
+    }
+    if enter {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        key(VK_RETURN, false);
+        key(VK_RETURN, true);
+    }
+    true
+}
+
+/// A moment after a paste, the clipboard gets back what it held, unless the words did not land
+/// or something else has been copied since.
+fn give_back(owner: isize, had: Held, landed: fn() -> u32) {
+    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    let (ours, missed) = (unsafe { GetClipboardSequenceNumber() }, landed());
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1600));
+        if landed() == missed && unsafe { GetClipboardSequenceNumber() } == ours {
+            give_back_now(owner as HWND, &had);
+        }
+    });
 }
 
 /// The name this copy goes by. A test build keeps to its own, so it never touches yours.
@@ -557,7 +773,12 @@ unsafe extern "system" fn clicked(code: i32, wp: usize, lp: isize) -> isize {
             if captured(vk, down) {
                 return 1;
             }
-            if TALK.load(Relaxed) == vk {
+            let foreign = down && !HELD.load(Relaxed) && other_held(vk);
+            if down {
+                PASSED.store(foreign, Relaxed);
+            }
+            let passed = foreign || (!down && PASSED.swap(false, Relaxed));
+            if TALK.load(Relaxed) == vk && !passed {
                 if down {
                     // a button does not repeat: one already down means its release was lost
                     if HELD.swap(true, Relaxed) {
@@ -649,6 +870,7 @@ pub fn set_talk_key(name: &str) {
     let key = talk_vk(name);
     if TALK.swap(key, Relaxed) != key {
         HELD.store(false, Relaxed);
+        PASSED.store(false, Relaxed);
     }
     // as the talk key Caps Lock can no longer be switched off by hand, so it must not stay on
     if key == 0x14 && unsafe { GetKeyState(0x14) } & 1 != 0 {
@@ -682,9 +904,38 @@ fn windows_has_down(vk: u16) -> bool {
     cfg!(test) || unsafe { GetAsyncKeyState(vk as i32) } < 0
 }
 
+/// The talk key went down as part of another program's shortcut: it and its release pass by.
+static PASSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+thread_local!(static OTHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Alt, Win or Ctrl already held as the talk key goes down (Alt + Ctrl, Alt + F4): not talking.
+/// Shift stays out of it, as Shift + the talk key starts hands-free.
+fn other_held(talk: u32) -> bool {
+    #[cfg(test)]
+    return talk != 0 && OTHER.with(|o| o.get());
+    // (AltGr keyboards send a Left Ctrl of their own with Right Alt)
+    #[cfg(not(test))]
+    [0x5B, 0x5C, 0xA2, 0xA3, 0xA4, 0xA5]
+        .iter()
+        .any(|&vk| vk != talk && !(talk == 0xA5 && vk == 0xA2) && unsafe { GetAsyncKeyState(vk as i32) } < 0)
+}
+
 /// Ctrl, Alt and Caps Lock held with something else is a shortcut, not talking.
 fn in_shortcuts(vk: u32) -> bool {
     matches!(vk, 0xA3 | 0xA5 | 0x14)
+}
+
+/// Plays a kept recording without holding anything up.
+pub fn play(file: &std::path::Path) {
+    #[cfg(feature = "uitest")]
+    if true {
+        return note("played.txt", &format!("{}\n", file.display()));
+    }
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
+    let name: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    unsafe { PlaySoundW(name.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT) };
 }
 
 /// A soft two-note tick: rising when listening starts, falling when it ends.
@@ -752,6 +1003,18 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                 TOUCHED.store(true, Relaxed);
             }
             if talk != 0 && key.vkCode == talk {
+                // the repeats and the release of a key that was let by
+                if PASSED.load(Relaxed) && (!down || windows_has_down(talk as u16)) {
+                    if !down {
+                        PASSED.store(false, Relaxed);
+                    }
+                    return unsafe { CallNextHookEx(null_mut(), code, wp, lp) };
+                }
+                PASSED.store(false, Relaxed);
+                if down && !HELD.load(Relaxed) && other_held(talk) {
+                    PASSED.store(true, Relaxed);
+                    return unsafe { CallNextHookEx(null_mut(), code, wp, lp) };
+                }
                 if down {
                     // a held key repeats, and Windows already has it down; one that is still up in its
                     // eyes is a new press, so a release that never arrived is made good first
@@ -918,8 +1181,25 @@ mod tests {
         assert_eq!(how_to("off", "tap", "X"), "Press X and speak");
     }
 
+    fn talk_key_in_another_shortcut() {
+        ID.store(WM_APP as i32, Relaxed);
+        TARGET.store(0, Relaxed);
+        for vk in [0xA3, 0x77] {
+            TALK.store(vk, Relaxed);
+            HELD.store(false, Relaxed);
+            OTHER.with(|o| o.set(true));
+            assert_eq!(press(vk, true), (vec![], false));
+            OTHER.with(|o| o.set(false)); // Alt let go first, the key still down
+            assert_eq!(press(vk, true), (vec![], false));
+            assert_eq!(press(vk, false), (vec![], false));
+            assert_eq!(press(vk, true).0, vec![1]); // on its own it talks again
+            assert_eq!(press(vk, false).0, vec![0]);
+        }
+    }
+
     #[test]
     fn talk_key_choices() {
+        talk_key_in_another_shortcut();
         // no window: what the hook posts lands in this thread's own queue
         ID.store(WM_APP as i32, Relaxed);
         TARGET.store(0, Relaxed);

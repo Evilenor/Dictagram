@@ -20,7 +20,7 @@ pub enum Item { Win(u8),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
-    Forget(usize), Export, Unqueue(usize), OutHere, OutPick,
+    Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
 
@@ -193,10 +193,17 @@ pub struct Model {
     pub folder: String,
     pub space: String,
     pub keep_history: bool,
+    pub mute: bool,
+    pub keep_clipboard: bool,
+    pub paste_way: String,
+    /// The cancel key by name; empty when off.
+    pub cancel: String,
+    pub capturing_cancel: bool,
+    pub keep_audio: u32,
     pub update: crate::update::State,
     pub auto_update: bool,
-    /// (when, text), newest first.
-    pub history: Vec<(String, String)>,
+    /// (when, text, seconds of the kept recording), newest first.
+    pub history: Vec<(String, String, Option<u32>, bool)>,
     pub languages: Vec<Lang>,
     pub query: String,
     pub status: String,
@@ -206,6 +213,10 @@ pub struct Model {
     /// How far a newly shown page has slid in (0..1).
     pub entered: f32,
 }
+
+/// Marks a History line that has its recording.
+const RECORDED: &str = "Delete recording";
+const STARRED: &str = "Delete starred recording";
 
 const WHITE: Rgba = [244,245,248,255];
 const GREY: Rgba = [138,138,138,255];
@@ -275,8 +286,8 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::Paragraphs => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
-        Item::ModelsOpen | Item::ModelsMove | Item::DataFolder => Icon::Folder, Item::Import => Icon::Box,
-        Item::Sounds => Icon::Sound, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
+        Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
+        Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
         Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save,
         _ => return None,
     })
@@ -442,7 +453,7 @@ impl Page<'_> {
                 continue;
             }
             crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [12, 12, 15], true, s);
-            let over = (r.item.is_some() && self.hover == r.item) || r.extra.is_some_and(|e| self.hover == Some(e.1));
+            let over = (r.item.is_some() && self.hover == r.item) || r.extra.is_some_and(|e| self.hover == Some(e.1) || matches!((e.1, self.hover), (Item::Forget(i), Some(Item::Again(j) | Item::Play(j) | Item::Star(j))) if i == j));
             if over {
                 fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], (h - 6.0 * s) / 2.0, [255, 255, 255, (16.0 * self.glow) as u8]);
             }
@@ -565,8 +576,17 @@ impl Page<'_> {
                 let from_right = if matches!(r.right, Right::Nothing) { 96.0 } else { 196.0 };
                 let a = [x + w - from_right * s, y + h / 2.0 - 15.0 * s, 80.0 * s, 30.0 * s];
                 let hot = if label == "Copy link" { WHITE } else { RED };
+                let label = if label == RECORDED || label == STARRED { "Delete" } else { label };
                 self.text(label, a[0], a[1] + 5.0 * s, a[2], 13.0, if self.hover == Some(item) { hot } else { GREY }, true, Some(Align::Center));
                 self.hits.push((a, item));
+                if let (Some((kind @ (RECORDED | STARRED), _)), Item::Forget(i)) = (r.extra, item) {
+                    for (n, (name, act)) in [("Again", Item::Again(i)), ("Play", Item::Play(i)), (if kind == STARRED { "Unstar" } else { "Star" }, Item::Star(i))].into_iter().enumerate() {
+                        let b = [a[0] - 72.0 * s * (n as f32 + 1.0), a[1], 68.0 * s, a[3]];
+                        fill(&mut self.pix, b, 15.0 * s, [255, 255, 255, if self.hover == Some(act) { 44 } else { 18 }]);
+                        self.text(name, b[0], b[1] + 5.0 * s, b[2], 13.0, WHITE, true, Some(Align::Center));
+                        self.hits.push((b, act));
+                    }
+                }
             }
         }
         self.y += 14.0 * s - rise;
@@ -681,7 +701,15 @@ impl Page<'_> {
             top.push(row("Save as a text file", "", Right::Nothing, Item::Export));
             top.push(row(if armed { "Click again to delete all of it" } else { "Clear history" }, "", Right::Nothing, Item::ClearHistory));
         }
+        top.push(row("Transcribe a file", "", Right::Nothing, Item::Tab(Tab::Files)));
+        if m.keep_history {
+            top.push(row("Open the recordings folder", "", Right::Nothing, Item::Recordings));
+        }
         self.group(top);
+        if m.keep_history {
+            let kept = [("None", 0), ("Last 5", 5), ("Last 10", 10), ("Last 25", 25)].map(|(name, n)| (name, m.keep_audio == n, Item::KeepAudio(n)));
+            self.chips("Recordings to keep", "Play them back, or have one written out again", &kept);
+        }
         if m.history.is_empty() {
             self.title("Nothing dictated yet");
             return;
@@ -689,11 +717,20 @@ impl Page<'_> {
         self.search(&m.query, "Type to search your dictations");
         let wanted = m.query.to_lowercase();
         let rows: Vec<Row> = m.history.iter().enumerate()
-            .filter(|(_, (when, text))| wanted.is_empty() || text.to_lowercase().contains(&wanted) || when.contains(&wanted))
-            .map(|(i, (when, text))| {
-                let short: String = text.replace('\n', " ").chars().take(160).collect();
-                let mut r = row(&short, when, Right::Nothing, Item::Entry(i));
-                r.extra = Some(("Delete", Item::Forget(i)));
+            .filter(|(_, (when, text, _, _))| wanted.is_empty() || text.to_lowercase().contains(&wanted) || when.contains(&wanted))
+            .map(|(i, (when, text, secs, star))| {
+                let mut short: String = text.replace('\n', " ").chars().take(160).collect();
+                if short.is_empty() {
+                    short = "Not written yet. Point here and choose Again".into();
+                }
+                let mark = if *star { "\u{2605} " } else { "" };
+                let note = match secs {
+                    Some(n) => format!("{mark}{when}  \u{b7}  {}:{:02} recording", n / 60, n % 60),
+                    None => when.clone(),
+                };
+                let mut r = row(&short, &note, Right::Nothing, Item::Entry(i));
+                // the badge of the third button says what a click would do
+                r.extra = Some((if secs.is_some() && *star { STARRED } else if secs.is_some() { RECORDED } else { "Delete" }, Item::Forget(i)));
                 r
             })
             .collect();
@@ -1336,13 +1373,32 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Microphone", "", Right::Value(m.mic.clone()), Item::Mic),
                 row("Stop after silence", "Ends hands-free dictation by itself", Right::Value(m.silence.clone()), Item::Silence),
                 row("Sounds", "A soft tick when listening starts and ends", Right::Switch(m.sounds), Item::Sounds),
+                row("Mute other sound while you speak", "It comes back when you finish", Right::Switch(m.mute), Item::Mute),
             ]);
+            let waiting = m.capturing_cancel;
+            let esc = !waiting && m.cancel == "Esc";
+            let other = if waiting { "Press\u{2026}" } else if m.cancel.is_empty() || m.cancel == "Esc" { "Other\u{2026}" } else { m.cancel.as_str() };
+            let cancels = [("Esc", esc, Item::CancelKey(0x1B)), (other, waiting || (!m.cancel.is_empty() && !esc), Item::CancelCapture), ("Off", !waiting && m.cancel.is_empty(), Item::CancelKey(0))];
+            let about = if waiting { "Ctrl, Alt or Shift with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
+            g.chips("Cancel key", about, &cancels);
             g.title("After you speak");
             g.group(vec![
                 row("Paste into the active app", "Otherwise it is only copied", Right::Switch(m.paste), Item::Paste),
                 row("Press Enter after pasting", "Sends chat messages by itself", Right::Switch(m.enter), Item::Enter),
                 row("Show the Ctrl + V note", "When the words may not have landed", Right::Switch(m.paste_note), Item::PasteNote),
             ]);
+            if m.paste {
+                let ways = [("Ctrl + V", "ctrl-v"), ("Ctrl + Shift + V", "ctrl-shift-v"), ("Shift + Insert", "shift-insert"), ("Type it", "type")]
+                    .map(|(name, way)| (name, m.paste_way == way, Item::PasteWay(way)));
+                let does = match m.paste_way.as_str() {
+                    "ctrl-shift-v" => "For terminals, and for pasting as plain text",
+                    "shift-insert" => "The classic paste, for older programs and some terminals",
+                    "type" => "Types the letters one by one, for apps that refuse a paste",
+                    _ => "The usual paste, right for most apps",
+                };
+                g.chips("How the words get in", does, &ways);
+                g.group(vec![row("Give my clipboard back", "What you had copied returns after the paste", Right::Switch(m.keep_clipboard), Item::KeepClipboard)]);
+            }
             g.title("Finding the text box");
             g.group(vec![
                 row("Find the text box for me", "When the cursor is not in one, it is put there", Right::Switch(m.find_box), Item::FindBox),

@@ -11,6 +11,7 @@ mod folders;
 mod history;
 mod jobs;
 mod mark;
+mod mute;
 mod glow;
 mod overlay;
 mod page;
@@ -69,11 +70,15 @@ const WM_SHOW: u32 = WM_APP + 3;
 const WM_CTRL: u32 = WM_APP + 4;
 /// A press shorter than this is a tap, not a hold.
 const TAP_MS: u32 = 350;
+/// How long a press of the talk key waits for another key before the panel shows.
+const QUIET_MS: u32 = 200;
 const WM_FIELD: u32 = WM_APP + 5;
 /// The timer that brings back news that found the window busy.
 const RETRY: usize = 90;
 const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
+/// The key chosen for throwing a dictation away (Esc unless changed).
+const CANCEL: i32 = 3;
 
 /// Windows hands out posted messages before mouse clicks, so a backlog of them leaves every
 /// button dead. Only one "there is news" message is ever waiting.
@@ -91,6 +96,7 @@ pub(crate) fn news(hwnd: isize) {
 
 /// Closing a microphone can take a while on some devices, so the window never waits for it.
 fn release(mic: Option<audio::Mic>) {
+    mute::back();
     if let Some(m) = mic {
         m.paused.store(true, Ordering::Relaxed); // nothing more of it is sent
         std::thread::spawn(move || drop(m));
@@ -168,6 +174,8 @@ struct App {
     stopping: bool,
     /// The mouse was used with the key down.
     spoiled: bool,
+    /// Recording already, but not yet shown: the press may still turn out to be a shortcut.
+    quiet: bool,
     /// One short tap happened, waiting for the second.
     tap: bool,
     /// Hands-free: stays open until the next press.
@@ -198,6 +206,7 @@ struct App {
     capturing: bool,
     /// "Other key" is waiting for one.
     capturing_talk: bool,
+    capturing_cancel: bool,
     page_hits: Vec<(Area, Item)>,
     page_hover: Option<Item>,
     /// A switch on its way to the other side.
@@ -273,6 +282,7 @@ impl App {
         sys::set_talk_key(&self.cfg.talk_key);
         sys::hook_right_ctrl(self.main, WM_CTRL as i32);
         worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
+        worker::RECORD.store(self.cfg.history && self.cfg.keep_audio > 0, Ordering::SeqCst);
         unsafe {
             UnregisterHotKey(self.main, TOGGLE);
             if self.cfg.combo && RegisterHotKey(self.main, TOGGLE, self.cfg.mods | MOD_NOREPEAT, self.cfg.vk) == 0 {
@@ -314,8 +324,8 @@ impl App {
         match audio::start(self.tx.clone(), &self.cfg.mic) {
             Ok(m) => {
                 self.mic = Some(m);
-                if self.cfg.sounds {
-                    sys::tick(true);
+                if !self.quiet {
+                    self.announce();
                 }
             }
             Err(e) => self.message = e,
@@ -347,11 +357,43 @@ impl App {
                 self.grab();
                 self.born = Instant::now();
             }
-            RegisterHotKey(self.main, ESCAPE, MOD_NOREPEAT, VK_ESCAPE as u32);
+            if self.cfg.cancel_vk != 0 {
+                RegisterHotKey(self.main, CANCEL, self.cfg.cancel_mods | MOD_NOREPEAT, self.cfg.cancel_vk);
+            }
             SetTimer(self.main, 1, 16, None);
+            if self.quiet {
+                SetTimer(self.main, 8, QUIET_MS, None);
+                return;
+            }
             self.paint();
             ShowWindow(self.main, SW_SHOWNOACTIVATE);
         }
+        sys::raise(self.main);
+        self.raised = Instant::now();
+    }
+
+    /// The sound and the hush that say listening has begun.
+    fn announce(&self) {
+        if self.cfg.sounds {
+            sys::tick(true);
+        }
+        if self.cfg.mute {
+            mute::quiet(if self.cfg.sounds { 180 } else { 0 });
+        }
+    }
+
+    /// The talk key turned out to be meant for talking: show the panel now.
+    fn reveal(&mut self) {
+        unsafe { KillTimer(self.main, 8) };
+        if !std::mem::take(&mut self.quiet) || !self.visible {
+            return;
+        }
+        if self.mic.is_some() {
+            self.announce();
+        }
+        self.born = Instant::now();
+        self.paint();
+        unsafe { ShowWindow(self.main, SW_SHOWNOACTIVATE) };
         sys::raise(self.main);
         self.raised = Instant::now();
     }
@@ -406,6 +448,12 @@ impl App {
                 if std::mem::take(&mut self.spoiled) && (brief || mode == "tap") && self.shared.lock().unwrap().words.is_empty() {
                     return self.cancel();
                 }
+                // a first tap of "tap twice" stays unseen until the second one
+                if brief && mode == "double" {
+                    unsafe { KillTimer(self.main, 8) };
+                } else if !(brief && mode == "hold") {
+                    self.reveal();
+                }
                 match mode.as_str() {
                     "tap" => self.latched = true,
                     "hold" if brief => self.cancel(),
@@ -428,10 +476,12 @@ impl App {
                 self.stopping = false;
                 if self.down.take().is_some() {
                     self.latched = true;
+                    self.reveal();
                 }
             }
             5 => (self.stopping, self.spoiled) = (false, true),
             _ if !self.visible || self.finishing => {
+                self.quiet = what == 1 && !self.visible;
                 self.start();
                 if what == 1 {
                     (self.latched, self.down) = (false, Some(at));
@@ -440,6 +490,7 @@ impl App {
             _ if self.tap => {
                 (self.tap, self.latched) = (false, true);
                 unsafe { KillTimer(self.main, 3) };
+                self.reveal();
             }
             _ if self.latched => self.stopping = true,
             _ => {}
@@ -459,7 +510,7 @@ impl App {
         let sounds = self.cfg.sounds && self.mic.is_some();
         let (mic, tx, id) = (self.mic.take(), self.tx.clone(), self.utterance);
         // off the UI thread: the microphone hears the last syllable before it closes
-        std::thread::spawn(move || { let tail = TAIL.lock(); drop(mic); let _ = tx.send(Cmd::Stop(id)); drop(tail); if sounds { sys::tick(false); } });
+        std::thread::spawn(move || { let tail = TAIL.lock(); drop(mic); mute::back(); let _ = tx.send(Cmd::Stop(id)); drop(tail); if sounds { sys::tick(false); } });
         self.paint();
     }
 
@@ -499,13 +550,15 @@ impl App {
         release(self.mic.take());
         (self.visible, self.finishing) = (false, false);
         (self.down, self.tap, self.stopping, self.back) = (None, false, false, None);
+        self.quiet = false;
         self.close_menu();
         jobs::DICTATING.store(false, Ordering::SeqCst);
         unsafe {
-            for timer in [1, 2, 3] {
+            for timer in [1, 2, 3, 8] {
                 KillTimer(self.main, timer);
             }
             UnregisterHotKey(self.main, ESCAPE);
+            UnregisterHotKey(self.main, CANCEL);
             ShowWindow(self.main, SW_HIDE);
         }
     }
@@ -616,14 +669,16 @@ impl App {
     }
 
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
-    fn deliver(&mut self, id: u64, target: HWND, text: &str) -> bool {
+    fn deliver(&mut self, id: u64, target: HWND, text: &str, audio: &str) -> bool {
         let tidied = dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits);
         let text = tidied.as_str();
+        if self.cfg.history && (!text.is_empty() || !audio.is_empty()) {
+            history::add(&mut self.history, text, audio, self.cfg.keep_audio as usize);
+        } else {
+            history::discard(audio);
+        }
         if text.is_empty() {
             return false;
-        }
-        if self.cfg.history {
-            history::add(&mut self.history, text);
         }
         unsafe {
             if !target.is_null() && IsWindow(target) != 0 && GetForegroundWindow() != target {
@@ -681,7 +736,12 @@ impl App {
         } else {
             text
         };
-        if !sys::deliver(self.main, text, paste, enter) {
+        let sent = if paste {
+            sys::put(self.main, text, &self.cfg.paste_way, self.cfg.keep_clipboard && (way == field::Way::Typed || !self.cfg.paste_note), enter, field::missed)
+        } else {
+            sys::deliver(self.main, text, false, false)
+        };
+        if !sent {
             self.balloon("The clipboard is busy, the text was not copied.");
             return;
         }
@@ -726,7 +786,21 @@ impl App {
             let mut s = self.shared.lock().unwrap();
             (std::mem::take(&mut s.results), std::mem::take(&mut s.error), s.notice.take())
         };
-        let page_news = PAGE_NEWS.swap(false, Ordering::SeqCst) || !results.is_empty() || !error.is_empty() || notice.is_some();
+        let again = self.shared.lock().unwrap().again.take();
+        if let Some((audio, outcome)) = &again {
+            match outcome {
+                Ok(text) if !text.trim().is_empty() => {
+                    if let Some(e) = self.history.iter_mut().find(|e| e.audio == *audio) {
+                        e.text = text.clone();
+                        history::save(&self.history);
+                        self.status = "Written out again. Click the line to copy it.".into();
+                    }
+                }
+                Ok(_) => self.status = "No words were heard in that recording.".into(),
+                Err(e) => self.status = e.clone(),
+            }
+        }
+        let page_news = again.is_some() || PAGE_NEWS.swap(false, Ordering::SeqCst) || !results.is_empty() || !error.is_empty() || notice.is_some();
         if !error.is_empty() {
             #[cfg(feature = "uitest")]
             sys::note("errors.txt", &format!("{error}\n"));
@@ -745,10 +819,13 @@ impl App {
             self.status = n;
         }
         self.mark_update();
-        for (id, text) in results {
-            let Some(target) = self.pending.remove(&id) else { continue };
+        for (id, text, audio) in results {
+            let Some(target) = self.pending.remove(&id) else {
+                history::discard(&audio);
+                continue;
+            };
             // the popup stays until the words are placed, so a slow program never looks like a hang
-            if !self.deliver(id, target, &text) {
+            if !self.deliver(id, target, &text, &audio) {
                 self.put_away(id);
             }
         }
@@ -944,7 +1021,7 @@ impl App {
                 self.show_page();
             }
             6 => {
-                if let Some(e) = self.history.last() {
+                if let Some(e) = self.history.iter().rev().find(|e| !e.text.is_empty()) {
                     sys::deliver(self.main, &e.text, false, false);
                 }
             }
@@ -1352,12 +1429,15 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     a.place();
                 }
                 1 if a.visible => {
-                    a.follow();
                     a.auto_stop();
                     a.check_mic();
-                    a.paint();
+                    if !a.quiet {
+                        a.follow();
+                        a.paint();
+                    }
                 }
                 2 => a.hide(),
+                8 => a.reveal(),
                 3 => {
                     unsafe { KillTimer(a.main, 3) };
                     if a.tap {
@@ -1406,6 +1486,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT, // never steal the focus from where you type
         // Windows is shutting down or signing out
         WM_ENDSESSION if wp != 0 => with(|a| {
+            mute::back_now();
             a.keep_edits();
             None
         }),
@@ -1501,12 +1582,13 @@ fn main() {
             main, page, popup, painter: Painter::new(), cfg: Config::load(), shared, tx, files, staged: Vec::new(), status: String::new(),
             mic: None, visible: false, finishing: false, utterance: 0, pending: HashMap::new(), target: null_mut(), since: now, spoken: Duration::ZERO,
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
-            heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false,
+            heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
-            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, capturing_talk: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
+            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, capturing_talk: false, capturing_cancel: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
             onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();
+        mute::heal();
         // the installer works silently, so say that it did
         if sys::updated_from(env!("CARGO_PKG_VERSION")) {
             app.balloon(concat!("Dictagram was updated to version ", env!("CARGO_PKG_VERSION"), "."));
@@ -1533,6 +1615,7 @@ fn main() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        mute::back_now(); // never leave the speakers silent behind
         Shell_NotifyIconW(NIM_DELETE, &tray_data(main));
     }
 }
