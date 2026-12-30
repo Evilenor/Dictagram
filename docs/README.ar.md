@@ -28,11 +28,13 @@
 
 ## الاستخدام
 
-اضغط مطوّلاً على Right Ctrl للتحدث؛ واضغط مرتين للوضع الحر؛ و Ctrl+Shift+Space للبدء والإنهاء.
+اضغط Right Ctrl مرة واحدة للوضع الحر (ومرة أخرى للإنهاء)؛ أو اضغط مطوّلاً للتحدث ثم اترك المفتاح؛ و Ctrl+Shift+Space للبدء والإنهاء. يمكنك تغيير المفتاح وطريقة عمله من الإعدادات.
 
 ## الدعم
 
 [الدعم](https://the-evilenor.vercel.app/support) · [Website](https://the-evilenor.vercel.app) · [X](https://x.com/evilenor0) · [Telegram](https://t.me/TheEvilenor)
+
+نرحّب بالأفكار الجديدة: [افتح Issue](https://github.com/Evilenor/Dictagram/issues) أو أرسل pull request.
 
 مشروع مستقل وغير تابع لتيليغرام. التعرف على الكلام من عمل تيليغرام.
 

@@ -15,11 +15,11 @@ pub enum Tab { Dictation, Files, Languages, Models, History, About }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Item { Win(u8),
-    Tab(Tab), Subs(Style), Shortcut, Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
+    Tab(Tab), Subs(Style), Shortcut, ShortcutUse(bool), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
-    TalkKey(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
+    TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     Forget(usize), Export, Unqueue(usize), OutHere, OutPick,
     Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
@@ -165,7 +165,12 @@ pub struct Model {
     pub file_langs: Vec<(&'static str, bool)>,
     pub formats: String,
     pub shortcut: String,
+    /// The key combination works, and whether a new one is being waited for.
+    pub combo: bool,
+    pub capturing_combo: bool,
     pub talk: String,
+    pub talk_mode: String,
+    pub capturing_talk: bool,
     pub panel: String,
     pub sounds: bool,
     pub no_period: bool,
@@ -262,7 +267,7 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note }
+enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap }
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
@@ -320,7 +325,7 @@ impl Page<'_> {
             Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
-            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => '\u{E946}', Icon::Field => '\u{E8AC}', Icon::Pick => '\u{E90E}', Icon::Note => '\u{E8BD}',
+            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => '\u{E946}', Icon::Field => '\u{E8AC}', Icon::Pick => '\u{E90E}', Icon::Note => '\u{E8BD}', Icon::Tap => '\u{E7C9}',
         };
         let s = self.s;
         self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
@@ -912,7 +917,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Talk key" => Some(Icon::Mic), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), _ => None };
+        let icon = match title { "Talk key" => Some(Icon::Mic), "How the key works" => Some(Icon::Tap), "Keyboard shortcut" => Some(Icon::Key), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), _ => None };
         let lead = if icon.is_some() { 60.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -1268,22 +1273,54 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     }
     match m.tab {
         Tab::Dictation => {
-            g.hero(&match crate::sys::talk_label(&m.talk) {
-                Some(key) => format!("Hold {key} and speak"),
-                None => format!("Press {} and speak", m.shortcut),
-            }, 108.0, Page::paint_hero);
-            let keys = [("Right Ctrl", "rctrl"), ("Right Alt", "ralt"), ("Caps Lock", "caps"), ("Off", "off")]
-                .map(|(name, key)| (name, m.talk == key, Item::TalkKey(key)));
+            g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode, &m.shortcut), 108.0, Page::paint_hero);
+            let custom = !matches!(m.talk.as_str(), "rctrl" | "ralt" | "caps" | "off");
+            let other = match crate::sys::talk_label(&m.talk) {
+                _ if m.capturing_talk => "Press\u{2026}",
+                Some(name) if custom => name,
+                _ => "Other\u{2026}",
+            };
+            let pick = |name: &'static str, key: &'static str| (name, !m.capturing_talk && m.talk == key, Item::TalkKey(key));
+            let keys = [pick("Right Ctrl", "rctrl"), pick("Right Alt", "ralt"), pick("Caps Lock", "caps"), (other, custom || m.capturing_talk, Item::TalkCapture), pick("Off", "off")];
             let about = match m.talk.as_str() {
-                "ralt" => "Tap twice for hands-free. AltGr characters are off while this is chosen",
-                "caps" => "Tap twice for hands-free. Caps Lock no longer changes case",
+                _ if m.capturing_talk => "Press F1 to F24, Insert, Scroll Lock, Menu or a mouse side button. Esc cancels",
+                "rctrl" => "Shortcuts such as Ctrl + C keep working",
+                "ralt" => "AltGr characters are off while this is chosen",
+                "caps" => "Caps Lock no longer changes case",
                 "off" => "Only the keyboard shortcut below starts dictation",
-                _ => "Hold to talk; tap twice to keep listening hands-free",
+                "vk:5" | "vk:6" => "This button no longer goes back or forward in other apps",
+                _ => "Other apps no longer receive this key",
             };
             g.chips("Talk key", about, &keys);
+            if m.talk != "off" {
+                let ways = [("Tap or hold", "tap-hold"), ("Hold only", "hold"), ("Tap only", "tap"), ("Double-tap", "double")]
+                    .map(|(name, way)| (name, m.talk_mode == way, Item::TalkMode(way)));
+                let does = match m.talk_mode.as_str() {
+                    "hold" => "Listens only while the key is down. A quick tap does nothing",
+                    "tap" => "One press starts, the next one finishes. Holding changes nothing",
+                    "double" => "Hold while you speak, or tap twice to talk hands-free",
+                    _ => "Tap to talk hands-free and tap again to finish, or hold and let go",
+                };
+                g.chips("How the key works", does, &ways);
+            }
+            let waiting = m.capturing_combo;
+            let mut combos = vec![
+                (m.shortcut.as_str(), m.combo && !waiting, Item::ShortcutUse(true)),
+                (if waiting { "Press\u{2026}" } else { "Change\u{2026}" }, waiting, Item::Shortcut),
+            ];
+            // with no talk key it is the only way in, so it cannot go off
+            if m.talk != "off" {
+                combos.push(("Off", !m.combo && !waiting, Item::ShortcutUse(false)));
+            }
+            let about = match (waiting, m.combo, m.talk.as_str()) {
+                (true, ..) => "Ctrl, Alt or Shift with a key, or an F key. Esc cancels",
+                (_, false, _) => "Off: only the talk key above starts dictation",
+                (_, _, "off") => "Press it once to start, again to finish",
+                _ => "Another way: press it to start, again to finish",
+            };
+            g.chips("Keyboard shortcut", about, &combos);
             g.title("Speaking");
             g.group(vec![
-                row("Keyboard shortcut", "Press once to start, again to finish", Right::Value(m.shortcut.clone()), Item::Shortcut),
                 row("Spoken language", &m.language_note, Right::Value(m.language.clone()), Item::Language),
                 row("Mixed speech", "Fill gaps with your other language", Right::Switch(m.mixed), Item::Mixed),
             ]);

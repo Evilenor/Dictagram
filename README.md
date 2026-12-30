@@ -57,11 +57,11 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 
 | Do this | To |
 |---|---|
+| Tap Right Ctrl | talk hands-free, tap again to finish |
 | Hold Right Ctrl | talk, release to paste |
-| Tap Right Ctrl twice | keep listening hands-free |
 | Ctrl + Shift + Space | start and finish |
 
-The talk key and the shortcut can be changed in settings. Accuracy depends on the language, your microphone and the noise around you; names and rare words can come out wrong.
+Make it yours under **Dictation**: pick the key (Right Ctrl, Right Alt, Caps Lock, an F key, Insert, Scroll Lock, Menu or a mouse side button) and how it works (tap or hold, hold only, tap only or double-tap). The keyboard shortcut can be changed or switched off. Accuracy depends on the language, your microphone and the noise around you; names and rare words can come out wrong.
 
 ## Privacy
 
@@ -106,9 +106,13 @@ The speech recognition is Telegram's work: the [TinyASR models](https://huggingf
 
 ## Support
 
-Dictagram is free and open source. A [donation](https://the-evilenor.vercel.app/support) or a ⭐ helps it grow. Bug reports and ideas are welcome in [Issues](https://github.com/Evilenor/Dictagram/issues).
+Dictagram is free and open source. A [donation](https://the-evilenor.vercel.app/support) or a ⭐ helps it grow. Bug reports are welcome in [Issues](https://github.com/Evilenor/Dictagram/issues).
 
 [Website](https://the-evilenor.vercel.app) · [GitHub](https://github.com/Evilenor) · [X](https://x.com/evilenor0) · [Telegram](https://t.me/TheEvilenor)
+
+## Ideas and pull requests
+
+New ideas are very welcome; the key options above came from a tester's note. Open an [issue](https://github.com/Evilenor/Dictagram/issues) to talk something over, or send a pull request: keep it to one change, build with `cargo build --release`, run `cargo test`, and say what you tried. Reports on how well your language is recognised help too.
 
 ## License
 

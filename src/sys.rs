@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::Relaxed};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -43,8 +44,12 @@ pub struct Config {
     /// Languages put away: never picked unless chosen by hand.
     pub archived: String,
     pub formats: String,
-    /// The key held to talk: rctrl, ralt, rshift, caps or off.
+    /// The key combination above also starts and finishes.
+    pub combo: bool,
+    /// The key to talk with: rctrl, ralt, caps, off, or "vk:" and a virtual key number.
     pub talk_key: String,
+    /// What that key does: one of `TALK_MODES`.
+    pub talk_mode: String,
     /// Size of the dictation panel: small, normal or large.
     pub panel: String,
     /// A soft tick when listening starts and ends.
@@ -98,7 +103,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl and Ctrl+Shift+Space.
     pub fn new() -> Config {
-        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
+        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, combo: true, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new() }
     }
 
     pub fn load() -> Config {
@@ -126,6 +131,8 @@ impl Config {
             "archived" => c.archived = v.to_string(),
             "formats" => c.formats = v.to_string(),
                 "talk_key" => c.talk_key = v.to_string(),
+                "combo" => c.combo = v == "true",
+                "talk_mode" if TALK_MODES.contains(&v) => c.talk_mode = v.to_string(),
                 "panel" => c.panel = v.to_string(),
                 "sounds" => c.sounds = v == "true",
                 "no_period" => c.no_period = v == "true",
@@ -135,14 +142,16 @@ impl Config {
                 _ => {}
             }
         }
+        // with no talk key the combination is the only way in
+        c.combo |= c.talk_key == "off";
         c
     }
 
     pub fn save(&self) {
         let c = self;
         let text = format!(
-            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\n",
-            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
+            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\ntalk_mode={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\ncombo={}\n",
+            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir, c.combo
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text);
     }
@@ -457,22 +466,116 @@ pub fn pasted(window: HWND) {
     TOUCHED.store(false, Relaxed);
 }
 
+/// Puts a floating window in front of every other one, without taking the keyboard. Showing it
+/// is not enough: it would come back behind any window that went on top since.
+pub fn raise(hwnd: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe { SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+}
+
+/// What went wrong, in a short file with no dictated words in it.
+pub fn trouble(line: &str) {
+    use std::io::Write;
+    let path = data_dir().join("run.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 64 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = writeln!(file, "{now} {line}");
+    }
+}
+
+/// How often the hooks are put back.
+const HOOK_EVERY: u32 = if cfg!(feature = "uitest") { 2_000 } else { 10_000 };
+
+/// A new hook first, the old one off after: at no moment is the key unwatched.
+unsafe fn renew(hook: &mut windows_sys::Win32::UI::WindowsAndMessaging::HHOOK, kind: i32, proc: unsafe extern "system" fn(i32, usize, isize) -> isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let fresh = unsafe { SetWindowsHookExW(kind, Some(proc), null_mut(), 0) };
+    if fresh.is_null() {
+        return trouble("the keyboard or mouse hook could not be put back");
+    }
+    unsafe { UnhookWindowsHookEx(std::mem::replace(hook, fresh)) };
+    #[cfg(feature = "uitest")]
+    note("hooks.txt", "ok ");
+}
+
+/// Sends the talk key to the window: 1 press, 0 release, 2 used in a shortcut, 3 pressed with
+/// Shift down, 4 keep it open (hands-free), 5 used with the mouse; each with when it happened
+/// (milliseconds since Windows started). 6 is a key taken for the settings, with which one.
+fn post(what: usize, with: u32) {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(TARGET.load(Relaxed) as HWND, ID.load(Relaxed) as u32, what, with as isize) };
+}
+
+/// Right Ctrl let go where no hook hears it (the lock screen, a permission prompt, an
+/// administrator's window): Windows knows the key is up, so the release is sent now.
+fn lost_release() {
+    if TALK.load(Relaxed) == 0xA3 && unsafe { GetAsyncKeyState(0xA3) } >= 0 && HELD.swap(false, Relaxed) {
+        post(0, unsafe { GetTickCount() });
+        trouble("a release of the talk key never arrived");
+    }
+}
+
 /// Both hooks live on a thread of their own, so no key or click ever waits for drawing, and
 /// Windows never drops the talk key for answering late. Clicks elsewhere may move the caret.
 fn watch_input() {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
     std::thread::spawn(|| unsafe {
-        SetWindowsHookExW(WH_KEYBOARD_LL, Some(right_ctrl), null_mut(), 0);
-        SetWindowsHookExW(WH_MOUSE_LL, Some(clicked), null_mut(), 0);
+        // ahead of the recognizer, which fills every core: Windows drops a hook that answers late
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        let mut keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(right_ctrl), null_mut(), 0);
+        let mut mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(clicked), null_mut(), 0);
+        // and it drops one without saying so (a busy or paged-out PC, after sleep), so both are
+        // put back every few seconds
+        SetTimer(null_mut(), 0, HOOK_EVERY, None);
         let mut msg: MSG = std::mem::zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {}
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_TIMER {
+                renew(&mut keys, WH_KEYBOARD_LL, right_ctrl);
+                renew(&mut mouse, WH_MOUSE_LL, clicked);
+                lost_release();
+            }
+        }
     });
 }
 
 unsafe extern "system" fn clicked(code: i32, wp: usize, lp: isize) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    if code >= 0 && matches!(wp as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
-        let click = unsafe { &*(lp as *const MSLLHOOKSTRUCT) };
+    if code < 0 {
+        return unsafe { CallNextHookEx(null_mut(), code, wp, lp) };
+    }
+    let click = unsafe { &*(lp as *const MSLLHOOKSTRUCT) };
+    let message = wp as u32;
+    let button = matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN);
+    if click.dwExtraInfo != crate::field::OWN_CLICK {
+        // the two side buttons can be the talk key
+        if matches!(message, WM_XBUTTONDOWN | WM_XBUTTONUP) {
+            let vk = if click.mouseData >> 16 == 1 { 0x05 } else { 0x06 };
+            let down = message == WM_XBUTTONDOWN;
+            if captured(vk, down) {
+                return 1;
+            }
+            if TALK.load(Relaxed) == vk {
+                if down {
+                    // a button does not repeat: one already down means its release was lost
+                    if HELD.swap(true, Relaxed) {
+                        post(0, click.time);
+                    }
+                    post(if unsafe { GetAsyncKeyState(0x10) } < 0 { 3 } else { 1 }, click.time);
+                } else if HELD.swap(false, Relaxed) {
+                    post(0, click.time);
+                }
+                return 1;
+            }
+        }
+        // Ctrl + click, Ctrl + wheel
+        if (button || message == WM_MOUSEWHEEL) && HELD.load(Relaxed) && in_shortcuts(TALK.load(Relaxed)) {
+            post(5, click.time);
+        }
+    }
+    if button {
         let mut owner = 0u32;
         unsafe { GetWindowThreadProcessId(WindowFromPoint(click.pt), &mut owner) };
         if owner != std::process::id() && click.dwExtraInfo != crate::field::OWN_CLICK {
@@ -482,32 +585,106 @@ unsafe extern "system" fn clicked(code: i32, wp: usize, lp: isize) -> isize {
     unsafe { CallNextHookEx(null_mut(), code, wp, lp) }
 }
 
-/// The key held to talk (a virtual key code); 0 for none.
+/// The key to talk with (a virtual key code); 0 for none.
 static TALK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0xA3);
+/// When the talk key last went down, to tell a repeat from a new press.
+static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The settings window while it waits for a new talk key; 0 otherwise.
+static CAPTURE: AtomicIsize = AtomicIsize::new(0);
+/// A key taken for that: its release is kept too.
+static TAKEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// What the chosen talk key is called; None when holding a key is switched off.
-pub fn talk_label(name: &str) -> Option<&'static str> {
+/// Tap or hold; hold only; each press starts or finishes; hold or tap twice.
+pub const TALK_MODES: [&str; 4] = ["tap-hold", "hold", "tap", "double"];
+
+/// Keys that can be the talk key, none of which types text.
+const TALK_KEYS: [(u32, &str); 32] = [
+    (0xA3, "Right Ctrl"), (0xA5, "Right Alt"), (0x14, "Caps Lock"), (0x05, "Mouse Back"), (0x06, "Mouse Forward"),
+    (0x2D, "Insert"), (0x91, "Scroll Lock"), (0x5D, "Menu key"),
+    (0x70, "F1"), (0x71, "F2"), (0x72, "F3"), (0x73, "F4"), (0x74, "F5"), (0x75, "F6"), (0x76, "F7"), (0x77, "F8"),
+    (0x78, "F9"), (0x79, "F10"), (0x7A, "F11"), (0x7B, "F12"), (0x7C, "F13"), (0x7D, "F14"), (0x7E, "F15"), (0x7F, "F16"),
+    (0x80, "F17"), (0x81, "F18"), (0x82, "F19"), (0x83, "F20"), (0x84, "F21"), (0x85, "F22"), (0x86, "F23"), (0x87, "F24"),
+];
+
+/// The virtual key a saved talk key stands for; 0 for none. An unknown one is Right Ctrl.
+pub fn talk_vk(name: &str) -> u32 {
     match name {
-        "ralt" => Some("Right Alt"),
-        "caps" => Some("Caps Lock"),
-        "off" => None,
-        _ => Some("Right Ctrl"),
+        "rctrl" => 0xA3,
+        "ralt" => 0xA5,
+        "caps" => 0x14,
+        "off" => 0,
+        other => other.strip_prefix("vk:").and_then(|n| n.parse().ok()).filter(|v| TALK_KEYS.iter().any(|k| k.0 == *v)).unwrap_or(0xA3),
+    }
+}
+
+/// How a key is written in the settings file; None for a key that cannot be used.
+pub fn talk_name(vk: u32) -> Option<String> {
+    TALK_KEYS.iter().any(|k| k.0 == vk).then(|| match vk {
+        0xA3 => "rctrl".into(),
+        0xA5 => "ralt".into(),
+        0x14 => "caps".into(),
+        v => format!("vk:{v}"),
+    })
+}
+
+/// What the chosen talk key is called; None when it is switched off.
+pub fn talk_label(name: &str) -> Option<&'static str> {
+    let vk = talk_vk(name);
+    TALK_KEYS.iter().find(|k| k.0 == vk).map(|k| k.1)
+}
+
+/// What to do to start talking, the way it is set up.
+pub fn how_to(key: &str, mode: &str, shortcut: &str) -> String {
+    match talk_label(key) {
+        None => format!("Press {shortcut} and speak"),
+        Some(key) => match mode {
+            "tap-hold" => format!("Tap or hold {key} and speak"),
+            "tap" => format!("Tap {key} and speak"),
+            _ => format!("Hold {key} and speak"),
+        },
     }
 }
 
 pub fn set_talk_key(name: &str) {
-    let key = match name {
-        "ralt" => 0xA5,
-        "caps" => 0x14,
-        "off" => 0,
-        _ => 0xA3,
-    };
-    TALK.store(key, std::sync::atomic::Ordering::Relaxed);
+    let key = talk_vk(name);
+    if TALK.swap(key, Relaxed) != key {
+        HELD.store(false, Relaxed);
+    }
     // as the talk key Caps Lock can no longer be switched off by hand, so it must not stay on
     if key == 0x14 && unsafe { GetKeyState(0x14) } & 1 != 0 {
         self::key(VK_CAPITAL, false);
         self::key(VK_CAPITAL, true);
     }
+}
+
+/// The next key or side button goes to `window`, and to no one else; null to stop waiting.
+pub fn capture_talk_key(window: HWND) {
+    CAPTURE.store(window as isize, Relaxed);
+}
+
+/// True: this key was taken for the settings.
+fn captured(vk: u32, down: bool) -> bool {
+    if !down {
+        return TAKEN.compare_exchange(vk, 0, Relaxed, Relaxed).is_ok();
+    }
+    let window = CAPTURE.load(Relaxed);
+    if window == 0 || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize != window {
+        return false;
+    }
+    CAPTURE.store(0, Relaxed);
+    TAKEN.store(vk, Relaxed);
+    post(6, vk);
+    true
+}
+
+/// Whether Windows has the key down. The tests press keys that no keyboard has.
+fn windows_has_down(vk: u16) -> bool {
+    cfg!(test) || unsafe { GetAsyncKeyState(vk as i32) } < 0
+}
+
+/// Ctrl, Alt and Caps Lock held with something else is a shortcut, not talking.
+fn in_shortcuts(vk: u32) -> bool {
+    matches!(vk, 0xA3 | 0xA5 | 0x14)
 }
 
 /// A soft two-note tick: rising when listening starts, falling when it ends.
@@ -563,8 +740,10 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
         let key = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
         let down = wp as u32 == WM_KEYDOWN || wp as u32 == WM_SYSKEYDOWN;
         if key.flags & LLKHF_INJECTED == 0 {
-            // 1 press, 0 release, 2 used as a normal Ctrl, 3 pressed with Shift down, 4 keep it open (hands-free)
-            let send = |what: usize| unsafe { PostMessageW(TARGET.load(Relaxed) as HWND, ID.load(Relaxed) as u32, what, 0); };
+            if captured(key.vkCode, down) {
+                return 1;
+            }
+            let send = |what: usize| post(what, key.time);
             // a real key (not a modifier, not the Ctrl+Shift+Space shortcut) ends the run of pastes
             let modifier = matches!(key.vkCode, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
             let shortcut = key.vkCode == 0x20 && unsafe { GetAsyncKeyState(0x11) < 0 && GetAsyncKeyState(0x10) < 0 };
@@ -574,15 +753,26 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
             }
             if talk != 0 && key.vkCode == talk {
                 if down {
-                    if !HELD.swap(true, Relaxed) {
+                    // a held key repeats, and Windows already has it down; one that is still up in its
+                    // eyes is a new press, so a release that never arrived is made good first
+                    let was = HELD.swap(true, Relaxed);
+                    // (a key kept from Windows shows no state there, but after a long silence a
+                    // down of it is no repeat)
+                    let gap = key.time.wrapping_sub(LAST.swap(key.time, Relaxed));
+                    let lost = was && if talk == 0xA3 { !windows_has_down(0xA3) } else { gap > 2500 };
+                    if lost {
+                        send(0);
+                    }
+                    if !was || lost {
                         let shift = unsafe { GetAsyncKeyState(0x10) } < 0;
                         send(if shift { 3 } else { 1 });
                     }
                 } else if HELD.swap(false, Relaxed) {
                     send(0);
                 }
-                // Alt would open the app's menu and Caps Lock would change case: neither gets through
-                if matches!(talk, 0xA5 | 0x14) {
+                // only Right Ctrl goes on to other programs: Alt would open a menu, Caps Lock
+                // change case, and an F key or Insert do its own job there
+                if talk != 0xA3 {
                     return 1;
                 }
             } else if HELD.load(Relaxed) && !(talk == 0xA5 && key.vkCode == 0xA2) {
@@ -595,7 +785,7 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                     0xA0 | 0xA1 if down => send(4),
                     // Win by itself is not a Ctrl shortcut
                     0x5B | 0x5C => {}
-                    _ if down => send(2),
+                    _ if down && in_shortcuts(talk) => send(2),
                     _ => {}
                 }
             }
@@ -700,7 +890,11 @@ mod tests {
 
     /// Feeds one key to the hook: what it told the app, and whether the key was kept from other programs.
     fn press(vk: u32, down: bool) -> (Vec<usize>, bool) {
-        let key = KBDLLHOOKSTRUCT { vkCode: vk, scanCode: 0, flags: 0, time: 0, dwExtraInfo: 0 };
+        press_at(vk, down, 0)
+    }
+
+    fn press_at(vk: u32, down: bool, time: u32) -> (Vec<usize>, bool) {
+        let key = KBDLLHOOKSTRUCT { vkCode: vk, scanCode: 0, flags: 0, time, dwExtraInfo: 0 };
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE) };
         let what = if down { WM_KEYDOWN } else { WM_KEYUP };
@@ -713,11 +907,23 @@ mod tests {
     }
 
     #[test]
+    fn talk_key_names() {
+        assert_eq!(talk_label("rctrl"), Some("Right Ctrl"));
+        assert_eq!(talk_label("off"), None);
+        assert_eq!(talk_name(0x77).as_deref(), Some("vk:119"));
+        assert_eq!(talk_label("vk:119"), Some("F8"));
+        assert_eq!(talk_vk("vk:65"), 0xA3); // a letter can never be it
+        assert_eq!(talk_name(0x41), None);
+        assert_eq!(how_to("rctrl", "tap-hold", "X"), "Tap or hold Right Ctrl and speak");
+        assert_eq!(how_to("off", "tap", "X"), "Press X and speak");
+    }
+
+    #[test]
     fn talk_key_choices() {
         // no window: what the hook posts lands in this thread's own queue
         ID.store(WM_APP as i32, Relaxed);
         TARGET.store(0, Relaxed);
-        for (vk, swallowed) in [(0xA3, false), (0xA5, true), (0x14, true)] {
+        for (vk, swallowed) in [(0xA3, false), (0xA5, true), (0x14, true), (0x77, true), (0x2D, true)] {
             TALK.store(vk, Relaxed);
             assert_eq!(press(vk, true), (vec![1], swallowed));
             assert_eq!(press(vk, true), (vec![], swallowed)); // the key repeating
@@ -741,6 +947,16 @@ mod tests {
         assert_eq!(press(0x5B, true), (vec![], false));
         assert_eq!(press(0x5B, false), (vec![], false));
         press(0xA3, false);
+        // an F key is part of no shortcut: typing while it is held changes nothing
+        TALK.store(0x77, Relaxed);
+        press(0x77, true);
+        assert_eq!(press(0x41, true), (vec![], false));
+        press(0x77, false);
+        // a repeat is not a new press; after a release that never arrived, the next one still works
+        assert_eq!(press_at(0x77, true, 10_000), (vec![1], true));
+        assert_eq!(press_at(0x77, true, 10_030), (vec![], true));
+        assert_eq!(press_at(0x77, true, 40_000), (vec![0, 1], true));
+        press_at(0x77, false, 40_100);
         // switched off: the key is nobody's business
         TALK.store(0, Relaxed);
         assert_eq!(press(0xA3, true), (vec![], false));

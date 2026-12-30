@@ -26,11 +26,13 @@
 
 ## İstifadə
 
-Danışmaq üçün Right Ctrl-u saxlayın; əlsiz rejim üçün iki dəfə toxunun; başlamaq və bitirmək üçün Ctrl+Shift+Space.
+Əlsiz rejim üçün Right Ctrl-a bir dəfə toxunun (bitirmək üçün yenə); danışmaq üçün basıb saxlayın və buraxın; başlamaq və bitirmək üçün Ctrl+Shift+Space. Düyməni və iş rejimini parametrlərdə dəyişə bilərsiniz.
 
 ## Dəstək
 
 [Dəstək](https://the-evilenor.vercel.app/support) · [Website](https://the-evilenor.vercel.app) · [X](https://x.com/evilenor0) · [Telegram](https://t.me/TheEvilenor)
+
+Yeni ideyalar xoş qarşılanır: [Issue açın](https://github.com/Evilenor/Dictagram/issues) və ya pull request göndərin.
 
 Müstəqil layihədir, Telegram ilə bağlı deyil. Nitqin tanınması Telegram-ın işidir.
 

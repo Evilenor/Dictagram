@@ -26,11 +26,13 @@
 
 ## 使用方法
 
-按住右 Ctrl 说话；连按两次进入免提模式；Ctrl+Shift+Space 开始和结束。
+按一下右 Ctrl 进入免提模式（再按一下结束）；按住说话，松开即可；Ctrl+Shift+Space 开始和结束。按键和触发方式可在设置中更改。
 
 ## 支持项目
 
 [支持项目](https://the-evilenor.vercel.app/support) · [Website](https://the-evilenor.vercel.app) · [X](https://x.com/evilenor0) · [Telegram](https://t.me/TheEvilenor)
+
+欢迎提出新想法：请[提交 Issue](https://github.com/Evilenor/Dictagram/issues) 或发送 pull request。
 
 本项目为独立项目，与 Telegram 无隶属关系。语音识别技术是 Telegram 的成果。
 

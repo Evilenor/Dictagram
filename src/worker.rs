@@ -130,15 +130,21 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                     }
                 }
                 Cmd::Stop(id) => {
+                    // a late one, for an earlier dictation, must not end the one running now
+                    let now = id == current;
                     if CANCELLED.load(SeqCst) == id {
-                        dictation = None;
+                        if now {
+                            dictation = None;
+                        }
                         return Ok(());
                     }
                     let mut text = String::new();
-                    if let (Some(d), Some(e)) = (dictation.take(), engine.as_mut()) {
-                        let (lang, words) = d.finish(e)?;
-                        last = lang;
-                        text = join(&words);
+                    if now {
+                        if let (Some(d), Some(e)) = (dictation.take(), engine.as_mut()) {
+                            let (lang, words) = d.finish(e)?;
+                            last = lang;
+                            text = join(&words);
+                        }
                     }
                     shared.lock().unwrap().results.push((id, text));
                 }

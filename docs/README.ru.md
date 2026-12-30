@@ -26,11 +26,13 @@
 
 ## Использование
 
-Удерживайте правый Ctrl, чтобы говорить; двойное нажатие включает режим без рук; Ctrl+Shift+Space начинает и завершает.
+Одно нажатие правого Ctrl включает режим без рук (ещё одно завершает); удерживайте, чтобы говорить, и отпустите; Ctrl+Shift+Space начинает и завершает. Клавишу и режим можно изменить в настройках.
 
 ## Поддержать
 
 [Поддержать](https://the-evilenor.vercel.app/support) · [Website](https://the-evilenor.vercel.app) · [X](https://x.com/evilenor0) · [Telegram](https://t.me/TheEvilenor)
+
+Мы рады новым идеям: [создайте Issue](https://github.com/Evilenor/Dictagram/issues) или пришлите pull request.
 
 Независимый проект, не связан с Telegram. Распознавание речи — работа Telegram.
 

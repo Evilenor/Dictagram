@@ -67,6 +67,8 @@ const WM_ENGINE: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_SHOW: u32 = WM_APP + 3;
 const WM_CTRL: u32 = WM_APP + 4;
+/// A press shorter than this is a tap, not a hold.
+const TAP_MS: u32 = 350;
 const WM_FIELD: u32 = WM_APP + 5;
 /// The timer that brings back news that found the window busy.
 const RETRY: usize = 90;
@@ -160,8 +162,12 @@ struct App {
     copied: Option<Instant>,
 
     // the talk key
-    /// Right Ctrl held since (hold to talk).
-    down: Option<Instant>,
+    /// The talk key is down since (Windows' milliseconds): its release says what was meant.
+    down: Option<u32>,
+    /// Pressed while hands-free: its release finishes, unless it turns out to be a shortcut.
+    stopping: bool,
+    /// The mouse was used with the key down.
+    spoiled: bool,
     /// One short tap happened, waiting for the second.
     tap: bool,
     /// Hands-free: stays open until the next press.
@@ -190,6 +196,8 @@ struct App {
     /// The Languages page's last reading of the disk.
     listed: std::cell::RefCell<Option<(Instant, page::Listing)>>,
     capturing: bool,
+    /// "Other key" is waiting for one.
+    capturing_talk: bool,
     page_hits: Vec<(Area, Item)>,
     page_hover: Option<Item>,
     /// A switch on its way to the other side.
@@ -201,6 +209,8 @@ struct App {
     history: Vec<history::Entry>,
     /// When something was last heard, and how long the text was then (for stop after silence).
     heard_at: (Instant, usize),
+    /// When the panel was last put back in front.
+    raised: Instant,
 }
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
@@ -265,7 +275,7 @@ impl App {
         worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
         unsafe {
             UnregisterHotKey(self.main, TOGGLE);
-            if RegisterHotKey(self.main, TOGGLE, self.cfg.mods | MOD_NOREPEAT, self.cfg.vk) == 0 {
+            if self.cfg.combo && RegisterHotKey(self.main, TOGGLE, self.cfg.mods | MOD_NOREPEAT, self.cfg.vk) == 0 {
                 self.status = format!("{} is used by another app. Pick another shortcut.", self.cfg.shortcut_name());
             }
         }
@@ -311,7 +321,7 @@ impl App {
             Err(e) => self.message = e,
         }
         (self.visible, self.finishing, self.since, self.spoken) = (true, false, Instant::now(), Duration::ZERO);
-        (self.latched, self.tap, self.down) = (true, false, None);
+        (self.latched, self.tap, self.down, self.stopping, self.spoiled) = (true, false, None, false, false);
         (self.pill, self.copied) = (Default::default(), None);
         self.heard.clear();
         jobs::DICTATING.store(true, Ordering::SeqCst);
@@ -342,6 +352,8 @@ impl App {
             self.paint();
             ShowWindow(self.main, SW_SHOWNOACTIVATE);
         }
+        sys::raise(self.main);
+        self.raised = Instant::now();
     }
 
     /// The picture behind the panel, for the glass.
@@ -356,6 +368,11 @@ impl App {
     /// Another window came forward while the panel is open: the glass has to show that one.
     fn follow(&mut self) {
         let front = unsafe { GetForegroundWindow() };
+        // it stays in front of everything, also of windows that put themselves there after it
+        if !self.menu_open && (front != self.back_of || self.raised.elapsed() >= Duration::from_millis(400)) {
+            self.raised = Instant::now();
+            sys::raise(self.main);
+        }
         if front != self.back_of {
             self.back_of = front;
             self.regrab = Some(Instant::now() + Duration::from_millis(350));
@@ -373,41 +390,58 @@ impl App {
         }
     }
 
-    /// Hold Right Ctrl to talk; tap twice (or with Shift) for hands-free.
-    fn ctrl(&mut self, what: usize) {
+    /// The talk key. What a tap and a hold do is the person's choice (`cfg.talk_mode`); `at` is
+    /// when it happened, so that a slow start never turns a hold into a tap.
+    fn ctrl(&mut self, what: usize, at: u32) {
+        let at = if at == 0 { unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() } } else { at };
         match what {
             0 => {
-                if let Some(t) = self.down.take() {
-                    if t.elapsed() >= Duration::from_millis(350) {
-                        self.finish();
-                    } else {
+                if std::mem::take(&mut self.stopping) {
+                    return self.finish();
+                }
+                let Some(since) = self.down.take() else { return };
+                let brief = at.wrapping_sub(since) < TAP_MS;
+                let mode = self.cfg.talk_mode.clone();
+                // Ctrl + click or Ctrl + wheel: nothing was meant to be said
+                if std::mem::take(&mut self.spoiled) && (brief || mode == "tap") && self.shared.lock().unwrap().words.is_empty() {
+                    return self.cancel();
+                }
+                match mode.as_str() {
+                    "tap" => self.latched = true,
+                    "hold" if brief => self.cancel(),
+                    "double" if brief => {
                         self.tap = true;
                         unsafe { SetTimer(self.main, 3, 400, None) };
                     }
+                    "tap-hold" if brief => self.latched = true,
+                    _ => self.finish(),
                 }
             }
             2 => {
+                self.stopping = false;
                 if self.down.take().is_some() {
                     self.cancel();
                 }
             }
             // while holding: Shift or Print Screen; repeats find nothing left to do
             4 => {
+                self.stopping = false;
                 if self.down.take().is_some() {
                     self.latched = true;
                 }
             }
+            5 => (self.stopping, self.spoiled) = (false, true),
             _ if !self.visible || self.finishing => {
                 self.start();
                 if what == 1 {
-                    (self.latched, self.down) = (false, Some(Instant::now()));
+                    (self.latched, self.down) = (false, Some(at));
                 }
             }
             _ if self.tap => {
                 (self.tap, self.latched) = (false, true);
                 unsafe { KillTimer(self.main, 3) };
             }
-            _ if self.latched => self.finish(),
+            _ if self.latched => self.stopping = true,
             _ => {}
         }
     }
@@ -425,7 +459,7 @@ impl App {
         let sounds = self.cfg.sounds && self.mic.is_some();
         let (mic, tx, id) = (self.mic.take(), self.tx.clone(), self.utterance);
         // off the UI thread: the microphone hears the last syllable before it closes
-        std::thread::spawn(move || { let _tail = TAIL.lock(); drop(mic); if sounds { sys::tick(false); } let _ = tx.send(Cmd::Stop(id)); });
+        std::thread::spawn(move || { let tail = TAIL.lock(); drop(mic); let _ = tx.send(Cmd::Stop(id)); drop(tail); if sounds { sys::tick(false); } });
         self.paint();
     }
 
@@ -464,7 +498,7 @@ impl App {
     fn hide(&mut self) {
         release(self.mic.take());
         (self.visible, self.finishing) = (false, false);
-        (self.down, self.tap, self.back) = (None, false, None);
+        (self.down, self.tap, self.stopping, self.back) = (None, false, false, None);
         self.close_menu();
         jobs::DICTATING.store(false, Ordering::SeqCst);
         unsafe {
@@ -568,6 +602,7 @@ impl App {
         canvas::present(self.main, &pix, self.centre - w / 2, self.bottom - h, 255);
         unsafe {
             ShowWindow(self.main, SW_SHOWNOACTIVATE);
+            sys::raise(self.main);
             SetTimer(self.main, 4, 2600, None);
         }
     }
@@ -719,6 +754,7 @@ impl App {
         }
         // the popup repaints from its own timer; painting here as well only held back clicks
         if page_news {
+            self.check_edit();
             self.refresh();
         }
     }
@@ -895,10 +931,13 @@ impl App {
                 Some((_, true)) => update::install(update_news(self.main as isize)),
                 _ => update::check(true, update_news(self.main as isize)),
             },
-            4 => unsafe {
-                Shell_NotifyIconW(NIM_DELETE, &tray_data(self.main));
-                PostQuitMessage(0);
-            },
+            4 => {
+                self.keep_edits();
+                unsafe {
+                    Shell_NotifyIconW(NIM_DELETE, &tray_data(self.main));
+                    PostQuitMessage(0);
+                }
+            }
             5 => {
                 (self.tab, self.scroll) = (Tab::Languages, 0.0);
                 self.leave();
@@ -1286,7 +1325,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             None
         }),
         WM_CTRL => with(|a| {
-            a.ctrl(wp);
+            if wp == 6 {
+                a.talk_captured(lp as u32);
+            } else {
+                a.ctrl(wp, lp as u32);
+            }
             None
         }),
         WM_FIELD | WM_ENGINE => {
@@ -1353,10 +1396,19 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }),
         // another program asks us to quit: the installer, before it replaces the file
         WM_CLOSE => {
+            with(|a| {
+                a.keep_edits();
+                None
+            });
             unsafe { PostQuitMessage(0) };
             return 0;
         }
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT, // never steal the focus from where you type
+        // Windows is shutting down or signing out
+        WM_ENDSESSION if wp != 0 => with(|a| {
+            a.keep_edits();
+            None
+        }),
         _ if msg != 0 && msg == TASKBAR.load(Ordering::Relaxed) => {
             add_tray(hwnd);
             None
@@ -1449,10 +1501,10 @@ fn main() {
             main, page, popup, painter: Painter::new(), cfg: Config::load(), shared, tx, files, staged: Vec::new(), status: String::new(),
             mic: None, visible: false, finishing: false, utterance: 0, pending: HashMap::new(), target: null_mut(), since: now, spoken: Duration::ZERO,
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
-            heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false,
+            heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
-            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
-            onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0),
+            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, capturing_talk: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
+            onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();
         // the installer works silently, so say that it did

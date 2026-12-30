@@ -104,7 +104,7 @@ pub fn render(dir: &Path) {
     let mut model = settings::Model {
         onboard: None,
         tab: Tab::Dictation, job: None, queue: Vec::new(), staged: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
-        shortcut: "Ctrl + Shift + Space".into(), talk: "rctrl".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
+        shortcut: "Ctrl + Shift + Space".into(), combo: true, capturing_combo: false, talk: "rctrl".into(), talk_mode: "tap-hold".into(), capturing_talk: false, panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
             lang("ar", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }, false, true), lang("de", State::Missing, false, false), lang("zh", State::Missing, false, false),
@@ -127,6 +127,10 @@ pub fn render(dir: &Path) {
     model.hover = None;
     page("settings.png", &model, &mut p, 0.0);
     let _ = settings::draw(&mut p, &model, 885, 2500, 1.5, 0.0, false).0.save_png(dir.join("dictation_tall.png"));
+    // both rows waiting for keys: their notes are the longest
+    (model.capturing_talk, model.capturing_combo) = (true, true);
+    let _ = settings::draw(&mut p, &model, 885, 1150, 1.5, 0.0, false).0.save_png(dir.join("dictation_keys.png"));
+    (model.capturing_talk, model.capturing_combo) = (false, false);
     model.tab = Tab::Languages;
     *settings::OPEN.lock().unwrap() = "fa";
     page("languages.png", &model, &mut p, 0.0);

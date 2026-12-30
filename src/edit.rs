@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Posted to the owner: wparam says what was asked, lparam which box asked.
@@ -88,6 +88,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_KEYDOWN => match wp as u16 {
                 VK_RETURN => { ask(CLOSE); return 0 }
                 VK_ESCAPE => { ask(DROP); return 0 }
+                VK_TAB if GetKeyState(VK_SHIFT as i32) < 0 => { ask(BACK); return 0 }
                 VK_TAB | VK_DOWN => { ask(NEXT); return 0 }
                 VK_UP => { ask(BACK); return 0 }
                 0x41 if GetKeyState(VK_CONTROL as i32) < 0 => { SendMessageW(hwnd, 0x00B1, 0, -1); return 0 }
@@ -105,6 +106,11 @@ thread_local!(static OPEN: std::cell::RefCell<Option<Field>> = const { std::cell
 
 pub fn put(f: Field) {
     OPEN.with(|o| *o.borrow_mut() = Some(f));
+}
+
+/// The file whose line is open.
+pub fn file() -> Option<std::path::PathBuf> {
+    OPEN.with(|o| o.borrow().as_ref().map(|f| f.of.clone()))
 }
 
 pub fn take() -> Option<Field> {

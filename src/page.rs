@@ -166,8 +166,12 @@ impl App {
                 codes.into_iter().map(|c| (c, self.cfg.file_langs.split(',').any(|o| o == c))).collect()
             },
             formats: self.cfg.formats.clone(),
-            shortcut: if self.capturing { "Press keys\u{2026}".into() } else { self.cfg.shortcut_name() },
+            shortcut: self.cfg.shortcut_name(),
+            combo: self.cfg.combo,
+            capturing_combo: self.capturing,
             talk: self.cfg.talk_key.clone(),
+            talk_mode: self.cfg.talk_mode.clone(),
+            capturing_talk: self.capturing_talk,
             panel: self.cfg.panel.clone(),
             sounds: self.cfg.sounds,
             no_period: self.cfg.no_period,
@@ -314,6 +318,10 @@ impl App {
             self.capturing = false;
             self.register();
         }
+        if self.capturing_talk && item != Item::TalkCapture {
+            self.capturing_talk = false;
+            sys::capture_talk_key(null_mut());
+        }
         match item {
             Item::Win(n) => unsafe {
                 if n == 2 {
@@ -322,6 +330,10 @@ impl App {
                     ShowWindow(self.page, if n == 0 { 6 } else if IsZoomed(self.page) != 0 { 9 } else { 3 });
                 }
             },
+            Item::ShortcutUse(on) => {
+                self.cfg.combo = on;
+                self.register();
+            }
             Item::Shortcut => {
                 self.capturing = true;
                 unsafe { UnregisterHotKey(self.main, TOGGLE) };
@@ -347,7 +359,18 @@ impl App {
             Item::TalkKey(name) => {
                 self.cfg.talk_key = name.into();
                 sys::set_talk_key(name);
+                // something must still start a dictation
+                if name == "off" && !self.cfg.combo {
+                    self.cfg.combo = true;
+                    self.register();
+                }
             }
+            Item::TalkCapture => {
+                self.capturing_talk = true;
+                sys::capture_talk_key(self.page);
+                self.refresh();
+            }
+            Item::TalkMode(mode) => self.cfg.talk_mode = mode.into(),
             Item::PanelSize(name) => self.cfg.panel = name.into(),
             Item::KeepReady(seconds) => {
                 self.cfg.keep_ready = seconds;
@@ -585,10 +608,7 @@ impl App {
             crate::news(hwnd);
         };
         let pack = download::PACKS[i];
-        let how = match sys::talk_label(&self.cfg.talk_key) {
-            Some(key) => format!("Hold {key} and speak."),
-            None => format!("Press {} and speak.", self.cfg.shortcut_name()),
-        };
+        let how = format!("{}.", sys::how_to(&self.cfg.talk_key, &self.cfg.talk_mode, &self.cfg.shortcut_name()));
         downloads::start(&self.board, pack, post, move |result| {
             let what = pack.0.trim_end_matches(".tzf").split('-').map(language_name).collect::<Vec<_>>().join(" + ");
             match result {
@@ -615,11 +635,29 @@ impl App {
             if mods == 0 && !(VK_F1..=VK_F24).contains(&vk) {
                 return;
             }
-            (self.cfg.mods, self.cfg.vk) = (mods, vk as u32);
+            (self.cfg.mods, self.cfg.vk, self.cfg.combo) = (mods, vk as u32, true);
             self.cfg.save();
         }
         self.capturing = false;
         self.register();
+        self.refresh();
+    }
+
+    /// The key pressed while "Other key" was waiting for one.
+    pub fn talk_captured(&mut self, vk: u32) {
+        if !std::mem::take(&mut self.capturing_talk) {
+            return;
+        }
+        if vk != VK_ESCAPE as u32 {
+            match sys::talk_name(vk) {
+                Some(name) => {
+                    self.cfg.talk_key = name;
+                    self.cfg.save();
+                    sys::set_talk_key(&self.cfg.talk_key);
+                }
+                None => self.status = "That key types text or belongs to Windows. Use an F key, Insert, Scroll Lock, Menu or a mouse side button.".into(),
+            }
+        }
         self.refresh();
     }
 }
@@ -691,6 +729,10 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             None
         }),
         0x0006 => with(|a| {
+            if std::mem::take(&mut a.capturing_talk) {
+                sys::capture_talk_key(null_mut());
+                a.refresh();
+            }
             // left for another app while waiting for a shortcut: keep the old one working
             if a.capturing {
                 a.capturing = false;
@@ -699,7 +741,13 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             }
             None
         }),
+        // the edit box floats over its row, so it cannot stay when the window moves or changes size
+        0x0003 => with(|a| {
+            a.end_edit(edit::KEEP);
+            None
+        }),
         0x0005 => with(|a| {
+            a.end_edit(edit::KEEP);
             a.refresh();
             None
         }),
@@ -801,6 +849,8 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                     a.capturing = false;
                     a.register();
                 }
+                a.capturing_talk = false;
+                sys::capture_talk_key(null_mut());
                 a.query.clear();
                 None
             })
@@ -851,6 +901,24 @@ impl App {
         let mut field = edit::open(self.page, i, &text, area, s, dictagram::subs::rtl(&text));
         field.of = of;
         edit::put(field);
+    }
+
+    /// Nothing typed is lost when the program goes: the open line is kept, and lines not yet
+    /// saved are written beside the files as a new version.
+    pub fn keep_edits(&mut self) {
+        self.end_edit(edit::KEEP);
+        if let Some(j) = self.shared.lock().unwrap().job.as_mut().filter(|j| j.dirty == 1) {
+            let _ = j.save(true);
+        }
+    }
+
+    /// The box goes with its line: another file has taken the page over.
+    pub fn check_edit(&mut self) {
+        let Some(of) = edit::file() else { return };
+        let there = self.shared.lock().unwrap().job.as_ref().is_some_and(|j| j.path == of && !j.cues.is_empty());
+        if !there {
+            self.end_edit(edit::DROP);
+        }
     }
 
     fn end_edit(&mut self, what: usize) {

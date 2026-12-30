@@ -130,7 +130,7 @@ impl Page<'_> {
         let (k, up) = arrive(t, 0.3);
         self.line_of("Speak, and your words are typed for you.", 248.0 + up, 14.5, fade(DIM, k), false);
         let points = [
-            (Icon::Mic, "Hold one key and talk, in any app"),
+            (Icon::Mic, "Tap or hold one key and talk, in any app"),
             (Icon::Power, "Everything stays on this PC, even offline"),
             (Icon::Globe, "Your languages, matched to your keyboard"),
         ];
@@ -256,6 +256,7 @@ impl Page<'_> {
         let w = self.pix.width() as f32;
         let key = crate::sys::talk_label(&m.talk);
         let name = key.map_or(m.shortcut.clone(), |k| k.to_string());
+        let tapping = m.talk_mode == "tap";
         let (k, up) = arrive(t, 0.0);
         self.line_of("You are ready", 54.0 + up, 26.0, fade(WHITE, k), true);
         self.line_of("This is all there is to it", 92.0 + up, 13.5, fade(DIM, k), false);
@@ -289,9 +290,23 @@ impl Page<'_> {
             fill(&mut self.pix, cap, 16.0 * s, [52, 54, 64, 255]);
         }
         self.text(&name, cap[0], cap[1] + 18.0 * s, cap[2], 16.0, WHITE, true, Some(Align::Center));
-        self.line_of(if held { "Holding: speak" } else if landed { "Let go: the words are typed" } else { "Hold the key" }, 336.0, 13.0, if landed { GREEN } else { LINK }, true);
+        let say = match (held, landed) {
+            (true, _) if tapping => "Listening: speak",
+            (true, _) => "Holding: speak",
+            (_, true) if tapping => "Tap again: the words are typed",
+            (_, true) => "Let go: the words are typed",
+            _ if tapping => "Tap the key",
+            _ => "Hold the key",
+        };
+        self.line_of(say, 336.0, 13.0, if landed { GREEN } else { LINK }, true);
         let tips = [
-            (Icon::Swap, format!("Tap {name} twice to talk hands-free")),
+            (Icon::Swap, match (key, m.talk_mode.as_str()) {
+                (None, _) => "Press it once to start, and again to finish".to_string(),
+                (_, "double") => format!("Tap {name} twice to talk hands-free"),
+                (_, "tap") => format!("Tap {name} again to finish"),
+                (_, "hold") => format!("{name} listens only while you hold it"),
+                _ => format!("Or tap {name} once to talk hands-free"),
+            }),
             (Icon::Box, "Drop audio or video on Transcribe for subtitles".to_string()),
             (Icon::Reset, "Models and settings are one click away, any time".to_string()),
         ];

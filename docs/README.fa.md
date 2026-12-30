@@ -28,11 +28,13 @@
 
 ## استفاده
 
-نگه‌داشتن `Right Ctrl` برای صحبت؛ دو بار زدن برای حالت هندزفری؛ `Ctrl+Shift+Space` برای شروع و پایان.
+یک بار زدن `Right Ctrl` برای حالت هندزفری (و دوباره برای پایان)؛ نگه‌داشتن برای صحبت و رها کردن برای چسباندن؛ `Ctrl+Shift+Space` برای شروع و پایان. کلید و شیوه‌ی کارش در تنظیمات قابل تغییر است.
 
 ## حمایت مالی
 
 [حمایت مالی](https://the-evilenor.vercel.app/support) · [Website](https://the-evilenor.vercel.app) · [X](https://x.com/evilenor0) · [Telegram](https://t.me/TheEvilenor)
+
+از ایده‌های جدید استقبال می‌کنیم: یک [Issue باز کنید](https://github.com/Evilenor/Dictagram/issues) یا Pull Request بفرستید تا پروژه رشد کند.
 
 پروژه‌ای مستقل است و وابسته به تلگرام نیست. تشخیص گفتار حاصل کار تلگرام است.
 

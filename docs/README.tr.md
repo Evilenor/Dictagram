@@ -26,11 +26,13 @@
 
 ## Kullanım
 
-Konuşmak için Right Ctrl’ü basılı tutun; eller serbest için iki kez dokunun; başlatıp bitirmek için Ctrl+Shift+Space.
+Eller serbest için Right Ctrl’e bir kez dokunun (bitirmek için tekrar); konuşmak için basılı tutup bırakın; başlatıp bitirmek için Ctrl+Shift+Space. Tuşu ve çalışma şeklini ayarlardan değiştirebilirsiniz.
 
 ## Destek
 
 [Destek](https://the-evilenor.vercel.app/support) · [Website](https://the-evilenor.vercel.app) · [X](https://x.com/evilenor0) · [Telegram](https://t.me/TheEvilenor)
+
+Yeni fikirlere açığız: bir [Issue açın](https://github.com/Evilenor/Dictagram/issues) ya da pull request gönderin.
 
 Bağımsız bir projedir, Telegram ile bağlantılı değildir. Konuşma tanıma Telegram’ın çalışmasıdır.
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Media::Audio::*;
 
@@ -48,7 +48,18 @@ impl Drop for Mic {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            // some drivers hang while closing (a headset gone, after sleep): whoever waits for
+            // this must not hang with them
+            let until = Instant::now() + Duration::from_millis(1500);
+            while !t.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            } else {
+                self.paused.store(true, Ordering::SeqCst); // what it still holds is not sent later
+                crate::sys::trouble("the microphone did not close within 1.5 seconds");
+            }
         }
         LEVEL.store(0, Ordering::Relaxed);
     }
@@ -143,7 +154,13 @@ pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
         }
         waveInClose(wave);
     });
-    ready_rx.recv().map_err(|_| "Microphone thread stopped".to_string())??;
+    ready_rx.recv_timeout(Duration::from_secs(4)).map_err(|_| {
+        // it may still open later: then it closes again at once, and sends nothing
+        paused.store(true, Ordering::SeqCst);
+        stop.store(true, Ordering::SeqCst);
+        crate::sys::trouble("the microphone did not open within 4 seconds");
+        "The microphone is not answering. Try again, or pick another one in Settings.".to_string()
+    })??;
     Ok(Mic { stop, paused, thread: Some(thread), started, health, _awake: Default::default() })
 }
 
