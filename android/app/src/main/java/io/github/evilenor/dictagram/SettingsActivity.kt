@@ -68,7 +68,12 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(32)) }
+        page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, dp(32))
+            // takes the first focus, so the page opens at the top and no keyboard pops up
+            isFocusableInTouchMode = true
+        }
         page.addView(PanelView(this, null) {})
         val blue = 0xFF419CFF.toInt()
         val grey = 0xFF8E9198.toInt()
@@ -127,10 +132,12 @@ class SettingsActivity : Activity() {
             setBackgroundColor(0xFF0C0C0F.toInt())
             addView(page)
         })
-        if (intent.getBooleanExtra("try", false)) {
-            field.requestFocus()
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-        }
+        val trying = intent.getBooleanExtra("try", false)
+        if (trying) field.requestFocus()
+        window.setSoftInputMode(
+            if (trying) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        )
         Updater.schedule(this)
         if (saved == null && Updater.auto(this)) {
             val app = applicationContext

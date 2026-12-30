@@ -10,10 +10,7 @@ for _ in $(seq 30); do adb shell ime enable $P/.DictagramIme && break; sleep 2; 
 adb shell ime set $P/.DictagramIme
 adb shell am start -W -n $P/.SettingsActivity
 sleep 10
-# hide the keyboard and go to the top: the dictation panel drawn by the Rust code is there
-adb shell input keyevent KEYCODE_BACK
-sleep 2
-for _ in 1 2 3; do adb shell input swipe 160 150 160 600 100; sleep 1; done
+# the page opens at the top: the dictation panel drawn by the Rust code is there
 adb exec-out screencap -p > shots/settings.png
 for _ in $(seq 8); do adb shell input swipe 160 550 160 80 100; sleep 1; done
 adb exec-out screencap -p > shots/updates.png
@@ -22,5 +19,6 @@ adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
 adb exec-out screencap -p > shots/keyboard.png
 adb logcat -d > shots/logcat.txt
-if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError" shots/logcat.txt; then exit 1; fi
+# SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
+if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat.txt; then exit 1; fi
 adb shell "pidof $P || ps | grep $P"

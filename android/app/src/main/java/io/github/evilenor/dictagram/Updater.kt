@@ -69,7 +69,7 @@ object Updater {
         status = found?.let { "Version ${it.version} is available" } ?: "You have the newest version"
         found
     } catch (e: Exception) {
-        Log.w("Dictagram", "update check", e)
+        Log.w("Dictagram", "update check: $e", e)
         status = "Could not check for updates"
         null
     }
@@ -103,7 +103,7 @@ object Updater {
                 }
             }
         } catch (e: Exception) {
-            Log.w("Dictagram", "update", e)
+            Log.w("Dictagram", "update: $e", e)
             status = "Update failed: ${e.message}"
         } finally {
             busy.set(false)

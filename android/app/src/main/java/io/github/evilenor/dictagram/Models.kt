@@ -55,7 +55,7 @@ object Models {
                 fetch(dir, pack) { progress[pack.name] = it }
                 progress.remove(pack.name)
             } catch (e: Exception) {
-                Log.w("Dictagram", "download ${pack.name}", e)
+                Log.w("Dictagram", "download ${pack.name}: $e", e)
                 progress[pack.name] = -1
             }
         }.start()

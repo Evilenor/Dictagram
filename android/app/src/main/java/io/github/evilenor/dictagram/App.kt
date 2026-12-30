@@ -1,0 +1,38 @@
+package io.github.evilenor.dictagram
+
+import android.app.Application
+import android.os.Build
+import android.util.Log
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+
+/**
+ * GitHub's certificates end at "ISRG Root X1" (Let's Encrypt), which Android before 7.1 does not
+ * carry: there it travels with the app, next to the system's own roots. Without it neither the
+ * language models nor updates can be downloaded on those phones.
+ */
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= 25) return
+        try {
+            val system = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
+            val roots = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null) }
+            // the system's roots only, not ones the user or another app added
+            for (alias in system.aliases()) {
+                if (alias.startsWith("system:")) roots.setCertificateEntry(alias, system.getCertificate(alias))
+            }
+            resources.openRawResource(R.raw.isrg_root_x1).use {
+                roots.setCertificateEntry("isrg-x1", CertificateFactory.getInstance("X.509").generateCertificate(it))
+            }
+            val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(roots) }
+            val tls = SSLContext.getInstance("TLS").apply { init(null, trust.trustManagers, null) }
+            HttpsURLConnection.setDefaultSSLSocketFactory(tls.socketFactory)
+        } catch (e: Exception) {
+            Log.w("Dictagram", "extra root certificate: $e", e)
+        }
+    }
+}
