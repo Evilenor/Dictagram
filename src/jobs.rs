@@ -112,6 +112,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 (e.mixed, e.only) = (r.mixed, if r.only.is_empty() { crate::sys::languages() } else { r.only.clone() });
                 let _awake = crate::sys::Awake::default();
                 (e.phrases, e.rules) = crate::sys::phrases();
+                e.set_paragraphs(crate::sys::Config::load().paragraphs);
                 let (_, words) = transcribe_file(e, &r.path, r.forced.as_deref(), &mut |p, words| {
                     let text = join(words);
                     if DICTATING.load(SeqCst) {

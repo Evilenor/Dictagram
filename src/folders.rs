@@ -42,17 +42,20 @@ fn names(dir: &Path) -> Result<Vec<String>, String> {
 /// Moves the model files to the chosen folder and remembers it. A folder that holds other
 /// things gets a subfolder of its own, so nothing is mixed up.
 pub fn relocate(chosen: &Path) -> Result<PathBuf, String> {
+    // the variable wins over any choice: moving the files would leave the app looking at nothing
+    if std::env::var_os("DICTAGRAM_MODELS").is_some() {
+        return Err("The models folder is set by DICTAGRAM_MODELS; remove that variable first".into());
+    }
     let from = models_dir();
     let there = names(chosen)?;
     let to = if there.is_empty() || there.iter().any(|n| is_model(n)) { chosen.to_path_buf() } else { chosen.join("Dictagram models") };
     std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
     let same = from.canonicalize().ok().zip(to.canonicalize().ok()).is_some_and(|(a, b)| a == b);
-    let mine: Vec<String> = if same { Vec::new() } else { names(&from).unwrap_or_default().into_iter().filter(|n| is_model(n)).collect() };
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+    // .use files say which model was chosen for a language: they belong with the models
+    let mine: Vec<String> = if same { Vec::new() } else { names(&from).unwrap_or_default().into_iter().filter(|n| is_model(n) || n.ends_with(".use")).collect() };
+    // always copied: a file there of the same size is not proof that it is the same file
     for name in &mine {
-        if size(&to.join(name)) != size(&from.join(name)) {
-            std::fs::copy(from.join(name), to.join(name)).map_err(|e| format!("{name}: {e}"))?;
-        }
+        std::fs::copy(from.join(name), to.join(name)).map_err(|e| format!("{name}: {e}"))?;
     }
     let file = models_choice();
     if let Some(dir) = file.parent() {
