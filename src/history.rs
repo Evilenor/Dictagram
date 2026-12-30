@@ -60,6 +60,16 @@ pub fn save(list: &[Entry]) {
     }
 }
 
+/// "12-27", as entries are dated.
+pub fn today() -> String {
+    let t = unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        t
+    };
+    format!("{:02}-{:02}", t.wMonth, t.wDay)
+}
+
 pub fn add(list: &mut Vec<Entry>, text: &str, audio: &str, keep_audio: usize) {
     let t = unsafe {
         let mut t = std::mem::zeroed();

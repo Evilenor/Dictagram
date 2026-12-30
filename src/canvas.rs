@@ -337,6 +337,13 @@ pub fn sheen(pix: &mut Pixmap, a: Area, r: f32, from: Rgba, to: Rgba, angle: f32
 
 /// Shows the picture, with its transparency, as the whole of a layered window at (x, y).
 pub fn present(hwnd: HWND, pix: &Pixmap, x: i32, y: i32, alpha: u8) {
+    // a test build keeps a picture of every window, so that its looks can be checked
+    #[cfg(feature = "uitest")]
+    if let Some(dir) = std::env::var_os("DG_SHOTS") {
+        let mut class = [0u16; 64];
+        let n = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, class.as_mut_ptr(), 64) } as usize;
+        let _ = pix.save_png(std::path::Path::new(&dir).join(format!("{}.png", String::from_utf16_lossy(&class[..n]))));
+    }
     let (w, h) = (pix.width() as i32, pix.height() as i32);
     unsafe {
         let screen = GetDC(std::ptr::null_mut());

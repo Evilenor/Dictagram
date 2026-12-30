@@ -18,7 +18,7 @@ pub enum Item { Win(u8),
     Tab(Tab), Subs(Style), Shortcut, ShortcutUse(bool), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
-    Mic, Silence, KeepHistory, ClearHistory, Entry(usize), Expand(&'static str), Use(&'static str, usize),
+    Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
@@ -215,8 +215,6 @@ pub struct Model {
 }
 
 /// Marks a History line that has its recording.
-const RECORDED: &str = "Delete recording";
-const STARRED: &str = "Delete starred recording";
 
 const WHITE: Rgba = [244,245,248,255];
 const GREY: Rgba = [138,138,138,255];
@@ -291,6 +289,16 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save,
         _ => return None,
     })
+}
+
+/// "12-27" as a heading: Today, or the month by name.
+fn day_name(date: &str, today: &str) -> String {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    if date == today {
+        return "Today".into();
+    }
+    let parts = date.split_once('-').and_then(|(m, d)| Some((MONTHS.get(m.parse::<usize>().ok()?.checked_sub(1)?)?, d.parse::<u32>().ok()?)));
+    parts.map_or_else(|| date.to_string(), |(month, day)| format!("{month} {day}"))
 }
 
 fn ease(t: f32) -> f32 {
@@ -576,17 +584,8 @@ impl Page<'_> {
                 let from_right = if matches!(r.right, Right::Nothing) { 96.0 } else { 196.0 };
                 let a = [x + w - from_right * s, y + h / 2.0 - 15.0 * s, 80.0 * s, 30.0 * s];
                 let hot = if label == "Copy link" { WHITE } else { RED };
-                let label = if label == RECORDED || label == STARRED { "Delete" } else { label };
                 self.text(label, a[0], a[1] + 5.0 * s, a[2], 13.0, if self.hover == Some(item) { hot } else { GREY }, true, Some(Align::Center));
                 self.hits.push((a, item));
-                if let (Some((kind @ (RECORDED | STARRED), _)), Item::Forget(i)) = (r.extra, item) {
-                    for (n, (name, act)) in [("Again", Item::Again(i)), ("Play", Item::Play(i)), (if kind == STARRED { "Unstar" } else { "Star" }, Item::Star(i))].into_iter().enumerate() {
-                        let b = [a[0] - 72.0 * s * (n as f32 + 1.0), a[1], 68.0 * s, a[3]];
-                        fill(&mut self.pix, b, 15.0 * s, [255, 255, 255, if self.hover == Some(act) { 44 } else { 18 }]);
-                        self.text(name, b[0], b[1] + 5.0 * s, b[2], 13.0, WHITE, true, Some(Align::Center));
-                        self.hits.push((b, act));
-                    }
-                }
             }
         }
         self.y += 14.0 * s - rise;
@@ -694,52 +693,208 @@ impl Page<'_> {
         ]);
     }
 
+    /// One card of controls, a search field, then the dictations as cards under their day.
     fn history(&mut self, m: &Model) {
-        let mut top = vec![row("Keep history", "The last 300 dictations, stored only on this PC", Right::Switch(m.keep_history), Item::KeepHistory)];
-        if !m.history.is_empty() {
-            let armed = ARMED.load(std::sync::atomic::Ordering::Relaxed) == ARM_CLEAR;
-            top.push(row("Save as a text file", "", Right::Nothing, Item::Export));
-            top.push(row(if armed { "Click again to delete all of it" } else { "Clear history" }, "", Right::Nothing, Item::ClearHistory));
-        }
-        top.push(row("Transcribe a file", "", Right::Nothing, Item::Tab(Tab::Files)));
-        if m.keep_history {
-            top.push(row("Open the recordings folder", "", Right::Nothing, Item::Recordings));
-        }
-        self.group(top);
-        if m.keep_history {
-            let kept = [("None", 0), ("Last 5", 5), ("Last 10", 10), ("Last 25", 25)].map(|(name, n)| (name, m.keep_audio == n, Item::KeepAudio(n)));
-            self.chips("Recordings to keep", "Play them back, or have one written out again", &kept);
-        }
+        self.history_bar(m);
         if m.history.is_empty() {
             self.title("Nothing dictated yet");
+            self.heading();
             return;
         }
         self.search(&m.query, "Type to search your dictations");
         let wanted = m.query.to_lowercase();
-        let rows: Vec<Row> = m.history.iter().enumerate()
-            .filter(|(_, (when, text, _, _))| wanted.is_empty() || text.to_lowercase().contains(&wanted) || when.contains(&wanted))
-            .map(|(i, (when, text, secs, star))| {
-                let mut short: String = text.replace('\n', " ").chars().take(160).collect();
-                if short.is_empty() {
-                    short = "Not written yet. Point here and choose Again".into();
-                }
-                let mark = if *star { "\u{2605} " } else { "" };
-                let note = match secs {
-                    Some(n) => format!("{mark}{when}  \u{b7}  {}:{:02} recording", n / 60, n % 60),
-                    None => when.clone(),
-                };
-                let mut r = row(&short, &note, Right::Nothing, Item::Entry(i));
-                // the badge of the third button says what a click would do
-                r.extra = Some((if secs.is_some() && *star { STARRED } else if secs.is_some() { RECORDED } else { "Delete" }, Item::Forget(i)));
-                r
-            })
-            .collect();
-        if rows.is_empty() {
+        let today = crate::history::today();
+        let (mut day, mut found) = ("", false);
+        for (i, (when, text, secs, star)) in m.history.iter().enumerate() {
+            if !(wanted.is_empty() || text.to_lowercase().contains(&wanted) || when.contains(&wanted)) {
+                continue;
+            }
+            found = true;
+            let (date, time) = when.split_once(' ').unwrap_or((when, ""));
+            if date != day {
+                day = date;
+                self.title(&day_name(date, &today));
+                self.heading();
+            }
+            self.entry(i, &format!("{when}|{text}"), time, text, secs.map(|n| n as u64), *star);
+        }
+        if !found {
             self.title("Nothing matches");
+            self.heading();
+        }
+    }
+
+    fn history_bar(&mut self, m: &Model) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (s, x, w) = (self.s, self.x, self.w);
+        let rise = (1.0 - ease((self.entered * 1.8).clamp(0.0, 1.0))) * 24.0 * s;
+        self.card_no += 1;
+        let y = self.y + rise;
+        let empty = m.history.is_empty();
+        let h = 60.0 * s;
+        self.card([x, y, w, h], 18.0);
+        if self.hover != Some(Item::ClearHistory) {
+            let _ = ARMED.compare_exchange(ARM_CLEAR, usize::MAX, Relaxed, Relaxed);
+        }
+        let armed = ARMED.load(Relaxed) == ARM_CLEAR;
+        let mut buttons: Vec<(Item, char, &str)> = Vec::new();
+        if !empty {
+            buttons.push((Item::Export, '\u{E74E}', "Save as text"));
+        }
+        if m.keep_history {
+            buttons.push((Item::Recordings, '\u{E8B7}', "Open recordings"));
+        }
+        if !empty {
+            buttons.push((Item::ClearHistory, '\u{E74D}', if armed { "Click again" } else { "Clear history" }));
+        }
+        let count = match (m.keep_history, m.history.len()) {
+            (false, _) => "Not saving".to_string(),
+            (true, 1) => "1 on this PC".into(),
+            (true, n) => format!("{n} on this PC"),
+        };
+        let note = match self.hover {
+            Some(Item::KeepAudio(_)) => "Recordings to keep".to_string(),
+            hover => buttons.iter().find(|b| Some(b.0) == hover).map_or(count, |b| b.2.to_string()),
+        };
+        self.tile(Icon::Clock, x + 14.0 * s, y + 13.0 * s);
+        self.text("Keep history", x + 56.0 * s, y + 9.0 * s, 140.0 * s, 14.0, WHITE, true, None);
+        let note = self.fit(&note, 140.0 * s, 11.5);
+        self.text(&note, x + 56.0 * s, y + 32.0 * s, 140.0 * s, 11.5, GREY, false, None);
+        self.hits.push(([x, y, 246.0 * s, h], Item::KeepHistory));
+        self.switch(x + 198.0 * s, y + 18.0 * s, m.keep_history, Some(Item::KeepHistory));
+        let top = y + 13.0 * s;
+        if m.keep_history {
+            fill(&mut self.pix, [x + 250.0 * s, top, 170.0 * s, 34.0 * s], 17.0 * s, [255, 255, 255, 14]);
+            let mut at = x + 253.0 * s;
+            for (name, n, wide) in [("No audio", 0, 66.0), ("5", 5, 32.0), ("10", 10, 34.0), ("25", 25, 34.0)] {
+                let a = [at, top + 3.0 * s, wide * s, 28.0 * s];
+                let item = Item::KeepAudio(n);
+                if m.keep_audio == n {
+                    crate::canvas::face(&mut self.pix, a, 14.0 * s, s, 1.0);
+                } else if self.hover == Some(item) {
+                    fill(&mut self.pix, a, 14.0 * s, [255, 255, 255, 28]);
+                }
+                self.text(name, a[0], a[1] + 5.0 * s, a[2], 12.0, WHITE, m.keep_audio == n, Some(Align::Center));
+                self.hits.push((a, item));
+                at += wide * s;
+            }
+        }
+        let mut right = x + w - 13.0 * s;
+        for &(item, glyph, _) in buttons.iter().rev() {
+            let asks = item == Item::ClearHistory && armed;
+            let wide = if asks { 88.0 } else { 34.0 } * s;
+            right -= wide;
+            let a = [right, top, wide, 34.0 * s];
+            let back = if asks { [229, 78, 70, 255] } else { [255, 255, 255, if self.hover == Some(item) { 46 } else { 18 }] };
+            fill(&mut self.pix, a, 17.0 * s, back);
+            if asks {
+                self.text("Delete all?", a[0], a[1] + 8.0 * s, wide, 12.0, WHITE, true, Some(Align::Center));
+            } else {
+                self.p.glyph(&mut self.pix, glyph, right + wide / 2.0, top + 17.0 * s, 14.0 * s, WHITE);
+            }
+            self.hits.push((a, item));
+            right -= 6.0 * s;
+        }
+        self.y += h + 12.0 * s;
+    }
+
+    /// The words of one card, at most two lines of them, and how tall they are.
+    fn two_lines(&mut self, text: &str, width: f32) -> (String, f32) {
+        type Kept = std::collections::HashMap<(String, u32), (String, f32)>;
+        thread_local!(static KEPT: std::cell::RefCell<Kept> = Default::default());
+        let key = (text.to_string(), width.to_bits());
+        if let Some(known) = KEPT.with_borrow(|k| k.get(&key).cloned()) {
+            return known;
+        }
+        let size = 14.0 * self.s;
+        let flat: String = text.replace('\n', " ").chars().take(400).collect();
+        let mut keep = flat.chars().count();
+        let mut out = flat.clone();
+        let mut tall = self.p.rich(&[(out.clone(), WHITE)], size, width, false, None).height;
+        while keep > 8 && tall > size * 3.2 {
+            keep = keep * 9 / 10;
+            out = format!("{}\u{2026}", flat.chars().take(keep).collect::<String>().trim_end());
+            tall = self.p.rich(&[(out.clone(), WHITE)], size, width, false, None).height;
+        }
+        KEPT.with_borrow_mut(|k| {
+            if k.len() >= 700 {
+                k.clear();
+            }
+            k.insert(key, (out.clone(), tall));
+        });
+        (out, tall)
+    }
+
+    fn entry(&mut self, i: usize, key: &str, time: &str, text: &str, secs: Option<u64>, star: bool) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        let room = w - 56.0 * s;
+        let words = if text.is_empty() { "Not written yet. Open and choose Write again." } else { text };
+        let open = crate::player::opened(key);
+        let (short, tall) = self.two_lines(words, room);
+        let full = if open > 0.0 { self.p.rich(&[(words.to_string(), WHITE)], 14.0 * s, room, false, None).height } else { tall };
+        let closed = tall + 46.0 * s;
+        let whole = full + 46.0 * s + if secs.is_some() { 94.0 } else { 46.0 } * s;
+        let h = closed + (whole - closed) * open;
+        self.y += h + 8.0 * s;
+        if y + h < 0.0 || y > self.pix.height() as f32 {
             return;
         }
-        self.title("Click a line to copy it");
-        self.group(rows);
+        self.card([x, y, w, h], 16.0);
+        if self.hover == Some(Item::Entry(i)) {
+            fill(&mut self.pix, [x + 3.0 * s, y + 3.0 * s, w - 6.0 * s, h - 6.0 * s], 14.0 * s, [255, 255, 255, 10]);
+        }
+        self.hits.push(([x, y, w, h], Item::Entry(i)));
+        let wide_open = open > 0.85;
+        let shown = if wide_open { words } else { short.as_str() };
+        self.text(shown, x + 18.0 * s, y + 12.0 * s, room, 14.0, if text.is_empty() { GREY } else { WHITE }, false, None);
+        self.p.glyph(&mut self.pix, if open > 0.5 { '\u{E70E}' } else { '\u{E70D}' }, x + w - 22.0 * s, y + 22.0 * s, 10.0 * s, GREY);
+        let line = y + 14.0 * s + if wide_open { full } else { tall };
+        let mut meta = time.to_string();
+        if let Some(n) = secs {
+            meta = format!("{meta}   {}:{:02}", n / 60, n % 60);
+        }
+        if star {
+            self.p.glyph(&mut self.pix, '\u{E735}', x + 24.0 * s, line + 13.0 * s, 11.0 * s, LINK);
+        }
+        self.text(&meta, x + if star { 36.0 } else { 18.0 } * s, line + 4.0 * s, 200.0 * s, 12.0, GREY, false, None);
+        if !wide_open {
+            return;
+        }
+        let mut row = line + 32.0 * s;
+        if let Some(n) = secs {
+            let (playing, at, len) = crate::player::state(key).unwrap_or((false, 0.0, n as f32));
+            let play = [x + 14.0 * s, row, 40.0 * s, 40.0 * s];
+            crate::canvas::face(&mut self.pix, play, 20.0 * s, s, 1.0);
+            self.p.glyph(&mut self.pix, if playing { '\u{E769}' } else { '\u{E768}' }, play[0] + 20.0 * s, row + 20.0 * s, 14.0 * s, WHITE);
+            self.hits.push((play, Item::Play(i)));
+            let (from, long) = (x + 68.0 * s, w - 172.0 * s);
+            let part = (at / len.max(0.1)).clamp(0.0, 1.0);
+            fill(&mut self.pix, [from, row + 17.0 * s, long, 6.0 * s], 3.0 * s, [255, 255, 255, 36]);
+            fill(&mut self.pix, [from, row + 17.0 * s, (long * part).max(6.0 * s), 6.0 * s], 3.0 * s, BLUE);
+            fill(&mut self.pix, [from + long * part - 7.0 * s, row + 13.0 * s, 14.0 * s, 14.0 * s], 7.0 * s, WHITE);
+            self.hits.push(([from, row + 6.0 * s, long, 28.0 * s], Item::Seek(i)));
+            let clock = |v: f32| format!("{}:{:02}", v as u32 / 60, v as u32 % 60);
+            self.text(&format!("{} / {}", clock(at), clock(len)), x + w - 96.0 * s, row + 11.0 * s, 82.0 * s, 12.0, GREY, false, Some(Align::Right));
+            row += 48.0 * s;
+        }
+        let mut actions = vec![(Item::CopyEntry(i), '\u{E8C8}', "Copy")];
+        if secs.is_some() {
+            actions.push((Item::Again(i), '\u{E72C}', "Write again"));
+            actions.push((Item::Star(i), if star { '\u{E735}' } else { '\u{E734}' }, if star { "Unstar" } else { "Star" }));
+        }
+        actions.push((Item::Forget(i), '\u{E74D}', "Delete"));
+        let mut at = x + 14.0 * s;
+        for (item, glyph, name) in actions {
+            let wide = if name == "Write again" { 118.0 } else { 88.0 } * s;
+            let a = [at, row, wide, 32.0 * s];
+            let hot = self.hover == Some(item);
+            let back = if hot && matches!(item, Item::Forget(_)) { [229, 78, 70, 120] } else { [255, 255, 255, if hot { 46 } else { 18 }] };
+            fill(&mut self.pix, a, 16.0 * s, back);
+            self.p.glyph(&mut self.pix, glyph, at + 19.0 * s, row + 16.0 * s, 13.0 * s, WHITE);
+            self.text(name, at + 32.0 * s, row + 7.0 * s, wide - 36.0 * s, 12.0, WHITE, false, None);
+            self.hits.push((a, item));
+            at += wide + 8.0 * s;
+        }
     }
 
     fn button(&mut self, x: f32, y: f32, label: &str, c: Rgba, item: Item) {

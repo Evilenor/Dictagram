@@ -15,6 +15,7 @@ mod mute;
 mod glow;
 mod overlay;
 mod page;
+mod player;
 mod popup;
 mod render;
 mod settings;

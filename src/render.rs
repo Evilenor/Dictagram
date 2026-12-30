@@ -182,6 +182,9 @@ pub fn render(dir: &Path) {
     page("models.png", &model, &mut p, 0.0);
     model.tab = Tab::History;
     page("history.png", &model, &mut p, 0.0);
+    crate::player::open(&format!("{}|{}", model.history[0].0, model.history[0].1));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    page("history-open.png", &model, &mut p, 0.0);
     model.tab = Tab::About;
     model.entered = 2.4;
     model.hover = None;

@@ -317,6 +317,24 @@ impl App {
         // later entries lie on top of earlier ones
         let item = self.page_hits.iter().rev().find(|h| inside(h.0, x, y))?.1;
         self.status.clear();
+        if matches!(item, Item::Tab(_) | Item::Forget(_) | Item::ClearHistory | Item::Again(_)) {
+            crate::player::pause();
+        }
+        if let Item::Entry(i) | Item::Play(i) | Item::Seek(i) = item
+            && let Some(e) = self.history.iter().rev().nth(i)
+        {
+            let (key, path) = (format!("{}|{}", e.when, e.text), history::recordings().join(&e.audio));
+            match item {
+                Item::Play(_) => crate::player::toggle(&key, &path),
+                Item::Seek(_) => {
+                    if let Some(h) = self.page_hits.iter().rev().find(|h| h.1 == item) {
+                        crate::player::seek(&key, &path, (x - h.0[0]) / h.0[2]);
+                    }
+                }
+                _ => crate::player::open(&key),
+            }
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetTimer(self.page, 6, 16, None) };
+        }
         // whatever was clicked, the line being edited is kept first
         if !matches!(item, Item::Cue(_)) {
             self.end_edit(edit::KEEP);
@@ -426,11 +444,7 @@ impl App {
                 history::trim(&mut self.history, n as usize);
                 history::save(&self.history);
             }
-            Item::Play(i) => {
-                if let Some(e) = self.history.iter().rev().nth(i) {
-                    sys::play(&history::recordings().join(&e.audio));
-                }
-            }
+            Item::Entry(_) | Item::Play(_) | Item::Seek(_) => {}
             Item::Again(i) => {
                 if let Some(audio) = self.history.iter().rev().nth(i).map(|e| e.audio.clone()) {
                     self.status = "Writing the recording out again\u{2026}".into();
@@ -574,7 +588,7 @@ impl App {
             Item::Use(code, i) => {
                 let _ = std::fs::write(models_dir().join(format!("{code}.use")), download::PACKS[i].0.trim_end_matches(".tzf"));
             }
-            Item::Entry(i) => {
+            Item::CopyEntry(i) => {
                 if let Some(e) = self.history.iter().rev().nth(i)
                     && sys::deliver(self.main, &e.text, false, false)
                 {
@@ -874,7 +888,10 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             let done = Duration::from_millis(700);
             let hidden = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(a.page) } == 0;
             let fetching = matches!(*crate::update::STATE.lock().unwrap(), crate::update::State::Downloading(_));
-            if hidden || (!fetching && a.onboard.is_none() && !settings::moving() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
+            if hidden || (!fetching && a.onboard.is_none() && !settings::moving() && !crate::player::busy() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
+                if hidden {
+                    crate::player::pause();
+                }
                 unsafe { KillTimer(a.page, 6) };
             }
             None

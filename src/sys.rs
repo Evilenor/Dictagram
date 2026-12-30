@@ -120,11 +120,13 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl and Ctrl+Shift+Space.
     pub fn new() -> Config {
-        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, combo: true, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: false, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5 }
+        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, combo: true, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5 }
     }
 
     pub fn load() -> Config {
         let mut c = Config::new();
+        // 0.1.5 wrote "mute=false" for everyone who never chose it; that is turned on once
+        let mut chosen = false;
         for line in std::fs::read_to_string(data_dir().join("settings.txt")).unwrap_or_default().lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k {
@@ -162,12 +164,14 @@ impl Config {
                 "cancel_vk" => c.cancel_vk = v.parse().unwrap_or(c.cancel_vk),
                 "cancel_mods" => c.cancel_mods = v.parse().unwrap_or(0),
                 "mute" => c.mute = v == "true",
+                "mute_set" => chosen = true,
                 "paste_way" if PASTE_WAYS.contains(&v) => c.paste_way = v.to_string(),
                 "keep_clipboard" => c.keep_clipboard = v == "true",
                 "keep_audio" => c.keep_audio = v.parse().unwrap_or(c.keep_audio),
                 _ => {}
             }
         }
+        c.mute |= !chosen;
         // with no talk key the combination is the only way in
         c.combo |= c.talk_key == "off";
         c
@@ -180,7 +184,7 @@ impl Config {
             c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir, c.combo
         );
         let more = format!(
-            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\n",
+            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\nmute_set=1\n",
             c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
@@ -940,6 +944,7 @@ pub fn play(file: &std::path::Path) {
 
 /// A soft two-note tick: rising when listening starts, falling when it ends.
 pub fn tick(start: bool) {
+    crate::player::pause();
     #[cfg(feature = "uitest")]
     if true {
         return note("ticks.txt", if start { "start " } else { "end " });
