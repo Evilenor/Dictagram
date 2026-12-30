@@ -9,17 +9,25 @@
 
 **Right Ctrl** düyməsini basıb saxlayın, danışın, buraxın. Mətn yazdığınız yerə düşür və səsiniz kompüterdən çıxmır. Telegram istifadəçiləri və məxfiliyə önəm verən hər kəs üçün.
 
+**Aktiv inkişaf etdirilir:** düzəlişlər, təkmilləşdirmələr və yeni imkanlar davamlı gəlir; tətbiq özünü yeniləyir.
+
 ## İmkanlar
 
 - Tam oflayn; hesab və bulud yoxdur. İnternet yalnız modelləri yükləmək və yeniləməni yoxlamaq üçündür.
 - Danışarkən canlı mətn və dilin avtomatik tanınması.
 - 73 dil; fars + ingilis qarışıq nitqi dəstəklənir.
-- Audio və video fayllardan mətn və altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`).
+- Audio və video fayllardan mətn və altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`). Nəticə xoşunuza gəlməsə, yeni parametrlərlə yenidən işə salın.
 - Özü yenilənir: yeni versiya arxa fonda endirilir, qırmızı nöqtə xəbər verir, siz klikləyəndə quraşdırılıb yenidən başlayır. Əl ilə rejim də var.
 - Yüngüldür; təmiz Rust ilə yazılıb.
 - Yenidən dinləmək mümkün olan tarixçə (səs yalnız kompüterinizdə qalır, söndürmək olar), danışarkən digər səslərin kəsilməsi, ləğv düyməsi (`Esc`), panel və yapışdırma seçimləri.
+- **Right Ctrl + ←** son diktəni olduğunuz yerə yenidən yapışdırır.
+- Süni intellekt agentləri üçün əmr sətri: proqramla birlikdə quraşdırılan `dictagram-cli` və `SKILL.md` faylları oflayn transkripsiya edir və subtitr yazır.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
+
+## Aktiv inkişaf
+
+Dictagram aktiv şəkildə inkişaf etdirilir və daim yaxşılaşacaq: hər versiyada düzəlişlər, təkmilləşdirmələr və yeni imkanlar. Yeniləmələr tətbiqin içindən gəlir.
 
 ## Gələcək imkanlar
 
@@ -28,7 +36,6 @@ Növbəti yeniləmələr üçün planlaşdırılıb, hələ dəqiq tarix yoxdur:
 - **macOS, Linux və Android** versiyaları.
 - Açıq mənbəli TinyTranslate modelləri ilə 82 dil arasında **oflayn tərcümə**: diktə, altyazı, fayl və kopyalanmış mətn, hamısı cihazınızda.
 - **Fayllar üçün daha diqqətli ikinci keçid:** yenidən transkripsiya, iki nəticənin müqayisəsi və daha dəqiq mətn.
-- **Süni intellekt agentləri üçün əmr sətri** və kiçik bir skill faylı: videoların transkripsiyası və subtitrlər.
 
 ## Quraşdırma
 

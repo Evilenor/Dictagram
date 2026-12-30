@@ -9,17 +9,25 @@
 
 **Right Ctrl** tuşunu basılı tutun, konuşun, bırakın. Metin yazdığınız yere gelir ve sesiniz bilgisayarınızdan çıkmaz. Telegram kullanıcıları ve gizliliğine önem veren herkes için.
 
+**Aktif olarak geliştiriliyor:** düzeltmeler, iyileştirmeler ve yeni özellikler gelmeye devam ediyor; uygulama kendini günceller.
+
 ## Özellikler
 
 - Tamamen çevrimdışı; hesap ve bulut yok. İnternet yalnızca model indirmek ve güncelleme denetlemek için kullanılır.
 - Konuşurken canlı metin ve otomatik dil algılama.
 - 73 dil; Farsça + İngilizce karışık konuşma desteklenir.
-- Ses ve video dosyalarından metin ve altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`).
+- Ses ve video dosyalarından metin ve altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`). Sonucu beğenmezseniz yeni ayarlarla yeniden çalıştırın.
 - Kendini günceller: yeni sürüm arka planda iner, kırmızı bir nokta haber verir, tıkladığınızda kurulup yeniden başlar. Elle güncelleme de seçilebilir.
 - Hafif; saf Rust ile yazıldı.
 - Yeniden dinlenebilen geçmiş (ses yalnızca bilgisayarınızda kalır, kapatılabilir), konuşurken diğer seslerin kapatılması, iptal tuşu (`Esc`), panel ve yapıştırma seçenekleri.
+- **Right Ctrl + ←** son dikteyi bulunduğunuz yere yeniden yapıştırır.
+- Yapay zekâ ajanları için komut satırı: programla birlikte kurulan `dictagram-cli` ve `SKILL.md`, dosyaları çevrimdışı çözümler ve altyazı yazar.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
+
+## Aktif geliştirme
+
+Dictagram aktif olarak geliştiriliyor ve ilerlemeye devam edecek: her sürümde düzeltmeler, iyileştirmeler ve yeni özellikler. Güncellemeler uygulamanın içinden gelir.
 
 ## Gelecek özellikler
 
@@ -28,7 +36,6 @@ Sonraki güncellemeler için planlandı, henüz kesin tarih yok:
 - **macOS, Linux ve Android** sürümleri.
 - Açık kaynaklı TinyTranslate modelleriyle 82 dil arasında **çevrimdışı çeviri**: dikte, altyazı, dosya ve kopyalanan metin, hepsi cihazınızda.
 - **Dosyalar için daha dikkatli ikinci geçiş:** yeniden çözümle, iki sonucu karşılaştır ve daha doğru olanı al.
-- **Yapay zekâ ajanları için komut satırı** ve küçük bir skill dosyası: videoları çözümleme ve altyazı.
 
 ## Kurulum
 

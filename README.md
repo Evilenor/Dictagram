@@ -17,6 +17,8 @@ Hold **Right Ctrl**, speak, let go. The text lands where you were typing. Your v
 
 Made for Telegram users, and for anyone who cares about privacy.
 
+**Actively developed:** fixes, upgrades and new features keep coming, and the app updates itself.
+
 ## Why Dictagram?
 
 Most voice typing sends your voice to a server. Dictagram does the opposite: the recognizer Telegram open-sourced runs **on your PC**, so dictation works offline, with no account and nothing to upload. It is built to feel like a native part of Windows — one key, live text, paste anywhere — while staying light enough to forget it is running.
@@ -27,13 +29,19 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Live text** while you are still speaking, with automatic punctuation and language detection.
 - **73 languages**, mostly 30–40 MB per model, downloaded inside the app. Persian + English mixed speech is supported.
 - **Works in other apps**: finds the text box and pastes. If there is none, the words are kept and you are told to press Ctrl+V.
-- **Transcribe files**: audio and video to `.srt`, `.vtt`, `.txt`, `.lrc` and `.json`. Dictation always goes first. Click any subtitle line to fix it, then apply it to the files or save a new version.
+- **Transcribe files**: audio and video to `.srt`, `.vtt`, `.txt`, `.lrc` and `.json`. Dictation always goes first. Click any subtitle line to fix it, then apply it to the files or save a new version. Not happy with a result? **Redo** it with new options; the earlier files stay.
 - **History you can replay**: play, seek, copy or save the audio of recent dictations; starred ones stay until you delete them.
 - **Quiet while you talk**: other sound on your PC is muted during dictation (on by default).
 - **Cancel key**: Esc throws a dictation away. Pick another key or switch it off.
+- **Paste it again**: Right Ctrl + ← pastes your last dictation wherever you are now. Use your own keys or switch it off.
+- **Command line for AI agents**: `dictagram-cli` transcribes and subtitles from a terminal, with a small skill file your agent can read.
 - **Your panel, your way**: show the words, only your voice, or nothing at all, and choose how text is pasted.
 - **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away.
 - **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
+
+## Actively developed
+
+Dictagram is under active development and will keep evolving: fixes, upgrades and new features, release after release. Updates reach you inside the app, so it keeps getting better while you use it.
 
 ## Upcoming features
 
@@ -42,7 +50,6 @@ Planned for future updates, with no fixed dates yet:
 - **macOS, Linux and Android** versions.
 - **Offline translation** between 82 languages with the open-source TinyTranslate models: translate what you dictate, subtitles, files and copied text, all on your device.
 - **A careful second pass** for files: transcribe again, compare both results and keep the more accurate words.
-- **A command line for AI agents**, with a small skill file, to transcribe and subtitle videos.
 
 ## Screenshots
 
@@ -72,9 +79,20 @@ Planned for future updates, with no fixed dates yet:
 |---|---|
 | Tap Right Ctrl | talk hands-free, tap again to finish |
 | Hold Right Ctrl | talk, release to paste |
+| Press Right Ctrl + ← | paste the last dictation again |
 | Press Esc | throw the dictation away |
 
 Make it yours under **Dictation**: pick the key (Right Ctrl, Right Alt, Caps Lock, an F key, Insert, Scroll Lock, Menu or a mouse side button) and how it works (tap or hold, hold only, tap only or double-tap). No Right Ctrl on your keyboard (some laptops and tablets have none)? Pick another key on the last page of the first run, or under **Dictation**; you can also press your own key or combination. Accuracy depends on the language, your microphone and the noise around you; names and rare words can come out wrong.
+
+## For AI agents and scripts
+
+The installer puts `dictagram-cli.exe` and `SKILL.md` in `C:\Program Files\The Evilenor\Dictagram`. Give your agent the `SKILL.md` file and ask in plain words, for example "subtitle this video". By hand, in PowerShell:
+
+```
+& "C:\Program Files\The Evilenor\Dictagram\dictagram-cli.exe" subtitles "C:\Videos\talk.mp4" --format srt,vtt
+```
+
+It runs offline with the languages you installed in the app. `help` lists every option; `--json` gives output a program can read.
 
 ## Privacy
 
