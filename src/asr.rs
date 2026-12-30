@@ -459,9 +459,10 @@ impl Engine {
         if !latin_script(&lang) {
             self.home = lang.clone();
         }
-        self.read_again(audio, &lang, &mut words)?;
+        // the helping passes only add words: one that fails must not take the good reading with it
+        let _ = self.read_again(audio, &lang, &mut words);
         if self.mixed {
-            self.second_ear(audio, &lang, &mut words)?;
+            let _ = self.second_ear(audio, &lang, &mut words);
         }
         Ok((lang, replaced_words(words, &self.rules)))
     }
@@ -836,7 +837,12 @@ impl Dictation {
 
     /// The accurate pass over `head`, whose words the live pass showed as `heard`.
     fn take(&mut self, e: &mut Engine, head: &[f32], heard: Vec<Word>) -> Result<(), String> {
-        let (lang, mut words) = e.sentence(head, &self.lang, self.forced, self.sure)?;
+        let (lang, mut words) = match e.sentence(head, &self.lang, self.forced, self.sure) {
+            Ok(read) => read,
+            // the accurate pass failed: what is already on screen is kept, never thrown away
+            Err(_) if !heard.is_empty() => (self.lang.clone(), replaced_words(heard.clone(), &self.rules)),
+            Err(why) => return Err(why),
+        };
         // a second reading must not swallow what was already on screen
         // (moving back into your own script is proven by the letters, so it may be shorter)
         let floor = if lang != self.lang && !latin_script(&lang) { 4 } else { 7 };
@@ -941,7 +947,12 @@ impl Dictation {
         self.session = None;
         let head = std::mem::take(&mut self.audio);
         let heard = self.heard();
-        self.take(e, &head, heard)?;
+        if let Err(why) = self.take(e, &head, heard) {
+            // nothing came of the last sentence: the finished ones are still worth pasting
+            if self.done.is_empty() {
+                return Err(why);
+            }
+        }
         Ok((self.lang, self.done))
     }
 }

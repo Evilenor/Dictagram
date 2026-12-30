@@ -1,4 +1,5 @@
 //! File transcription on its own thread and engine: it never blocks dictation and steps aside while you speak.
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -102,7 +103,8 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 s.job = Some(Job { folder, path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0 });
             }
             notify();
-            let out = (|| -> Result<(String, Vec<(f32, String)>, String), String> {
+            // a panic fails this file only: without this the thread died and no later file ever ran
+            let out = catch_unwind(AssertUnwindSafe(|| -> Result<(String, Vec<(f32, String)>, String), String> {
                 if engine.is_none() {
                     engine = Some(Engine::open(models_dir())?);
                 }
@@ -134,7 +136,11 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 let ends: Vec<f32> = subs::cues(&words, r.style).iter().map(|c| c.end).collect();
                 set(&|j| (j.ends, j.files) = (ends.clone(), written.clone()));
                 Ok((join(&words), cues, saved.join(" ")))
-            })();
+            }))
+            .unwrap_or_else(|_| {
+                engine = None; // the next file loads the models afresh
+                Err("This file could not be transcribed: the recognizer stopped unexpectedly".into())
+            });
             match out {
                 Ok((text, cues, saved)) => {
                     let name = r.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
