@@ -6,6 +6,7 @@ use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NO
 struct Track { key: String, head: Vec<u8>, data: Vec<u8>, rate: f32, block: usize, at: f32, since: Option<Instant>, sound: Vec<u8> }
 static TRACK: Mutex<Option<Track>> = Mutex::new(None);
 static OPEN: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+static SHUT: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 impl Track {
     fn length(&self) -> f32 { self.data.len() as f32 / self.rate }
@@ -76,19 +77,73 @@ pub fn state(key: &str) -> Option<(bool, f32, f32)> {
 pub fn open(key: &str) {
     pause();
     let mut open = OPEN.lock().unwrap();
-    *open = match open.take() { Some((k, _)) if k == key => None, _ => Some((key.into(), Instant::now())) };
+    let was = open.take();
+    if was.as_ref().is_none_or(|(k, _)| k != key) {
+        *open = Some((key.into(), Instant::now()));
+    }
+    *SHUT.lock().unwrap() = was.map(|(k, _)| (k, Instant::now()));
 }
 
-/// How far `key`'s card has opened, 0 to 1.
-pub fn opened(key: &str) -> f32 {
-    let open = OPEN.lock().unwrap();
-    let Some((_, since)) = open.as_ref().filter(|(k, _)| k == key) else { return 0.0 };
+fn eased(since: Instant) -> f32 {
     let t = (since.elapsed().as_secs_f32() / 0.28).min(1.0);
     1.0 - (1.0 - t).powi(3)
 }
 
+/// How far `key`'s card is open, 0 to 1, on its way out or back.
+pub fn opened(key: &str) -> f32 {
+    if let Some((_, since)) = OPEN.lock().unwrap().as_ref().filter(|(k, _)| k == key) {
+        return eased(*since);
+    }
+    SHUT.lock().unwrap().as_ref().filter(|(k, _)| k == key).map_or(0.0, |(_, since)| 1.0 - eased(*since))
+}
+
 /// Something is still moving, so the page keeps drawing.
 pub fn busy() -> bool {
-    OPEN.lock().unwrap().as_ref().is_some_and(|o| o.1.elapsed().as_secs_f32() < 0.35)
-        || TRACK.lock().unwrap().as_ref().is_some_and(|t| t.since.is_some() && t.now() < t.length())
+    let moving = |m: &Mutex<Option<(String, Instant)>>| m.lock().unwrap().as_ref().is_some_and(|o| o.1.elapsed().as_secs_f32() < 0.35);
+    moving(&OPEN) || moving(&SHUT) || TRACK.lock().unwrap().as_ref().is_some_and(|t| t.since.is_some() && t.now() < t.length())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{thread::sleep, time::Duration};
+
+    #[test]
+    fn cards_fold_and_the_player_keeps_its_place() {
+        let wait = || sleep(Duration::from_millis(320));
+        open("a");
+        wait();
+        assert_eq!(opened("a"), 1.0);
+        open("b"); // the first one folds while the second opens
+        assert!(opened("a") > 0.5 && opened("b") < 0.5);
+        wait();
+        assert_eq!((opened("a"), opened("b")), (0.0, 1.0));
+        open("b");
+        assert!(opened("b") > 0.5);
+        wait();
+        assert_eq!(opened("b"), 0.0);
+
+        // two seconds of silence, so nothing is heard while this runs
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        for v in [16u32, 0x0001_0001, 8000, 16000, 0x0010_0002] {
+            wav.extend_from_slice(&v.to_le_bytes());
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&32000u32.to_le_bytes());
+        wav.resize(wav.len() + 32000, 0);
+        let path = std::env::temp_dir().join("dictagram-player-test.wav");
+        std::fs::write(&path, wav).unwrap();
+        toggle("t", &path);
+        sleep(Duration::from_millis(300));
+        toggle("t", &path);
+        let (playing, at, len) = state("t").unwrap();
+        assert!(!playing && at > 0.2 && at < 0.9 && (len - 2.0).abs() < 0.01);
+        sleep(Duration::from_millis(100));
+        assert_eq!(state("t").unwrap().1, at);
+        seek("t", &path, 0.5);
+        let (playing, at, _) = state("t").unwrap();
+        assert!(playing && (1.0..1.2).contains(&at));
+        pause();
+        let _ = std::fs::remove_file(path);
+    }
 }

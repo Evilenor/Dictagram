@@ -930,16 +930,10 @@ fn in_shortcuts(vk: u32) -> bool {
     matches!(vk, 0xA3 | 0xA5 | 0x14)
 }
 
-/// Plays a kept recording without holding anything up.
+/// The window test reads which recording was asked for instead of hearing it.
+#[cfg(feature = "uitest")]
 pub fn play(file: &std::path::Path) {
-    #[cfg(feature = "uitest")]
-    if true {
-        return note("played.txt", &format!("{}\n", file.display()));
-    }
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
-    let name: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
-    unsafe { PlaySoundW(name.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT) };
+    note("played.txt", &format!("{}\n", file.display()));
 }
 
 /// A soft two-note tick: rising when listening starts, falling when it ends.

@@ -70,6 +70,13 @@ pub fn today() -> String {
     format!("{:02}-{:02}", t.wMonth, t.wDay)
 }
 
+impl Entry {
+    /// What a History card is known by: its recording, which stays when the words change.
+    pub fn key(&self) -> String {
+        if self.audio.is_empty() { format!("{}|{}", self.when, self.text) } else { self.audio.clone() }
+    }
+}
+
 pub fn add(list: &mut Vec<Entry>, text: &str, audio: &str, keep_audio: usize) {
     let t = unsafe {
         let mut t = std::mem::zeroed();

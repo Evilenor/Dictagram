@@ -203,7 +203,7 @@ impl App {
             cancel: if self.cfg.cancel_vk == 0 { String::new() } else { sys::chord_name(self.cfg.cancel_mods, self.cfg.cancel_vk) },
             capturing_cancel: self.capturing_cancel,
             keep_audio: self.cfg.keep_audio,
-            history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star)).collect() } else { Vec::new() },
+            history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star, e.key())).collect() } else { Vec::new() },
             query: self.query.clone(),
             status: self.status.clone(),
             hover: self.page_hover,
@@ -323,7 +323,7 @@ impl App {
         if let Item::Entry(i) | Item::Play(i) | Item::Seek(i) = item
             && let Some(e) = self.history.iter().rev().nth(i)
         {
-            let (key, path) = (format!("{}|{}", e.when, e.text), history::recordings().join(&e.audio));
+            let (key, path) = (e.key(), history::recordings().join(&e.audio));
             match item {
                 Item::Play(_) => crate::player::toggle(&key, &path),
                 Item::Seek(_) => {

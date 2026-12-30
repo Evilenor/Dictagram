@@ -203,7 +203,7 @@ pub struct Model {
     pub update: crate::update::State,
     pub auto_update: bool,
     /// (when, text, seconds of the kept recording), newest first.
-    pub history: Vec<(String, String, Option<u32>, bool)>,
+    pub history: Vec<(String, String, Option<u32>, bool, String)>,
     pub languages: Vec<Lang>,
     pub query: String,
     pub status: String,
@@ -705,7 +705,7 @@ impl Page<'_> {
         let wanted = m.query.to_lowercase();
         let today = crate::history::today();
         let (mut day, mut found) = ("", false);
-        for (i, (when, text, secs, star)) in m.history.iter().enumerate() {
+        for (i, (when, text, secs, star, key)) in m.history.iter().enumerate() {
             if !(wanted.is_empty() || text.to_lowercase().contains(&wanted) || when.contains(&wanted)) {
                 continue;
             }
@@ -716,7 +716,7 @@ impl Page<'_> {
                 self.title(&day_name(date, &today));
                 self.heading();
             }
-            self.entry(i, &format!("{when}|{text}"), time, text, secs.map(|n| n as u64), *star);
+            self.entry(i, key, time, text, secs.map(|n| n as u64), *star);
         }
         if !found {
             self.title("Nothing matches");
@@ -749,8 +749,8 @@ impl Page<'_> {
         }
         let count = match (m.keep_history, m.history.len()) {
             (false, _) => "Not saving".to_string(),
-            (true, 1) => "1 on this PC".into(),
-            (true, n) => format!("{n} on this PC"),
+            (true, n) if m.keep_audio == 0 => format!("{n} saved, no audio"),
+            (true, n) => format!("{n} saved, audio of {}", m.keep_audio),
         };
         let note = match self.hover {
             Some(Item::KeepAudio(_)) => "Recordings to keep".to_string(),
