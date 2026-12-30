@@ -16,12 +16,18 @@ import android.widget.LinearLayout
 import android.widget.Toast
 
 class DictagramIme : InputMethodService() {
+    companion object {
+        /** the keyboard is on screen: not the moment to replace the app */
+        @Volatile var visible = false
+    }
+
     private lateinit var voice: Voice
     private var keys: KeyboardView? = null
     private var panel: PanelView? = null
 
     override fun onCreate() {
         super.onCreate()
+        Updater.schedule(this)
         voice = Voice(this) { text ->
             if (text.isNotBlank()) currentInputConnection?.commitText("$text ", 1)
             showKeys()
@@ -51,6 +57,7 @@ class DictagramIme : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        visible = true
         if (!restarting) {
             voice.cancel()
             showKeys()
@@ -60,6 +67,7 @@ class DictagramIme : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        visible = false
         voice.cancel()
         showKeys()
         super.onFinishInputView(finishingInput)

@@ -4,12 +4,14 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -25,6 +27,9 @@ class SettingsActivity : Activity() {
     private val rows = mutableListOf<Pair<Pack, Button>>()
     private lateinit var page: LinearLayout
     private lateinit var status: TextView
+    private lateinit var news: TextView
+    private lateinit var updateButton: Button
+    private lateinit var allowButton: Button
     private val tick = object : Runnable {
         override fun run() {
             refresh()
@@ -49,12 +54,15 @@ class SettingsActivity : Activity() {
         page.addView(this, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
     }
 
-    private fun toggle(value: String, key: String, start: Boolean): Switch = Switch(this).apply {
+    private fun toggle(value: String, key: String, start: Boolean, changed: () -> Unit = {}): Switch = Switch(this).apply {
         text = value
         textSize = 16f
         isChecked = Models.prefs(context).getBoolean(key, start)
         setPadding(dp(20), dp(10), dp(20), dp(10))
-        setOnCheckedChangeListener { _, on -> Models.prefs(context).edit().putBoolean(key, on).apply() }
+        setOnCheckedChangeListener { _, on ->
+            Models.prefs(context).edit().putBoolean(key, on).apply()
+            changed()
+        }
         page.addView(this, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
     }
 
@@ -65,7 +73,7 @@ class SettingsActivity : Activity() {
         val blue = 0xFF419CFF.toInt()
         val grey = 0xFF8E9198.toInt()
         text("Dictagram", 28f)
-        text("Offline dictation keyboard. Your voice never leaves this phone; the internet is used only to download language models.", 14f, grey)
+        text("Offline dictation keyboard. Your voice never leaves this phone; the internet is used only to download language models and to look for new versions on GitHub.", 14f, grey)
         status = text("", 14f, blue)
         button("1 · Turn on the keyboard") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         button("2 · Switch to Dictagram") {
@@ -73,6 +81,11 @@ class SettingsActivity : Activity() {
         }
         button("3 · Allow the microphone") {
             if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        }
+        allowButton = button("4 · Allow updates to install") {
+            if (Build.VERSION.SDK_INT >= 26) {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            }
         }
         val field = EditText(this).apply { hint = "Try it here"; setPadding(dp(20), dp(16), dp(20), dp(16)) }
         page.addView(field, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
@@ -100,6 +113,15 @@ class SettingsActivity : Activity() {
             page.addView(row)
             rows.add(pack to action)
         }
+        text("Updates · version ${Updater.version(this)}", 18f, blue)
+        toggle("Update automatically (looks once a day)", "autoUpdate", true) { Updater.schedule(this) }
+        news = text("", 14f, grey)
+        updateButton = button("Check for updates") {
+            val app = applicationContext
+            val update = Updater.found
+            Updater.status = if (update == null) "Checking" else "Starting the download"
+            Thread { if (update == null) Updater.check(app) else Updater.install(app, update) }.start()
+        }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
             setBackgroundColor(0xFF0C0C0F.toInt())
@@ -109,20 +131,30 @@ class SettingsActivity : Activity() {
             field.requestFocus()
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         }
+        Updater.schedule(this)
+        if (saved == null && Updater.auto(this)) {
+            val app = applicationContext
+            Thread { Updater.check(app) }.start()
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        Updater.watching = true
         tick.run()
     }
 
     override fun onPause() {
+        Updater.watching = false
         ui.removeCallbacks(tick)
         super.onPause()
     }
 
     private fun refresh() {
         status.text = if (Models.ready(this)) "Ready to dictate" else "Download a language below to start dictating"
+        allowButton.visibility = if (Updater.allowed(this)) View.GONE else View.VISIBLE
+        news.text = Updater.status
+        updateButton.text = Updater.found?.let { "Install version ${it.version}" } ?: "Check for updates"
         for ((pack, action) in rows) {
             val percent = Models.progress[pack.name]
             val label = when {

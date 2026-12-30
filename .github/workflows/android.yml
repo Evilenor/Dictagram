@@ -3,6 +3,7 @@ name: android
 on:
   push:
     branches: [android]
+    tags: ['android-v*']
     paths: ['android/**', 'engine/**', 'src/**', 'Cargo.toml', '.github/workflows/android.yml']
   pull_request:
     paths: ['android/**', 'engine/**', 'src/**', 'Cargo.toml', '.github/workflows/android.yml']
@@ -18,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
@@ -33,17 +34,37 @@ jobs:
         working-directory: android/native
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 --platform 21 -o ../app/src/main/jniLibs build --release
-      - uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore-v1
-      - run: gradle -p android :app:assembleRelease
-      - run: ls -l android/app/build/outputs/apk/release
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 21 -o ../app/src/main/jniLibs build --release
+      - name: Release key
+        if: github.event_name != 'pull_request'
+        env:
+          KEY: ${{ secrets.DG_KEYSTORE }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "DG_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::a release needs the DG_KEYSTORE secret"
+            exit 1
+          fi
+      - name: Unit tests and APKs
+        env:
+          DG_KEYSTORE_PASS: ${{ secrets.DG_KEYSTORE_PASS }}
+        run: |
+          version=()
+          if [[ "$GITHUB_REF" == refs/tags/android-v* ]]; then version=(-PappVersion="${GITHUB_REF_NAME#android-v}"); fi
+          built=android/app/build/outputs/apk/release/app-release.apk
+          mkdir out
+          gradle -p android :app:testReleaseUnitTest :app:assembleRelease "${version[@]}"
+          cp $built out/Dictagram-android.apk
+          gradle -p android :app:assembleRelease "${version[@]}" -Pabis=x86_64
+          cp $built out/emulator-x86_64.apk
+          ls -l out
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs out/Dictagram-android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: out/*.apk
 
   smoke:
     needs: apk
@@ -81,3 +102,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo check --locked
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/android-v')
+    needs: [apk, smoke, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: apk
+      # never "latest": the Windows app's updater reads releases/latest
+      - run: gh release create "$GITHUB_REF_NAME" apk/Dictagram-android.apk --repo "$GITHUB_REPOSITORY" --title "Dictagram for Android ${GITHUB_REF_NAME#android-v}" --generate-notes --latest=false
+        env:
+          GH_TOKEN: ${{ github.token }}
