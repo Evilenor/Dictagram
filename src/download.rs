@@ -283,7 +283,39 @@ pub fn import(dir: &Path, path: &Path) -> Result<&'static str, String> {
         return Ok(pack.0);
     }
     let pack = known.find(|p| p.0 == file && p.0.ends_with(".tzf") && data.starts_with(b"TZF")).ok_or(UNKNOWN)?;
+    // a cut or damaged file must not take the place of a model that works: it has to load first
+    if let Ok(vad) = std::fs::read(dir.join("silero_vad.onnx"))
+        && tinyasr::Models::load(tinyasr::Files { asr: &data, vad: &vad }).is_err()
+    {
+        return Err("this model file is damaged or incomplete".into());
+    }
     place(dir, pack.0, &data)?;
     discard(dir, pack.0);
     Ok(pack.0)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Needs the installed models (works on copies): cargo test -- --ignored import_keeps
+    #[test]
+    #[ignore]
+    fn import_keeps_a_working_model() {
+        let real = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Dictagram/models");
+        let root = std::env::temp_dir().join(format!("dictagram-import-{}", std::process::id()));
+        let (models, given) = (root.join("models"), root.join("given"));
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::create_dir_all(&given).unwrap();
+        std::fs::copy(real.join("silero_vad.onnx"), models.join("silero_vad.onnx")).unwrap();
+        for name in ["fa.tzf", "en-fa.tzf", "en-ru-uk.tzf"] {
+            let whole = std::fs::read(real.join(name)).unwrap();
+            std::fs::write(given.join(name), &whole).unwrap();
+            assert_eq!(super::import(&models, &given.join(name)), Ok(name));
+            for cut in [3, 4096, whole.len() / 2, whole.len() - 1] {
+                std::fs::write(given.join(name), &whole[..cut]).unwrap();
+                assert!(super::import(&models, &given.join(name)).is_err(), "{name} cut at {cut}");
+                assert!(std::fs::read(models.join(name)).unwrap() == whole);
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
