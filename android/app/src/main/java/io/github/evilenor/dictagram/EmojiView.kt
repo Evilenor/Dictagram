@@ -15,8 +15,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /** The emoji panel: recent ones first, then by kind, with letters and delete underneath. */
-class EmojiView(context: Context, private val send: (Act, String) -> Unit, private val back: () -> Unit) :
-    LinearLayout(context) {
+class EmojiView(
+    context: Context,
+    private val send: (Act, String) -> Unit,
+    private val back: () -> Unit,
+    /** false in password and incognito fields: the pick is not kept in the recent ones */
+    private val remember: () -> Boolean,
+) : LinearLayout(context) {
 
     private val dp = resources.displayMetrics.density
     private val prefs = Models.prefs(context)
@@ -56,7 +61,7 @@ class EmojiView(context: Context, private val send: (Act, String) -> Unit, priva
                 return view
             }
         }
-        grid.setOnItemClickListener { _, _, i, _ -> pick(shown[i]) }
+        grid.setOnItemClickListener { _, view, i, _ -> bounce(view); pick(shown[i]) }
         addView(tabs, LayoutParams.MATCH_PARENT, (42 * dp).toInt())
         addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
@@ -120,8 +125,17 @@ class EmojiView(context: Context, private val send: (Act, String) -> Unit, priva
         grid.setSelection(0)
     }
 
+    /** The picked face jumps. */
+    private fun bounce(view: View) {
+        if (!Motion.on(context)) return
+        view.animate().scaleX(1.45f).scaleY(1.45f).setDuration(80).withEndAction {
+            view.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+        }.start()
+    }
+
     private fun pick(emoji: String) {
         send(Act.TEXT, emoji)
+        if (!remember()) return
         val list = listOf(emoji) + recent().filter { it != emoji }
         prefs.edit().putString("emoji_recent", list.take(32).joinToString(" ")).apply()
     }

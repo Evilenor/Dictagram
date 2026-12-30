@@ -15,6 +15,8 @@ adb shell am start -W -n $P/.SettingsActivity
 sleep 10
 # the page opens at the top: the dictation panel drawn by the Rust code is there
 adb exec-out screencap -p > shots/settings.png
+adb shell input swipe 360 1300 360 500 300; sleep 2
+adb exec-out screencap -p > shots/settings-cards.png
 for _ in $(seq 8); do adb shell input swipe 360 1300 360 250 100; sleep 1; done
 adb exec-out screencap -p > shots/updates.png
 adb shell dumpsys jobscheduler | grep UpdateJob > /dev/null
@@ -28,6 +30,9 @@ shot() { sleep 2; adb exec-out screencap -p > shots/$1.png; }
 adb shell input swipe 250 $(row 4) 520 $(row 4) 150; shot persian
 adb shell input swipe 180 $(row 2) 180 $(row 2) 1500 &
 sleep 1; adb exec-out screencap -p > shots/longpress.png; wait
+# holding the space bar turns it into a trackpad: the letters fade
+adb shell input swipe 360 $(row 4) 360 $(row 4) 1500 &
+sleep 1; adb exec-out screencap -p > shots/trackpad.png; wait
 adb shell input tap 36 $(row 4); shot symbols
 adb shell input tap 36 $(row 4); adb shell input tap 108 $(row 4); shot emoji
 adb logcat -d > shots/logcat.txt

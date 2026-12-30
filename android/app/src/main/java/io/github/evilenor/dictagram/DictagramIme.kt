@@ -5,9 +5,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -21,6 +23,8 @@ class DictagramIme : InputMethodService() {
     companion object {
         /** the keyboard is on screen: not the moment to replace the app */
         @Volatile var visible = false
+        /** settings the keys are built from */
+        private val LOOK = setOf("theme", "numbers", "arrows", "popups", "haptics", "sound", "animations")
     }
 
     private lateinit var voice: Voice
@@ -32,9 +36,21 @@ class DictagramIme : InputMethodService() {
     private var wordsEnd = -1
     private var wordsBefore: CharSequence = ""
     private var wordsPicked = 0
+    private var root: View? = null
+    /** a password, or a field that asks not to be learned from: nothing typed there is remembered */
+    private var incognito = false
+
+    /** settings changed while the keyboard is up are shown at once */
+    private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null && key in LOOK) {
+            keys?.reload()
+            style()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
+        Models.prefs(this).registerOnSharedPreferenceChangeListener(changed)
         Updater.schedule(this)
         voice = Voice(this) { text ->
             if (text.isNotBlank()) currentInputConnection?.commitText("$text ", 1)
@@ -45,11 +61,12 @@ class DictagramIme : InputMethodService() {
     override fun onCreateInputView(): View {
         val keyboard = KeyboardView(this, ::key)
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
-        val faces = EmojiView(this, ::key, ::showKeys).apply { visibility = View.GONE }
+        val faces = EmojiView(this, ::key, ::showKeys) { !incognito }.apply { visibility = View.GONE }
         keys = keyboard
         panel = dictation
         emoji = faces
         return LinearLayout(this).apply {
+            root = this
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme(context).back)
             addView(dictation, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
@@ -76,6 +93,8 @@ class DictagramIme : InputMethodService() {
         }
         wordsEnd = -1
         keys?.secret = passwordField()
+        incognito = passwordField() || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        style()
         keys?.enter = enterIcon(info)
         updateShift()
     }
@@ -98,6 +117,7 @@ class DictagramIme : InputMethodService() {
     }
 
     override fun onDestroy() {
+        Models.prefs(this).unregisterOnSharedPreferenceChangeListener(changed)
         voice.release()
         super.onDestroy()
     }
@@ -108,11 +128,32 @@ class DictagramIme : InputMethodService() {
         keys?.autoShift(caps)
     }
 
+    /** The background and the navigation bar take the keyboard's color. */
+    @Suppress("DEPRECATION")
+    private fun style() {
+        val theme = Theme(this)
+        root?.setBackgroundColor(theme.back)
+        val bars = window?.window ?: return
+        // before Android 8 the bar's buttons stay white, so it cannot turn light
+        bars.navigationBarColor = if (theme.dark || Build.VERSION.SDK_INT >= 26) theme.back else 0xFF000000.toInt()
+        if (Build.VERSION.SDK_INT >= 26) {
+            val light = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            val flags = bars.decorView.systemUiVisibility
+            bars.decorView.systemUiVisibility = if (theme.dark) flags and light.inv() else flags or light
+        }
+    }
+
+    private fun rise(view: View?, dp: Int) {
+        if (view != null) Motion.enter(view, dp * resources.displayMetrics.density)
+    }
+
     private fun showKeys() {
+        val away = keys?.visibility != View.VISIBLE
         panel?.visibility = View.GONE
         emoji?.visibility = View.GONE
         keys?.visibility = View.VISIBLE
         panel?.keepScreenOn = false
+        if (away) rise(keys, 16)
     }
 
     private fun key(act: Act, text: String) {
@@ -173,6 +214,7 @@ class DictagramIme : InputMethodService() {
         faces.open("ABC")
         keyboard.visibility = View.GONE
         faces.visibility = View.VISIBLE
+        rise(faces, 28)
     }
 
     private fun paste() {
@@ -215,6 +257,7 @@ class DictagramIme : InputMethodService() {
         keys?.visibility = View.GONE
         panel?.visibility = View.VISIBLE
         panel?.keepScreenOn = true
+        rise(panel, 48)
         voice.start()
         panel?.invalidate()
     }

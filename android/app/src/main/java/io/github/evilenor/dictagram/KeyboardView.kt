@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.media.AudioManager
+import android.os.SystemClock
 import android.util.Log
 import android.util.SparseArray
 import android.view.HapticFeedbackConstants
@@ -15,26 +16,58 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 
-/** The colors of the keyboard, following the phone's light or dark mode. */
+/** The keyboard's colors. Dark like the dictation panel by default; light and "as the phone" can be chosen. */
 class Theme(context: Context) {
-    private val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK !=
-        Configuration.UI_MODE_NIGHT_NO
-    val back = if (dark) 0xFF141414.toInt() else 0xFFE8EAED.toInt()
-    val key = if (dark) 0xFF232323.toInt() else 0xFFFFFFFF.toInt()
-    val pressed = if (dark) 0xFF424242.toInt() else 0xFFC9CDD3.toInt()
-    val bar = if (dark) 0xFF212121.toInt() else 0xFFF4F5F7.toInt()
-    val text = if (dark) 0xFFFFFFFF.toInt() else 0xFF17181A.toInt()
-    val faint = if (dark) 0xFF777777.toInt() else 0xFF80848B.toInt()
+    val dark = when (Models.prefs(context).getString("theme", "dark")) {
+        "light" -> false
+        "phone" -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK !=
+            Configuration.UI_MODE_NIGHT_NO
+        else -> true
+    }
+    private fun pick(night: Long, day: Long) = (if (dark) night else day).toInt()
+    val back = pick(0xFF0C0C0F, 0xFFE8EAED)
+    val key = pick(0xFF22232B, 0xFFFFFFFF)
+    /** shift, delete, 123, emoji, enter */
+    val special = pick(0xFF17181E, 0xFFD3D7DE)
+    /** the line of depth under a key */
+    val edge = pick(0xFF000000, 0xFFB4B9C2)
+    val pressed = pick(0xFF3B3E4A, 0xFFC1C6CF)
+    val bubble = pick(0xFF3B3E4A, 0xFFFFFFFF)
+    val bar = pick(0xFF0C0C0F, 0xFFF4F5F7)
+    val text = pick(0xFFF5F6F8, 0xFF17181A)
+    val faint = pick(0xFF7F828C, 0xFF767A82)
+    val accent = 0xFF3D8BFD.toInt()
 }
+
+/** A bare combining mark is drawn on a stroke, so it can be seen. */
+private fun plain(text: String) =
+    if (text.length == 1 && Character.getType(text[0]) == Character.NON_SPACING_MARK.toInt()) "\u0640$text" else text
 
 /**
  * The keys, drawn on one canvas: toolbar, letters or symbols, and the arrow row.
  * Sizes are those of SwiftKey on a 411 dp wide phone (docs/android/05).
+ * A frame is drawn only when something changes, and animations end by themselves (docs/android/06).
  */
 class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : View(context) {
     private enum class Zone { BAR, KEYS, ARROWS }
-    private class Cell(val key: Key, val zone: Zone) { val box = RectF() }
+
+    /** A key on the screen. Its texts are made once, not in every frame. */
+    private class Cell(val key: Key, val zone: Zone) {
+        val box = RectF()
+        val label = plain(key.label)
+        val upper = plain(key.label.uppercase())
+        val hint = plain(key.hint)
+        val hintUpper = plain(key.hint.uppercase())
+        val choices = key.more.map { plain(it) }
+        val choicesUpper = key.more.map { plain(it.uppercase()) }
+        var down = 0L
+        var up = 0L
+        /** shift was on when the key went down */
+        var big = false
+    }
+
     private class Touch(val cell: Cell, val x0: Float) {
+        var x = x0
         var done = false
         var cursor = false
         var at = x0 // where the cursor last stepped
@@ -45,11 +78,15 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     }
 
     private val dp = resources.displayMetrics.density
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val icons = Icons()
     private val logo = BitmapFactory.decodeResource(resources, R.drawable.icon)
     private val touches = SparseArray<Touch>()
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val box = RectF()
+    private val bubble = RectF()
+    /** keys under a finger or still fading, newest last */
+    private val live = ArrayList<Cell>(8)
     private var theme = Theme(context)
     private var rows = emptyList<Pair<Zone, List<Cell>>>()
     private var persian = Models.prefs(context).getBoolean("persian", false)
@@ -62,6 +99,16 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private var popups = true
     private var haptics = true
     private var sound = false
+    private var motion = true
+
+    // animation: the frame's time, whether another frame is wanted, a sliding layout, the trackpad fade
+    private var now = 0L
+    private var busy = false
+    private var slideX = 0f
+    private var slideY = 0f
+    private var slideAt = 0L
+    private var tracking = false
+    private var trackAt = 0L
 
     /** the icon of the enter key, from the text field */
     var enter = "enter"
@@ -78,6 +125,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         popups = prefs.getBoolean("popups", true)
         haptics = prefs.getBoolean("haptics", true)
         sound = prefs.getBoolean("sound", false)
+        motion = Motion.on(context)
         theme = Theme(context)
         symbols = false
         page = 0
@@ -87,8 +135,11 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     fun autoShift(on: Boolean) {
         if (shift == 2 || persian || symbols) return
-        shift = if (on) 1 else 0
-        invalidate()
+        val next = if (on) 1 else 0
+        if (next != shift) {
+            shift = next
+            invalidate()
+        }
     }
 
     private fun build() {
@@ -110,6 +161,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 listOf(Key("up", Act.UP), Key("down", Act.DOWN)) + if (persian) sides.reversed() else sides))
         }
         rows = list
+        live.clear()
         if (measuredHeight != total()) requestLayout()
         if (width > 0) place()
         invalidate()
@@ -147,17 +199,46 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         }
     }
 
-    private fun held(cell: Cell): Boolean {
-        for (i in 0 until touches.size()) if (touches.valueAt(i).cell === cell) return true
-        return false
+    private fun touchOf(cell: Cell): Touch? {
+        for (i in 0 until touches.size()) if (touches.valueAt(i).cell === cell) return touches.valueAt(i)
+        return null
     }
 
-    private fun shown(label: String): String {
-        val upper = if (shift > 0 && !persian && !symbols && label.length == 1) label.uppercase() else label
-        // a bare combining mark is drawn on a stroke, so it can be seen
-        val mark = upper.length == 1 && Character.getType(upper[0]) == Character.NON_SPACING_MARK.toInt()
-        return if (mark) "\u0640$upper" else upper
+    private fun shifted() = shift > 0 && !persian && !symbols
+
+    /** 1 while a finger is on the key, then fading to 0. */
+    private fun heat(cell: Cell): Float {
+        if (touchOf(cell) != null) return 1f
+        if (!motion || cell.up == 0L) return 0f
+        val left = 1f - (now - cell.up) / FADE
+        if (left <= 0f) return 0f
+        busy = true
+        return left
     }
+
+    /** Letters fade while the space bar is moving the cursor, as on a trackpad. */
+    private fun ink(): Float {
+        val t = if (motion) (now - trackAt) / 140f else 1f
+        if (t >= 1f) return if (tracking) FADED else 1f
+        busy = true
+        return if (tracking) 1f - (1f - FADED) * t else FADED + (1f - FADED) * t
+    }
+
+    private fun track(on: Boolean) {
+        if (tracking == on) return
+        tracking = on
+        trackAt = SystemClock.uptimeMillis()
+        invalidate()
+    }
+
+    private fun slide(x: Float, y: Float) {
+        slideX = x
+        slideY = y
+        slideAt = SystemClock.uptimeMillis()
+    }
+
+    private fun fade(color: Int, by: Float) =
+        if (by >= 1f) color else (color and 0x00FFFFFF) or ((by.coerceAtLeast(0f) * 255).toInt() shl 24)
 
     private fun write(c: Canvas, value: String, x: Float, baseline: Float, size: Float, color: Int) {
         paint.color = color
@@ -172,101 +253,176 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     }
 
     override fun onDraw(canvas: Canvas) {
+        now = SystemClock.uptimeMillis()
+        busy = false
         canvas.drawColor(theme.back)
-        val box = RectF()
+        val ease = if (motion) Motion.out((now - slideAt) / 170f) else 1f
+        if (ease < 1f) busy = true
+        val ink = ink()
         for ((zone, row) in rows) {
             if (zone == Zone.BAR) {
                 paint.color = theme.bar
                 canvas.drawRect(0f, row[0].box.top, width.toFloat(), row[0].box.bottom, paint)
             }
-            for (cell in row) draw(canvas, cell, box)
+            val moving = zone == Zone.KEYS && ease < 1f
+            if (moving) {
+                canvas.save()
+                canvas.translate(slideX * (1f - ease), slideY * (1f - ease))
+            }
+            for (cell in row) draw(canvas, cell, if (zone == Zone.KEYS) ink else 1f)
+            if (moving) canvas.restore()
         }
-        for (i in 0 until touches.size()) popup(canvas, touches.valueAt(i), box)
+        var i = 0
+        while (i < live.size) {
+            val cell = live[i]
+            val heat = heat(cell)
+            if (heat <= 0f) live.removeAt(i) else {
+                popup(canvas, cell, heat)
+                i++
+            }
+        }
+        if (busy) postInvalidateOnAnimation()
     }
 
-    private fun draw(c: Canvas, cell: Cell, box: RectF) {
+    private fun draw(c: Canvas, cell: Cell, ink: Float) {
         val key = cell.key
         val x = cell.box.centerX()
         val y = cell.box.centerY()
+        val heat = heat(cell)
         if (cell.zone == Zone.ARROWS) {
-            return icons.draw(c, key.label, x, y, 22 * dp, if (held(cell)) theme.faint else theme.text)
+            return icons.draw(c, key.label, x, y, (22 - 3 * heat) * dp, Motion.mix(theme.text, theme.accent, heat))
         }
         if (cell.zone == Zone.BAR) {
-            if (held(cell)) {
-                paint.color = theme.pressed
-                c.drawCircle(x, y, 19 * dp, paint)
+            if (heat > 0f) {
+                paint.color = fade(theme.pressed, heat)
+                c.drawCircle(x, y, (15 + 5 * heat) * dp, paint)
             }
             if (key.act == Act.MIC) {
-                box.set(x - 15 * dp, y - 15 * dp, x + 15 * dp, y + 15 * dp)
+                val r = (15 - 2 * heat) * dp
+                box.set(x - r, y - r, x + r, y + r)
                 paint.color = -1
                 c.drawBitmap(logo, null, box, paint)
             } else icons.draw(c, key.label, x, y, 23 * dp, theme.text)
             return
         }
         box.set(cell.box)
-        box.inset(1.7f * dp, 2 * dp)
+        box.inset(1.7f * dp, 2.5f * dp)
         if (key.act == Act.SHIFT) box.right -= 8 * dp
         if (key.act == Act.DELETE && key.weight > 1f) box.left += 8 * dp
-        paint.color = if (held(cell)) theme.pressed else theme.key
-        c.drawRoundRect(box, 6 * dp, 6 * dp, paint)
+        // the key gives way under the finger
+        box.inset(box.width() * 0.035f * heat, box.height() * 0.035f * heat)
+        // send, search, go and done stand out in the accent color
+        val call = key.act == Act.ENTER && enter != "enter"
+        val fill = if (call) theme.accent else if (key.act == Act.TEXT || key.act == Act.SPACE) theme.key
+        else theme.special
+        // a one-dp edge gives depth at a fraction of the cost of a shadow
+        paint.color = theme.edge
+        box.offset(0f, dp)
+        c.drawRoundRect(box, 7 * dp, 7 * dp, paint)
+        box.offset(0f, -dp)
+        paint.color = Motion.mix(fill, theme.pressed, heat)
+        c.drawRoundRect(box, 7 * dp, 7 * dp, paint)
         val cx = box.centerX()
         val cy = box.centerY()
+        val color = fade(theme.text, ink)
+        val soft = fade(theme.faint, ink)
         when (key.act) {
-            Act.SHIFT -> icons.draw(c, if (shift == 2) "lock" else "shift", cx, cy, 24 * dp, theme.text, shift > 0)
-            Act.DELETE -> icons.draw(c, "delete", cx, cy, 24 * dp, theme.text)
-            Act.ENTER -> icons.draw(c, enter, cx, cy, 24 * dp, theme.text)
-            Act.EMOJI -> icons.draw(c, "emoji", cx, cy, 24 * dp, theme.text)
-            Act.SYMBOLS, Act.PAGE -> middle(c, key.label, cx, cy, 18f, theme.text)
-            Act.SPACE -> if (key.label == "space") middle(c, "␣", cx, cy, 22f, theme.faint) else {
-                middle(c, key.label, cx, cy, 16f, theme.faint)
-                icons.draw(c, "left", box.left + 16 * dp, cy, 16 * dp, theme.faint)
-                icons.draw(c, "right", box.right - 16 * dp, cy, 16 * dp, theme.faint)
-            }
+            Act.SHIFT -> icons.draw(c, if (shift == 2) "lock" else "shift", cx, cy, 24 * dp,
+                if (shift > 0) fade(theme.accent, ink) else color, shift > 0)
+            Act.DELETE -> icons.draw(c, "delete", cx, cy, 24 * dp, color)
+            Act.ENTER -> icons.draw(c, enter, cx, cy, 24 * dp, if (call) fade(-1, ink) else color)
+            Act.EMOJI -> icons.draw(c, "emoji", cx, cy, 24 * dp, color)
+            Act.SYMBOLS, Act.PAGE -> middle(c, cell.label, cx, cy, 18f, color)
+            Act.SPACE -> if (key.label == "space") middle(c, "␣", cx, cy, 22f, soft) else space(c, cell, ink)
             else -> {
-                val text = shown(key.label)
+                val text = if (shifted() && key.label.length == 1) cell.upper else cell.label
                 val persianLetter = text[0] in '\u0600'..'\u06ff'
                 val size = if (persianLetter) 24f else 26f
-                if (key.hint == Layouts.MIC_HINT) icons.draw(c, "mic", cx, box.top + 11 * dp, 13 * dp, theme.faint)
+                if (key.hint == Layouts.MIC_HINT) icons.draw(c, "mic", cx, box.top + 11 * dp, 13 * dp, soft)
                 else if (key.hint.isNotEmpty()) {
-                    val hint = if (key.hint.length == 1) shown(key.hint) else key.hint
-                    write(c, hint, cx, box.top + 15 * dp, 12.5f, theme.faint)
+                    val hint = if (shifted() && key.hint.length == 1) cell.hintUpper else cell.hint
+                    write(c, hint, cx, box.top + 14 * dp, 12f, soft)
                 }
                 when {
-                    text.length > 2 -> write(c, text, cx, box.bottom - 6 * dp, 12f, theme.text)
-                    key.hint.isEmpty() -> middle(c, text, cx, cy, size, theme.text)
+                    text.length > 2 -> write(c, text, cx, box.bottom - 6 * dp, 12f, color)
+                    key.hint.isEmpty() -> middle(c, text, cx, cy, size, color)
                     // letters sit low in the key, under the hint
-                    else -> write(c, text, cx, box.bottom - (if (persianLetter) 13 else 9) * dp, size, theme.text)
+                    else -> write(c, text, cx, box.bottom - (if (persianLetter) 12 else 8) * dp, size, color)
                 }
             }
         }
+    }
+
+    /** The language's name follows a swiping finger, and the other one comes in behind it. */
+    private fun space(c: Canvas, cell: Cell, ink: Float) {
+        val t = touchOf(cell)
+        val limit = box.width() * 0.45f
+        val dx = if (t == null || t.cursor) 0f else (t.x - t.x0).coerceIn(-limit, limit)
+        val cx = box.centerX()
+        val cy = box.centerY()
+        val soft = fade(theme.faint, ink)
+        icons.draw(c, "left", box.left + 16 * dp, cy, 16 * dp, soft)
+        icons.draw(c, "right", box.right - 16 * dp, cy, 16 * dp, soft)
+        if (abs(dx) < 8 * dp) return middle(c, cell.label, cx, cy, 16f, soft)
+        val part = abs(dx) / limit
+        val gap = if (dx > 0) -limit * 1.3f else limit * 1.3f
+        c.save()
+        c.clipRect(box.left + 28 * dp, box.top, box.right - 28 * dp, box.bottom)
+        middle(c, cell.label, cx + dx, cy, 16f, fade(theme.faint, 1f - part))
+        middle(c, if (persian) "English" else "فارسی", cx + dx + gap, cy, 16f, fade(theme.text, part))
+        c.restore()
     }
 
     /** The bubble above a pressed key: the letter itself, or the choices of a long press. */
-    private fun popup(c: Canvas, t: Touch, box: RectF) {
-        val key = t.cell.key
-        if (secret || t.cell.zone != Zone.KEYS || key.act != Act.TEXT) return
-        val choices = if (t.choice >= 0) key.more else if (popups && key.label.length == 1) listOf(key.label) else return
-        area(t, choices.size, box)
-        paint.color = theme.pressed
-        c.drawRoundRect(box, 8 * dp, 8 * dp, paint)
-        val cell = box.width() / choices.size
-        choices.forEachIndexed { i, choice ->
-            val x = box.left + cell * (i + 0.5f)
-            if (i == t.choice) {
-                paint.color = 0xFF2F6FD0.toInt()
-                c.drawRoundRect(x - cell / 2 + 2 * dp, box.top + 4 * dp, x + cell / 2 - 2 * dp, box.bottom - 4 * dp,
-                    6 * dp, 6 * dp, paint)
+    private fun popup(c: Canvas, cell: Cell, heat: Float) {
+        val key = cell.key
+        if (secret || cell.zone != Zone.KEYS || key.act != Act.TEXT) return
+        val t = touchOf(cell)
+        val picking = t != null && t.choice >= 0
+        if (!picking && (!popups || key.label.length != 1)) return
+        val count = if (picking) key.more.size else 1
+        area(cell, count, bubble)
+        var scale = 1f
+        if (motion) {
+            val age = (now - cell.down) / 110f
+            if (age < 1f) {
+                scale = 0.6f + 0.4f * Motion.pop(age)
+                busy = true
             }
-            middle(c, shown(choice), x, box.centerY(), 27f, if (i == t.choice) -1 else theme.text)
         }
+        c.save()
+        c.scale(scale, scale, cell.box.centerX(), cell.box.top) // grows out of the key
+        paint.color = fade(0xFF000000.toInt(), 0.3f * heat)
+        bubble.offset(0f, 2 * dp)
+        c.drawRoundRect(bubble, 10 * dp, 10 * dp, paint)
+        bubble.offset(0f, -2 * dp)
+        paint.color = fade(theme.bubble, heat)
+        c.drawRoundRect(bubble, 10 * dp, 10 * dp, paint)
+        val wide = bubble.width() / count
+        for (i in 0 until count) {
+            val x = bubble.left + wide * (i + 0.5f)
+            val chosen = picking && i == t?.choice
+            if (chosen) {
+                paint.color = theme.accent
+                c.drawRoundRect(x - wide / 2 + 3 * dp, bubble.top + 4 * dp, x + wide / 2 - 3 * dp,
+                    bubble.bottom - 4 * dp, 8 * dp, 8 * dp, paint)
+            }
+            val label = when {
+                !picking -> if (cell.big) cell.upper else cell.label
+                shifted() -> cell.choicesUpper[i]
+                else -> cell.choices[i]
+            }
+            middle(c, label, x, bubble.centerY(), 27f, fade(if (chosen) -1 else theme.text, heat))
+        }
+        c.restore()
     }
 
-    private fun area(t: Touch, count: Int, out: RectF) {
-        val cell = 42 * dp
-        val wide = maxOf(cell * count, t.cell.box.width() + 6 * dp)
-        val first = if (count == 1) wide / 2 else cell / 2
-        val left = (t.cell.box.centerX() - first).coerceIn(0f, maxOf(0f, width - wide))
-        val top = maxOf(0f, t.cell.box.top - 52 * dp)
+    private fun area(cell: Cell, count: Int, out: RectF) {
+        val each = 42 * dp
+        val wide = maxOf(each * count, cell.box.width() + 6 * dp)
+        val first = if (count == 1) wide / 2 else each / 2
+        val left = (cell.box.centerX() - first).coerceIn(0f, maxOf(0f, width - wide))
+        val top = maxOf(0f, cell.box.top - 52 * dp)
         out.set(left, top, left + wide, top + 54 * dp)
     }
 
@@ -280,37 +436,49 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         }, 0.5f)
     }
 
+    /** A light tick for each step of the cursor or of a word selection. */
+    private fun tick() {
+        if (haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
     private fun type(text: String) {
-        send(Act.TEXT, if (shift > 0 && !persian && !symbols) text.uppercase() else text)
+        send(Act.TEXT, if (shifted()) text.uppercase() else text)
         if (shift == 1) shift = 0
     }
 
-    private fun switchLanguage() {
+    /** [from] is the side the finger went to: the new layout follows it in. */
+    private fun switchLanguage(from: Int) {
         persian = !persian
         symbols = false
         shift = 0
         Models.prefs(context).edit().putBoolean("persian", persian).apply()
         build()
+        slide(-from * width * 0.22f, 0f)
     }
 
     private fun commit(key: Key) {
         when (key.act) {
             Act.SHIFT -> {
-                val now = System.currentTimeMillis()
-                shift = if (shift == 1 && now - shiftedAt < 350) 2 else if (shift == 0) 1 else 0
-                shiftedAt = now
+                val time = System.currentTimeMillis()
+                shift = if (shift == 1 && time - shiftedAt < 350) 2 else if (shift == 0) 1 else 0
+                shiftedAt = time
             }
-            Act.SYMBOLS -> { symbols = !symbols; page = 0; build() }
-            Act.PAGE -> { page = 1 - page; build() }
-            Act.LANGUAGE -> switchLanguage()
+            Act.SYMBOLS -> { symbols = !symbols; page = 0; build(); slide(0f, 14 * dp) }
+            Act.PAGE -> { page = 1 - page; build(); slide(0f, 14 * dp) }
+            Act.LANGUAGE -> switchLanguage(1)
             Act.TEXT -> type(key.out)
             else -> send(key.act, "")
         }
         invalidate()
     }
 
+    private fun at(x: Float, y: Float): Cell? {
+        for ((_, row) in rows) for (cell in row) if (cell.box.contains(x, y)) return cell
+        return null
+    }
+
     private fun press(id: Int, x: Float, y: Float) {
-        val cell = rows.asSequence().flatMap { it.second }.firstOrNull { it.box.contains(x, y) } ?: return
+        val cell = at(x, y) ?: return
         // fast typing overlaps fingers: the earlier key goes in first
         for (i in 0 until touches.size()) {
             val t = touches.valueAt(i)
@@ -323,6 +491,11 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         val key = cell.key
         val touch = Touch(cell, x)
         touches.put(id, touch)
+        cell.down = SystemClock.uptimeMillis()
+        cell.up = 0L
+        cell.big = shifted()
+        live.remove(cell)
+        live.add(cell)
         feedback(key)
         when (key.act) {
             Act.DELETE, Act.LEFT, Act.UP, Act.DOWN, Act.RIGHT -> {
@@ -345,7 +518,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 touch.task = again
                 postDelayed(again, 400)
             }
-            Act.SPACE -> later(touch, 300) { touch.cursor = true; feedback(key) }
+            Act.SPACE -> later(touch, 300) { touch.cursor = true; feedback(key); track(true) }
             else -> if (key.hint == Layouts.MIC_HINT) {
                 later(touch, HOLD) { touch.done = true; feedback(key); send(Act.MIC, "") }
             } else if (key.more.isNotEmpty()) {
@@ -363,6 +536,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     private fun move(id: Int, x: Float) {
         val t = touches.get(id) ?: return
+        val moved = abs(x - t.x) >= 1f
+        t.x = x
         val act = t.cell.key.act
         if (act == Act.SPACE) {
             if (t.cursor) {
@@ -370,9 +545,11 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                     val right = x > t.at
                     t.at += if (right) 10 * dp else -10 * dp
                     send(if (right) Act.RIGHT else Act.LEFT, "")
+                    tick()
                 }
-            } else if (abs(x - t.x0) > 24 * dp) {
-                t.task?.let { removeCallbacks(it) } // a swipe, not a hold
+            } else {
+                if (abs(x - t.x0) > 24 * dp) t.task?.let { removeCallbacks(it) } // a swipe, not a hold
+                if (moved) invalidate()
             }
         } else if (act == Act.DELETE) {
             // sliding left from delete selects whole words; they go when the finger lifts
@@ -381,13 +558,17 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 t.task?.let { removeCallbacks(it) }
                 t.words = words
                 send(Act.SELECT_WORDS, words.toString())
+                tick()
             }
         } else if (t.choice >= 0 && abs(x - t.x0) > 8 * dp) {
-            val box = RectF()
             val count = t.cell.key.more.size
-            area(t, count, box)
-            t.choice = ((x - box.left) / (box.width() / count)).toInt().coerceIn(0, count - 1)
-            invalidate()
+            area(t.cell, count, bubble)
+            val choice = ((x - bubble.left) / (bubble.width() / count)).toInt().coerceIn(0, count - 1)
+            if (choice != t.choice) {
+                t.choice = choice
+                tick()
+                invalidate()
+            }
         }
     }
 
@@ -395,12 +576,14 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         val t = touches.get(id) ?: return
         t.task?.let { removeCallbacks(it) }
         touches.remove(id)
+        t.cell.up = SystemClock.uptimeMillis()
+        if (t.cursor) track(false)
         val key = t.cell.key
         when {
             key.act == Act.DELETE -> if (t.words > 0) send(Act.DELETE_SELECTED, "")
             t.done || t.cursor -> {}
             t.choice >= 0 -> type(key.more[t.choice])
-            key.act == Act.SPACE && abs(x - t.x0) > 40 * dp -> switchLanguage()
+            key.act == Act.SPACE && abs(x - t.x0) > 40 * dp -> switchLanguage(if (x > t.x0) 1 else -1)
             else -> commit(key)
         }
         invalidate()
@@ -409,6 +592,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private fun cancel() {
         for (i in 0 until touches.size()) touches.valueAt(i).task?.let { removeCallbacks(it) }
         touches.clear()
+        live.clear()
+        tracking = false
         invalidate()
     }
 
@@ -432,5 +617,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private companion object {
         /** long press, as set on the owner's keyboard */
         const val HOLD = 450L
+        /** how long a released key glows, ms */
+        const val FADE = 150f
+        const val FADED = 0.15f
     }
 }
