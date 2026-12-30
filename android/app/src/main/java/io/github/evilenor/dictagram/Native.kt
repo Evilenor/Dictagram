@@ -1,0 +1,19 @@
+package io.github.evilenor.dictagram
+
+import android.graphics.Bitmap
+
+/** The Rust core (android/native). A speech handle must stay on one thread. */
+object Native {
+    init { System.loadLibrary("dictagram_android") }
+
+    external fun open(dir: String): Long
+    external fun close(speech: Long)
+    external fun start(speech: Long, forced: String, first: String)
+    external fun language(speech: Long, forced: String)
+    external fun feed(speech: Long, pcm: ShortArray, n: Int): String
+    external fun finish(speech: Long): String
+    external fun cancel(speech: Long)
+    external fun panelNew(): Long
+    external fun panelDraw(panel: Long, state: String, message: String, level: Float, age: Float, paused: Boolean, finishing: Boolean, scale: Float, bitmap: Bitmap)
+    external fun panelHit(panel: Long, x: Float, y: Float): Int
+}

@@ -1,8 +1,11 @@
 //! A tiny software renderer: shapes by tiny-skia, text (Persian too) by cosmic-text, blitted by GDI.
 use cosmic_text::{Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use tiny_skia::{FillRule, LineCap, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{HWND, POINT, SIZE};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
 
 pub type Rgba = [u8; 4];
@@ -145,6 +148,16 @@ impl Painter {
         let mut fonts = FontSystem::new();
         fonts.db_mut().load_font_data(include_bytes!("../assets/telegram/Roboto-Regular.ttf").to_vec());
         fonts.db_mut().load_font_data(include_bytes!("../assets/telegram/rmedium.ttf").to_vec());
+        // Android has no system font lookup in fontdb: take the script fonts the popup may need
+        #[cfg(target_os = "android")]
+        for path in std::fs::read_dir("/system/fonts").into_iter().flatten().flatten().map(|f| f.path()) {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if ["NotoNaskhArabic", "NotoSansArabic", "NotoSansHebrew", "NotoSansArmenian", "NotoSansGeorgian", "NotoSansDevanagari", "NotoSansBengali", "NotoSansThai"].iter().any(|p| name.starts_with(p))
+                && let Ok(data) = std::fs::read(&path)
+            {
+                fonts.db_mut().load_font_data(data);
+            }
+        }
         Painter { fonts, cache: SwashCache::new(), laid: Default::default(), cut: Default::default() }
     }
 
@@ -310,6 +323,7 @@ impl Painter {
     }
 }
 
+#[cfg(windows)]
 fn bitmap_info(w: i32, h: i32) -> BITMAPINFO {
     let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
     info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -336,6 +350,7 @@ pub fn sheen(pix: &mut Pixmap, a: Area, r: f32, from: Rgba, to: Rgba, angle: f32
 }
 
 /// Shows the picture, with its transparency, as the whole of a layered window at (x, y).
+#[cfg(windows)]
 pub fn present(hwnd: HWND, pix: &Pixmap, x: i32, y: i32, alpha: u8) {
     // a test build keeps a picture of every window, so that its looks can be checked
     #[cfg(feature = "uitest")]
@@ -423,6 +438,7 @@ const SHRINK: usize = 4;
 
 impl Backdrop {
     /// Grabs a screen rectangle. Call it while the window that will sit there is not on screen.
+    #[cfg(windows)]
     pub fn grab(x: i32, y: i32, w: i32, h: i32) -> Option<Backdrop> {
         if w <= 0 || h <= 0 {
             return None;
