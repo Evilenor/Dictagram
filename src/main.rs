@@ -299,9 +299,12 @@ impl App {
 
     /// False when another program already holds the combination.
     fn bind_again(&self) -> bool {
+        // Right Ctrl + ← is the hook's to watch; anything else is a shortcut Windows holds for us
+        let arrow = (self.cfg.again_mods, self.cfg.again_vk) == (0, sys::AGAIN_ARROW);
+        sys::arrow_again(arrow);
         unsafe {
             UnregisterHotKey(self.main, AGAIN);
-            self.cfg.again_vk == 0 || RegisterHotKey(self.main, AGAIN, self.cfg.again_mods | MOD_NOREPEAT, self.cfg.again_vk) != 0
+            arrow || self.cfg.again_vk == 0 || RegisterHotKey(self.main, AGAIN, self.cfg.again_mods | MOD_NOREPEAT, self.cfg.again_vk) != 0
         }
     }
 
@@ -318,8 +321,15 @@ impl App {
             if sys::deliver(self.main, &text, false, false) {
                 self.toast("Copied. Press Ctrl + V.");
             }
-        } else if !sys::put(self.main, &text, &self.cfg.paste_way, self.cfg.keep_clipboard, false, field::missed) {
-            self.toast("The clipboard is busy, the text was not copied.");
+        } else {
+            // a space after the last paste, as between two dictations
+            let spaced = sys::follows_on(window) && text.starts_with(char::is_alphanumeric);
+            let text = if spaced { format!(" {text}") } else { text };
+            if sys::put(self.main, &text, &self.cfg.paste_way, self.cfg.keep_clipboard, false, field::missed) {
+                sys::pasted(window);
+            } else {
+                self.toast("The clipboard is busy, the text was not copied.");
+            }
         }
     }
 
@@ -523,6 +533,8 @@ impl App {
                 }
             }
             5 => (self.stopping, self.spoiled) = (false, true),
+            // Right Ctrl + ←
+            7 => self.again(),
             _ if !self.visible || self.finishing => {
                 self.quiet = what == 1 && !self.visible;
                 self.start();

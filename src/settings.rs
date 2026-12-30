@@ -295,7 +295,7 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap }
+enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap, Cross }
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
@@ -360,7 +360,7 @@ impl Page<'_> {
     fn icon(&mut self, kind: Icon, x: f32, y: f32, c: Rgba) {
         let g = match kind {
             Icon::Transcribe => return self.sheet_wave(x + 14.0 * self.s, y + 14.0 * self.s, c),
-            Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
+            Icon::Cross => '\u{E711}', Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
             Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => '\u{E946}', Icon::Field => '\u{E8AC}', Icon::Pick => '\u{E90E}', Icon::Note => '\u{E8BD}', Icon::Tap => '\u{E7C9}',
@@ -1043,7 +1043,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Stop), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Where it appears" => Some(Icon::Size), _ => None };
+        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Cross), "Paste last again" => Some(Icon::Check), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Where it appears" => Some(Icon::Size), _ => None };
         let lead = if icon.is_some() { 60.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -1460,9 +1460,9 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
             g.chips("Cancel key", about, &cancels);
             let waiting = m.capturing_again;
-            let standard = !waiting && m.again == crate::sys::chord_name(2, 0xBE);
+            let standard = !waiting && m.again == crate::sys::again_name(0, crate::sys::AGAIN_ARROW);
             let other = if waiting { "Press\u{2026}" } else if m.again.is_empty() || standard { "Other\u{2026}" } else { m.again.as_str() };
-            let agains = [("Ctrl + .", standard, Item::AgainKey(0xBE)), (other, waiting || (!m.again.is_empty() && !standard), Item::AgainCapture), ("Off", !waiting && m.again.is_empty(), Item::AgainKey(0))];
+            let agains = [("Right Ctrl + \u{2190}", standard, Item::AgainKey(crate::sys::AGAIN_ARROW)), (other, waiting || (!m.again.is_empty() && !standard), Item::AgainCapture), ("Off", !waiting && m.again.is_empty(), Item::AgainKey(0))];
             let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc leaves it as it was" } else { "Puts your last dictation where the cursor is" };
             g.chips("Paste last again", about, &agains);
             }

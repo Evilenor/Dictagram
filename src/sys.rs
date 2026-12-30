@@ -67,7 +67,7 @@ pub struct Config {
     pub motion: bool,
     /// The key that throws a dictation away (0: none), with its modifiers.
     pub cancel_vk: u32,
-    /// Pastes the last dictation again; 0 is off.
+    /// Pastes the last dictation again; 0 is off. `AGAIN_ARROW` without modifiers: Right Ctrl + ←.
     pub again_vk: u32,
     pub again_mods: u32,
     pub cancel_mods: u32,
@@ -120,7 +120,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: 0xBE, again_mods: 2 }
+        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
     }
 
     pub fn load() -> Config {
@@ -165,8 +165,8 @@ impl Config {
                 "panel_style" if PANEL_STYLES.contains(&v) => c.panel_style = v.to_string(),
                 "panel_top" => c.panel_top = v == "true",
                 "motion" => c.motion = v == "true",
-                "again_vk" => c.again_vk = v.parse().unwrap_or(c.again_vk),
-                "again_mods" => c.again_mods = v.parse().unwrap_or(c.again_mods),
+                "paste_again_vk" => c.again_vk = v.parse().unwrap_or(c.again_vk),
+                "paste_again_mods" => c.again_mods = v.parse().unwrap_or(c.again_mods),
                 "cancel_vk" => c.cancel_vk = v.parse().unwrap_or(c.cancel_vk),
                 "cancel_mods" => c.cancel_mods = v.parse().unwrap_or(0),
                 "mute" => c.mute = v == "true",
@@ -178,6 +178,10 @@ impl Config {
             }
         }
         c.mute |= !chosen;
+        // a damaged file must never turn a plain letter into a shortcut for the whole PC
+        if c.again_vk != 0 && (c.again_mods, c.again_vk) != (0, AGAIN_ARROW) && !shortcut_fits(c.again_mods, c.again_vk) {
+            (c.again_mods, c.again_vk) = (0, AGAIN_ARROW);
+        }
         // up to 0.1.5 a second, press-to-start shortcut existed; with no talk key it was the only way in
         if c.talk_key == "off" {
             let kept = (old.0 < 16 && old.1 < 256).then(|| talk_name(old.1 | old.0 << 16)).flatten();
@@ -196,7 +200,7 @@ impl Config {
             c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let more = format!(
-            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\nagain_vk={}\nagain_mods={}\nmute_set=1\n",
+            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nmute_set=1\n",
             c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
@@ -232,6 +236,20 @@ pub fn chord_name(mods: u32, vk: u32) -> String {
         },
     }
     s
+}
+
+/// The Left arrow. With no modifiers it stands for the built-in "paste last again", Right Ctrl + ←:
+/// watched by the keyboard hook, so no program loses a shortcut to it (Left Ctrl + arrows still
+/// jump over words, and Ctrl + . stays the editor's).
+pub const AGAIN_ARROW: u32 = 0x25;
+
+/// What the "paste last again" shortcut is called; empty when it is off.
+pub fn again_name(mods: u32, vk: u32) -> String {
+    match (mods, vk) {
+        (_, 0) => String::new(),
+        (0, AGAIN_ARROW) => "Right Ctrl + \u{2190}".into(),
+        _ => chord_name(mods, vk),
+    }
 }
 
 pub const PANEL_STYLES: [&str; 3] = ["live", "voice", "off"];
@@ -880,6 +898,31 @@ pub fn talk_label(name: &str) -> Option<String> {
     TALK_KEYS.iter().find(|k| k.0 == code).map(|k| k.1.to_string())
 }
 
+/// Right Ctrl + ← is switched on.
+static ARROW_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// When the ← of that shortcut last came down (its repeats and release are kept); 0: not held.
+static ARROW_TAKEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// A ← that went on to Windows is still down: its release has to follow it.
+static ARROW_PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn arrow_again(on: bool) {
+    ARROW_AGAIN.store(on, Relaxed);
+}
+
+#[cfg(test)]
+thread_local!(static RIGHT_CTRL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Right Ctrl held with no Shift, Alt, Win or Left Ctrl.
+fn right_ctrl_alone() -> bool {
+    #[cfg(test)]
+    return RIGHT_CTRL.with(|c| c.get()) && modifiers() == 0;
+    #[cfg(not(test))]
+    {
+        let down = |k: i32| unsafe { GetAsyncKeyState(k) } < 0;
+        down(0xA3) && ![0x10, 0x12, 0xA2, 0x5B, 0x5C].into_iter().any(down)
+    }
+}
+
 /// What to do to start talking, the way it is set up.
 pub fn how_to(key: &str, mode: &str) -> String {
     match talk_label(key) {
@@ -1090,6 +1133,31 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                     return 1;
                 }
             }
+            // Right Ctrl + ←: the last words again. The arrow, its repeats and its release are kept
+            if key.vkCode == AGAIN_ARROW {
+                if down {
+                    let before = ARROW_TAKEN.load(Relaxed);
+                    let repeat = before != 0 && key.time.wrapping_sub(before) <= 2500;
+                    if repeat || (!ARROW_PLAIN.load(Relaxed) && ARROW_AGAIN.load(Relaxed) && right_ctrl_alone()) {
+                        ARROW_TAKEN.store(key.time.max(1), Relaxed);
+                        if !repeat {
+                            // what Right Ctrl began to record was this shortcut: drop it first
+                            if talk == 0xA3 && HELD.load(Relaxed) {
+                                send(2);
+                            }
+                            send(7);
+                        }
+                        return 1;
+                    }
+                    ARROW_TAKEN.store(0, Relaxed);
+                    ARROW_PLAIN.store(true, Relaxed);
+                } else {
+                    ARROW_PLAIN.store(false, Relaxed);
+                    if ARROW_TAKEN.swap(0, Relaxed) != 0 {
+                        return 1;
+                    }
+                }
+            }
             // a real key (not a modifier) ends the run of pastes
             let modifier = matches!(key.vkCode, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
             if down && !modifier && key.vkCode != talk {
@@ -1290,6 +1358,42 @@ mod tests {
         assert_eq!(press_at(0x20, true, 30_000).0, vec![0, 1]);
         press_at(0x20, false, 30_100);
         MODS.with(|m| m.set(0));
+    }
+
+    #[test]
+    fn right_ctrl_and_left_arrow_paste_again() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        ID.store(WM_APP as i32, Relaxed);
+        TARGET.store(0, Relaxed);
+        TALK.store(0xA3, Relaxed);
+        HELD.store(false, Relaxed);
+        arrow_again(true);
+        let ctrl = |down: bool| RIGHT_CTRL.with(|c| c.set(down));
+        // on its own the arrow stays the program's
+        assert_eq!(press(0x25, true), (vec![], false));
+        assert_eq!(press(0x25, false), (vec![], false));
+        // the recording Right Ctrl began is dropped, then the words are pasted
+        ctrl(true);
+        assert_eq!(press(0xA3, true), (vec![1], false));
+        assert_eq!(press_at(0x25, true, 10_000), (vec![2, 7], true));
+        assert_eq!(press_at(0x25, true, 10_030), (vec![], true));
+        assert_eq!(press_at(0x25, false, 10_100), (vec![], true));
+        assert_eq!(press(0xA3, false), (vec![0], false));
+        // an arrow already held when Right Ctrl comes down: its release must reach Windows
+        ctrl(false);
+        press(0x25, true);
+        ctrl(true);
+        assert!(!press(0x25, true).1);
+        assert!(!press(0x25, false).1);
+        // with Shift it selects words, as everywhere
+        MODS.with(|m| m.set(4));
+        assert!(!press(0x25, true).1);
+        press(0x25, false);
+        MODS.with(|m| m.set(0));
+        arrow_again(false);
+        assert!(!press(0x25, true).1);
+        press(0x25, false);
+        ctrl(false);
     }
 
     #[test]

@@ -199,7 +199,7 @@ impl App {
             paste_way: self.cfg.paste_way.clone(),
             cancel: if self.cfg.cancel_vk == 0 { String::new() } else { sys::chord_name(self.cfg.cancel_mods, self.cfg.cancel_vk) },
             capturing_cancel: self.capturing_cancel,
-            again: if self.cfg.again_vk == 0 { String::new() } else { sys::chord_name(self.cfg.again_mods, self.cfg.again_vk) },
+            again: sys::again_name(self.cfg.again_mods, self.cfg.again_vk),
             capturing_again: self.capturing_again,
             keep_audio: self.cfg.keep_audio,
             history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star, e.key())).collect() } else { Vec::new() },
@@ -444,7 +444,7 @@ impl App {
             Item::CancelCapture => self.capturing_cancel = true,
             Item::AgainCapture => self.capturing_again = true,
             Item::AgainKey(vk) => {
-                (self.cfg.again_vk, self.cfg.again_mods) = (vk, if vk == 0 { 0 } else { MOD_CONTROL });
+                (self.cfg.again_vk, self.cfg.again_mods) = (vk, 0);
                 self.cfg.save();
                 if !self.bind_again() {
                     self.status = "Another program already uses that combination.".into();
