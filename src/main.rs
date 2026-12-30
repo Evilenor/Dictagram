@@ -287,6 +287,7 @@ impl App {
     fn register(&mut self) {
         sys::set_talk_key(&self.cfg.talk_key);
         sys::hook_right_ctrl(self.main, WM_CTRL as i32);
+        sys::set_combo(self.cfg.combo, self.cfg.mods, self.cfg.vk);
         overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
         worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
         worker::RECORD.store(self.cfg.history && self.cfg.keep_audio > 0, Ordering::SeqCst);
@@ -995,9 +996,7 @@ impl App {
         unsafe {
             KillTimer(self.main, 5);
             ShowWindow(self.popup, SW_HIDE);
-            if !self.visible {
-                UnregisterHotKey(self.main, ESCAPE);
-            }
+            UnregisterHotKey(self.main, ESCAPE);
         }
     }
 

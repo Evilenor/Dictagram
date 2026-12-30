@@ -715,8 +715,13 @@ impl App {
             }
         }
         if self.capturing_cancel {
-            if vk != VK_ESCAPE && mods == 0 && !(VK_F1..=VK_F24).contains(&vk) {
+            if vk != VK_ESCAPE && !sys::shortcut_fits(mods, vk as u32) {
                 return;
+            }
+            let shortcut = self.cfg.combo && (mods, vk as u32) == (self.cfg.mods, self.cfg.vk);
+            if shortcut || (mods == 0 && vk as u32 == sys::talk_vk(&self.cfg.talk_key)) {
+                self.status = "That key already starts dictation. Pick another one to cancel with.".into();
+                return self.refresh();
             }
             (self.cfg.cancel_mods, self.cfg.cancel_vk) = (mods, vk as u32);
             self.capturing_cancel = false;
@@ -724,8 +729,12 @@ impl App {
             return self.refresh();
         }
         if vk != VK_ESCAPE {
-            if mods == 0 && !(VK_F1..=VK_F24).contains(&vk) {
+            if !sys::shortcut_fits(mods, vk as u32) {
                 return;
+            }
+            if (mods, vk as u32) == (self.cfg.cancel_mods, self.cfg.cancel_vk) {
+                self.status = "That key already cancels dictation. Pick another one.".into();
+                return self.refresh();
             }
             (self.cfg.mods, self.cfg.vk, self.cfg.combo) = (mods, vk as u32, true);
             self.cfg.save();

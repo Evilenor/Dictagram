@@ -1463,7 +1463,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 combos.push(("Off", !m.combo && !waiting, Item::ShortcutUse(false)));
             }
             let about = match (waiting, m.combo, m.talk.as_str()) {
-                (true, ..) => "Ctrl, Alt or Shift with a key, or an F key. Esc cancels",
+                (true, ..) => "Ctrl or Alt with a key, or an F key. Esc cancels",
                 (_, false, _) => "Off: only the talk key above starts dictation",
                 (_, _, "off") => "Press it once to start, again to finish",
                 _ => "Another way: press it to start, again to finish",
@@ -1473,7 +1473,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             let esc = !waiting && m.cancel == "Esc";
             let other = if waiting { "Press\u{2026}" } else if m.cancel.is_empty() || m.cancel == "Esc" { "Other\u{2026}" } else { m.cancel.as_str() };
             let cancels = [("Esc", esc, Item::CancelKey(0x1B)), (other, waiting || (!m.cancel.is_empty() && !esc), Item::CancelCapture), ("Off", !waiting && m.cancel.is_empty(), Item::CancelKey(0))];
-            let about = if waiting { "Ctrl, Alt or Shift with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
+            let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
             g.chips("Cancel key", about, &cancels);
             }
             if section == 1 {

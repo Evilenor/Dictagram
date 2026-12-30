@@ -865,6 +865,7 @@ pub fn how_to(key: &str, mode: &str, shortcut: &str) -> String {
         Some(key) => match mode {
             "tap-hold" => format!("Tap or hold {key} and speak"),
             "tap" => format!("Tap {key} and speak"),
+            "double" => format!("Hold or double-tap {key} and speak"),
             _ => format!("Hold {key} and speak"),
         },
     }
@@ -923,6 +924,31 @@ fn other_held(talk: u32) -> bool {
     [0x5B, 0x5C, 0xA2, 0xA3, 0xA4, 0xA5]
         .iter()
         .any(|&vk| vk != talk && !(talk == 0xA5 && vk == 0xA2) && unsafe { GetAsyncKeyState(vk as i32) } < 0)
+}
+
+/// The keyboard shortcut as `vk | modifiers << 16`; 0 while it is off.
+static COMBO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(test)]
+thread_local!(static MODS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
+pub fn set_combo(on: bool, mods: u32, vk: u32) {
+    COMBO.store(if on { vk | mods << 16 } else { 0 }, Relaxed);
+}
+
+/// Alt 1, Ctrl 2, Shift 4, Win 8, as RegisterHotKey counts them.
+fn modifiers() -> u32 {
+    #[cfg(test)]
+    return MODS.with(|m| m.get());
+    #[cfg(not(test))]
+    {
+        let down = |k: i32| unsafe { GetAsyncKeyState(k) } < 0;
+        u32::from(down(0x12)) | u32::from(down(0x11)) << 1 | u32::from(down(0x10)) << 2 | u32::from(down(0x5B) || down(0x5C)) << 3
+    }
+}
+
+/// Whether a key with these modifiers can be a global shortcut.
+pub fn shortcut_fits(mods: u32, vk: u32) -> bool {
+    mods & (1 | 2 | 8) != 0 || (0x70..=0x87).contains(&vk) // Shift alone types capitals
 }
 
 /// Ctrl, Alt and Caps Lock held with something else is a shortcut, not talking.
@@ -994,9 +1020,10 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                 return 1;
             }
             let send = |what: usize| post(what, key.time);
-            // a real key (not a modifier, not the Ctrl+Shift+Space shortcut) ends the run of pastes
+            // a real key (not a modifier, not our own shortcut) ends the run of pastes
             let modifier = matches!(key.vkCode, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
-            let shortcut = key.vkCode == 0x20 && unsafe { GetAsyncKeyState(0x11) < 0 && GetAsyncKeyState(0x10) < 0 };
+            let combo = COMBO.load(Relaxed);
+            let shortcut = combo != 0 && combo == key.vkCode | modifiers() << 16;
             let talk = TALK.load(Relaxed);
             if down && !modifier && !shortcut && key.vkCode != talk {
                 TOUCHED.store(true, Relaxed);
@@ -1047,7 +1074,7 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                     0xA0 | 0xA1 if down => send(4),
                     // Win by itself is not a Ctrl shortcut
                     0x5B | 0x5C => {}
-                    // Win + Shift + S takes a picture of the panel; Ctrl + Shift + Space is our own
+                    // Win + Shift + S takes a picture of the panel; so is our own shortcut
                     _ if down && in_shortcuts(talk) && !shortcut && unsafe { GetAsyncKeyState(0x5B) >= 0 && GetAsyncKeyState(0x5C) >= 0 } => send(2),
                     _ => {}
                 }
@@ -1169,6 +1196,38 @@ mod tests {
         (sent, kept)
     }
 
+    /// The hook's state is shared: one test at a time.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn own_shortcut_does_not_end_a_run_of_pastes() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let window = 7 as HWND;
+        ID.store(WM_APP as i32, Relaxed);
+        TARGET.store(0, Relaxed);
+        TALK.store(0xA3, Relaxed);
+        HELD.store(false, Relaxed);
+        set_combo(true, 3, 0x44); // Ctrl + Alt + D
+        pasted(window);
+        MODS.with(|m| m.set(3));
+        press(0x44, true);
+        MODS.with(|m| m.set(0));
+        assert!(follows_on(window), "our own shortcut counted as typing");
+        press(0x44, true); // a plain D is typing
+        assert!(!follows_on(window));
+    }
+
+    #[test]
+    fn shift_alone_is_no_shortcut() {
+        assert!(!shortcut_fits(4, 0x41), "Shift + A would take capital A away");
+        assert!(shortcut_fits(3, 0x44) && shortcut_fits(0, 0x77) && shortcut_fits(4, 0x77));
+    }
+
+    #[test]
+    fn double_tap_also_holds() {
+        assert_eq!(how_to("rctrl", "double", "X"), "Hold or double-tap Right Ctrl and speak");
+    }
+
     #[test]
     fn talk_key_names() {
         assert_eq!(talk_label("rctrl"), Some("Right Ctrl"));
@@ -1199,6 +1258,7 @@ mod tests {
 
     #[test]
     fn talk_key_choices() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         talk_key_in_another_shortcut();
         // no window: what the hook posts lands in this thread's own queue
         ID.store(WM_APP as i32, Relaxed);
