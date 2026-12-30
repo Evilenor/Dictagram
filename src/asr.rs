@@ -141,6 +141,8 @@ pub struct Engine {
     pub mixed: bool,
     /// Long text is split into paragraphs.
     paragraphs: bool,
+    /// The accurate pass failed somewhere and the live words were kept: worth telling the person.
+    pub missed: bool,
     /// The last language not written in Latin letters.
     home: String,
 }
@@ -185,7 +187,7 @@ impl Engine {
         lid.set_vad(&vad).map_err(|e| format!("silero_vad.onnx: {e}"))?;
         let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 4));
         lid.set_threads(threads);
-        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, home: "fa".into() })
+        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, missed: false, home: "fa".into() })
     }
 
     pub fn set_paragraphs(&mut self, on: bool) {
@@ -840,7 +842,10 @@ impl Dictation {
         let (lang, mut words) = match e.sentence(head, &self.lang, self.forced, self.sure) {
             Ok(read) => read,
             // the accurate pass failed: what is already on screen is kept, never thrown away
-            Err(_) if !heard.is_empty() => (self.lang.clone(), replaced_words(heard.clone(), &self.rules)),
+            Err(_) if !heard.is_empty() => {
+                e.missed = true;
+                (self.lang.clone(), replaced_words(heard.clone(), &self.rules))
+            }
             Err(why) => return Err(why),
         };
         // a second reading must not swallow what was already on screen
@@ -952,6 +957,7 @@ impl Dictation {
             if self.done.is_empty() {
                 return Err(why);
             }
+            e.missed = true;
         }
         Ok((self.lang, self.done))
     }

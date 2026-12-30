@@ -128,6 +128,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         return Ok(());
                     }
                     let e = ready(&mut engine)?;
+                    e.missed = false;
                     e.set_paragraphs(paragraphs);
                     e.mixed = mixed;
                     (e.phrases, e.rules) = words;
@@ -174,7 +175,12 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         let mut failed = None;
                         if let (Some(d), Some(e)) = (dictation.take(), engine.as_mut()) {
                             match d.finish(e) {
-                                Ok((lang, words)) => (last, text) = (lang, join(&words)),
+                                Ok((lang, words)) => {
+                                    (last, text) = (lang, join(&words));
+                                    if std::mem::take(&mut e.missed) {
+                                        shared.lock().unwrap().notice = Some("Part of this dictation could not be checked again; please read it over".into());
+                                    }
+                                }
                                 Err(err) => failed = Some(err),
                             }
                         }
