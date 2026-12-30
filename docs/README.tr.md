@@ -20,6 +20,13 @@
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 
+## Gelecek özellikler
+
+Sonraki güncellemeler için planlandı, henüz kesin tarih yok:
+
+- **macOS, Linux ve Android** sürümleri.
+- Açık kaynaklı TinyTranslate modelleriyle 82 dil arasında **çevrimdışı çeviri**: dikte, altyazı, dosya ve kopyalanan metin, hepsi cihazınızda.
+
 ## Kurulum
 
 `Dictagram-Setup.exe` dosyasını indirip çalıştırın. Kurulum dosyası imzasız olduğu için SmartScreen uyarırsa **More info → Run anyway** seçin. İlk açılışta kurulum penceresi klavyelerinize göre dil önerir, modelleri indirir ve nasıl dikte edileceğini gösterir.

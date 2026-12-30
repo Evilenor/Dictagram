@@ -20,6 +20,13 @@
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 
+## 即将推出
+
+计划在后续更新中加入，具体日期尚未确定：
+
+- **macOS、Linux 和 Android** 版本。
+- 使用开源 TinyTranslate 模型在 82 种语言之间进行**离线翻译**：听写内容、字幕、文件和复制的文本，全部在本机完成。
+
 ## 安装
 
 下载并运行 `Dictagram-Setup.exe`。安装程序未签名，如出现 SmartScreen 提示，请选择 **More info → Run anyway**。首次运行时，向导会根据您的键盘布局推荐语言、下载模型，并演示如何听写。

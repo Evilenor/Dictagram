@@ -31,6 +31,13 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away.
 - **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
 
+## Upcoming features
+
+Planned for future updates, with no fixed dates yet:
+
+- **macOS, Linux and Android** versions.
+- **Offline translation** between 82 languages with the open-source TinyTranslate models: translate what you dictate, subtitles, files and copied text, all on your device.
+
 ## Screenshots
 
 | 🎙️ Dictation settings | 🌍 73 languages, tiny models |
@@ -59,9 +66,8 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 |---|---|
 | Tap Right Ctrl | talk hands-free, tap again to finish |
 | Hold Right Ctrl | talk, release to paste |
-| Ctrl + Shift + Space | start and finish |
 
-Make it yours under **Dictation**: pick the key (Right Ctrl, Right Alt, Caps Lock, an F key, Insert, Scroll Lock, Menu or a mouse side button) and how it works (tap or hold, hold only, tap only or double-tap). The keyboard shortcut can be changed or switched off. Accuracy depends on the language, your microphone and the noise around you; names and rare words can come out wrong.
+Make it yours under **Dictation**: pick the key (Right Ctrl, Right Alt, Caps Lock, an F key, Insert, Scroll Lock, Menu or a mouse side button) and how it works (tap or hold, hold only, tap only or double-tap). No Right Ctrl on your keyboard (some laptops and tablets have none)? Pick another key on the last page of the first run, or under **Dictation**; you can also press your own key or combination. Accuracy depends on the language, your microphone and the noise around you; names and rare words can come out wrong.
 
 ## Privacy
 

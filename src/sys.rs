@@ -16,8 +16,6 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 #[derive(Clone)]
 pub struct Config {
-    pub mods: u32,
-    pub vk: u32,
     /// Empty: detect automatically.
     pub lang: String,
     pub mixed: bool,
@@ -45,7 +43,6 @@ pub struct Config {
     pub archived: String,
     pub formats: String,
     /// The key combination above also starts and finishes.
-    pub combo: bool,
     /// The key to talk with: rctrl, ralt, caps, off, or "vk:" and a virtual key number.
     pub talk_key: String,
     /// What that key does: one of `TALK_MODES`.
@@ -118,20 +115,25 @@ pub fn data_dir() -> PathBuf {
 }
 
 impl Config {
-    /// As installed: Right Ctrl and Ctrl+Shift+Space.
+    /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { mods: MOD_CONTROL | MOD_SHIFT, vk: VK_SPACE as u32, combo: true, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5 }
+        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5 }
     }
 
     pub fn load() -> Config {
+        Config::read(&std::fs::read_to_string(data_dir().join("settings.txt")).unwrap_or_default())
+    }
+
+    fn read(text: &str) -> Config {
         let mut c = Config::new();
         // 0.1.5 wrote "mute=false" for everyone who never chose it; that is turned on once
         let mut chosen = false;
-        for line in std::fs::read_to_string(data_dir().join("settings.txt")).unwrap_or_default().lines() {
+        let mut old = (MOD_CONTROL | MOD_SHIFT, VK_SPACE as u32);
+        for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k {
-                "mods" => c.mods = v.parse().unwrap_or(c.mods),
-                "vk" => c.vk = v.parse().unwrap_or(c.vk),
+                "mods" => old.0 = v.parse().unwrap_or(old.0),
+                "vk" => old.1 = v.parse().unwrap_or(old.1),
                 "lang" => c.lang = v.to_string(),
                 "mixed" => c.mixed = v == "true",
                 "paragraphs" => c.paragraphs = v == "true",
@@ -150,7 +152,6 @@ impl Config {
             "archived" => c.archived = v.to_string(),
             "formats" => c.formats = v.to_string(),
                 "talk_key" => c.talk_key = v.to_string(),
-                "combo" => c.combo = v == "true",
                 "talk_mode" if TALK_MODES.contains(&v) => c.talk_mode = v.to_string(),
                 "panel" => c.panel = v.to_string(),
                 "sounds" => c.sounds = v == "true",
@@ -172,16 +173,22 @@ impl Config {
             }
         }
         c.mute |= !chosen;
-        // with no talk key the combination is the only way in
-        c.combo |= c.talk_key == "off";
+        // up to 0.1.5 a second, press-to-start shortcut existed; with no talk key it was the only way in
+        if c.talk_key == "off" {
+            let kept = (old.0 < 16 && old.1 < 256).then(|| talk_name(old.1 | old.0 << 16)).flatten();
+            match kept {
+                Some(name) => (c.talk_key, c.talk_mode) = (name, "tap".into()),
+                None => c.talk_key = "rctrl".into(),
+            }
+        }
         c
     }
 
     pub fn save(&self) {
         let c = self;
         let text = format!(
-            "mods={}\nvk={}\nlang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\ntalk_mode={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\ncombo={}\n",
-            c.mods, c.vk, c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir, c.combo
+            "lang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\ntalk_mode={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\n",
+            c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let more = format!(
             "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\nmute_set=1\n",
@@ -198,9 +205,6 @@ impl Config {
         }
     }
 
-    pub fn shortcut_name(&self) -> String {
-        chord_name(self.mods, self.vk)
-    }
 }
 
 /// Keys pressed together, such as "Ctrl + Shift + Space".
@@ -777,12 +781,13 @@ unsafe extern "system" fn clicked(code: i32, wp: usize, lp: isize) -> isize {
             if captured(vk, down) {
                 return 1;
             }
-            let foreign = down && !HELD.load(Relaxed) && other_held(vk);
-            if down {
+            let ours = TALK.load(Relaxed) == vk;
+            let foreign = ours && down && !HELD.load(Relaxed) && other_held(vk);
+            if ours && down {
                 PASSED.store(foreign, Relaxed);
             }
-            let passed = foreign || (!down && PASSED.swap(false, Relaxed));
-            if TALK.load(Relaxed) == vk && !passed {
+            let passed = foreign || (ours && !down && PASSED.swap(false, Relaxed));
+            if ours && !passed {
                 if down {
                     // a button does not repeat: one already down means its release was lost
                     if HELD.swap(true, Relaxed) {
@@ -831,19 +836,28 @@ const TALK_KEYS: [(u32, &str); 32] = [
     (0x80, "F17"), (0x81, "F18"), (0x82, "F19"), (0x83, "F20"), (0x84, "F21"), (0x85, "F22"), (0x86, "F23"), (0x87, "F24"),
 ];
 
-/// The virtual key a saved talk key stands for; 0 for none. An unknown one is Right Ctrl.
+/// The key a saved shortcut stands for, as `vk | modifiers << 16`; 0 for none. An unknown one is Right Ctrl.
 pub fn talk_vk(name: &str) -> u32 {
+    let chord = |name: &str| {
+        let (mods, vk) = name.strip_prefix("chord:")?.split_once(':')?;
+        let (mods, vk): (u32, u32) = (mods.parse().ok()?, vk.parse().ok()?);
+        (mods > 0 && mods < 16 && vk > 0 && vk < 256 && shortcut_fits(mods, vk)).then_some(vk | mods << 16)
+    };
     match name {
         "rctrl" => 0xA3,
         "ralt" => 0xA5,
         "caps" => 0x14,
         "off" => 0,
-        other => other.strip_prefix("vk:").and_then(|n| n.parse().ok()).filter(|v| TALK_KEYS.iter().any(|k| k.0 == *v)).unwrap_or(0xA3),
+        other => other.strip_prefix("vk:").and_then(|n| n.parse().ok()).filter(|v| TALK_KEYS.iter().any(|k| k.0 == *v)).or_else(|| chord(other)).unwrap_or(0xA3),
     }
 }
 
-/// How a key is written in the settings file; None for a key that cannot be used.
-pub fn talk_name(vk: u32) -> Option<String> {
+/// How a shortcut is written in the settings file; None for one that would take typing away.
+pub fn talk_name(code: u32) -> Option<String> {
+    let (vk, mods) = (code & 0xFFFF, code >> 16);
+    if mods != 0 {
+        return shortcut_fits(mods, vk).then(|| format!("chord:{mods}:{vk}"));
+    }
     TALK_KEYS.iter().any(|k| k.0 == vk).then(|| match vk {
         0xA3 => "rctrl".into(),
         0xA5 => "ralt".into(),
@@ -852,16 +866,19 @@ pub fn talk_name(vk: u32) -> Option<String> {
     })
 }
 
-/// What the chosen talk key is called; None when it is switched off.
-pub fn talk_label(name: &str) -> Option<&'static str> {
-    let vk = talk_vk(name);
-    TALK_KEYS.iter().find(|k| k.0 == vk).map(|k| k.1)
+/// What the chosen shortcut is called; None when there is none.
+pub fn talk_label(name: &str) -> Option<String> {
+    let code = talk_vk(name);
+    if code >> 16 != 0 {
+        return Some(chord_name(code >> 16, code & 0xFFFF));
+    }
+    TALK_KEYS.iter().find(|k| k.0 == code).map(|k| k.1.to_string())
 }
 
 /// What to do to start talking, the way it is set up.
-pub fn how_to(key: &str, mode: &str, shortcut: &str) -> String {
+pub fn how_to(key: &str, mode: &str) -> String {
     match talk_label(key) {
-        None => format!("Press {shortcut} and speak"),
+        None => "Choose a shortcut to start dictating".into(),
         Some(key) => match mode {
             "tap-hold" => format!("Tap or hold {key} and speak"),
             "tap" => format!("Tap {key} and speak"),
@@ -889,19 +906,51 @@ pub fn capture_talk_key(window: HWND) {
     CAPTURE.store(window as isize, Relaxed);
 }
 
-/// True: this key was taken for the settings.
+/// True: this key was taken for the settings. It keeps waiting until the window says stop.
 fn captured(vk: u32, down: bool) -> bool {
     if !down {
         return TAKEN.compare_exchange(vk, 0, Relaxed, Relaxed).is_ok();
+    }
+    if TAKEN.load(Relaxed) == vk {
+        return true; // its repeats
+    }
+    // modifiers wait for the key they belong to
+    if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
+        return false;
     }
     let window = CAPTURE.load(Relaxed);
     if window == 0 || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize != window {
         return false;
     }
-    CAPTURE.store(0, Relaxed);
     TAKEN.store(vk, Relaxed);
-    post(6, vk);
+    post(6, vk | if matches!(vk, 0x05 | 0x06) { 0 } else { modifiers() << 16 });
     true
+}
+
+/// A combination's main key never reaches Windows, so letting go of the others alone would open
+/// a menu or Start, or switch the typing language: an unused key in between prevents that.
+fn mask() {
+    #[cfg(not(test))]
+    std::thread::spawn(|| {
+        key(0xE8, false);
+        key(0xE8, true);
+    });
+}
+
+/// Forgets a held key whose release will not arrive.
+pub fn drop_hold() {
+    HELD.store(false, Relaxed);
+    PASSED.store(false, Relaxed);
+}
+
+/// True when `window` is another program's than `target`, which still exists: no words go there.
+pub fn strayed(target: HWND, window: HWND) -> bool {
+    let app = |w: HWND| {
+        let mut pid = 0u32;
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(w, &mut pid) };
+        pid
+    };
+    !target.is_null() && app(target) != 0 && app(window) != app(target)
 }
 
 /// Whether Windows has the key down. The tests press keys that no keyboard has.
@@ -926,14 +975,8 @@ fn other_held(talk: u32) -> bool {
         .any(|&vk| vk != talk && !(talk == 0xA5 && vk == 0xA2) && unsafe { GetAsyncKeyState(vk as i32) } < 0)
 }
 
-/// The keyboard shortcut as `vk | modifiers << 16`; 0 while it is off.
-static COMBO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 #[cfg(test)]
 thread_local!(static MODS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
-
-pub fn set_combo(on: bool, mods: u32, vk: u32) {
-    COMBO.store(if on { vk | mods << 16 } else { 0 }, Relaxed);
-}
 
 /// Alt 1, Ctrl 2, Shift 4, Win 8, as RegisterHotKey counts them.
 fn modifiers() -> u32 {
@@ -1007,6 +1050,8 @@ pub fn hook_right_ctrl(hwnd: HWND, id: i32) {
     ID.store(id, Relaxed);
     if TARGET.swap(hwnd as isize, Relaxed) == 0 {
         watch_input();
+        // told when the screen locks: a held key is let go where no hook hears it
+        unsafe { windows_sys::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(hwnd, 0) };
     }
 }
 
@@ -1020,12 +1065,29 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                 return 1;
             }
             let send = |what: usize| post(what, key.time);
-            // a real key (not a modifier, not our own shortcut) ends the run of pastes
-            let modifier = matches!(key.vkCode, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
-            let combo = COMBO.load(Relaxed);
-            let shortcut = combo != 0 && combo == key.vkCode | modifiers() << 16;
             let talk = TALK.load(Relaxed);
-            if down && !modifier && !shortcut && key.vkCode != talk {
+            let (main, need) = (talk & 0xFFFF, talk >> 16);
+            // a combination: only its main key is ours, and only when the others are down
+            if need != 0 && key.vkCode == main {
+                // after a long silence a down is no repeat: the release never arrived
+                if down && key.time.wrapping_sub(LAST.swap(key.time, Relaxed)) > 2500 && HELD.swap(false, Relaxed) {
+                    send(0);
+                }
+                if down && (HELD.load(Relaxed) || modifiers() == need) {
+                    if !HELD.swap(true, Relaxed) {
+                        send(1);
+                        mask();
+                    }
+                    return 1;
+                }
+                if !down && HELD.swap(false, Relaxed) {
+                    send(0);
+                    return 1;
+                }
+            }
+            // a real key (not a modifier) ends the run of pastes
+            let modifier = matches!(key.vkCode, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
+            if down && !modifier && key.vkCode != talk {
                 TOUCHED.store(true, Relaxed);
             }
             if talk != 0 && key.vkCode == talk {
@@ -1071,11 +1133,11 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                     // some keyboards only report its release
                     0x2C => send(4),
                     // Shift: hands-free, also the middle of Win+Shift+S
-                    0xA0 | 0xA1 if down => send(4),
+                    0xA0 | 0xA1 if down && need & 4 == 0 => send(4),
                     // Win by itself is not a Ctrl shortcut
                     0x5B | 0x5C => {}
-                    // Win + Shift + S takes a picture of the panel; so is our own shortcut
-                    _ if down && in_shortcuts(talk) && !shortcut && unsafe { GetAsyncKeyState(0x5B) >= 0 && GetAsyncKeyState(0x5C) >= 0 } => send(2),
+                    // Win + Shift + S takes a picture of the panel
+                    _ if down && in_shortcuts(talk) && unsafe { GetAsyncKeyState(0x5B) >= 0 && GetAsyncKeyState(0x5C) >= 0 } => send(2),
                     _ => {}
                 }
             }
@@ -1200,21 +1262,52 @@ mod tests {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
-    fn own_shortcut_does_not_end_a_run_of_pastes() {
+    fn a_combination_talks_like_any_key() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let window = 7 as HWND;
         ID.store(WM_APP as i32, Relaxed);
         TARGET.store(0, Relaxed);
-        TALK.store(0xA3, Relaxed);
+        TALK.store(talk_vk("chord:6:32"), Relaxed);
         HELD.store(false, Relaxed);
-        set_combo(true, 3, 0x44); // Ctrl + Alt + D
+        let window = 7 as HWND;
         pasted(window);
-        MODS.with(|m| m.set(3));
-        press(0x44, true);
-        MODS.with(|m| m.set(0));
+        MODS.with(|m| m.set(6));
+        assert_eq!(press_at(0x20, true, 10_000), (vec![1], true));
+        assert_eq!(press_at(0x20, true, 10_030), (vec![], true)); // repeating
+        assert_eq!(press(0xA0, true), (vec![], false)); // Shift is part of it: not hands-free
+        MODS.with(|m| m.set(0)); // the modifiers let go first
+        assert_eq!(press_at(0x20, false, 10_200), (vec![0], true));
         assert!(follows_on(window), "our own shortcut counted as typing");
-        press(0x44, true); // a plain D is typing
+        assert_eq!(press(0x20, true), (vec![], false)); // a plain space is typing
+        assert_eq!(press(0x20, false), (vec![], false));
         assert!(!follows_on(window));
+        MODS.with(|m| m.set(6)); // a release that never arrived
+        press_at(0x20, true, 20_000);
+        assert_eq!(press_at(0x20, true, 30_000).0, vec![0, 1]);
+        press_at(0x20, false, 30_100);
+        MODS.with(|m| m.set(0));
+    }
+
+    #[test]
+    fn combination_names() {
+        assert_eq!(talk_name(0x20 | 6 << 16).as_deref(), Some("chord:6:32"));
+        assert_eq!(talk_label("chord:3:68").as_deref(), Some("Ctrl + Alt + D"));
+        assert_eq!(talk_name(0x41 | 4 << 16), None); // Shift + A types
+        assert_eq!(talk_vk("chord:0:65"), 0xA3);
+    }
+
+    #[test]
+    fn the_old_second_shortcut_moves_over() {
+        let c = Config::read("talk_key=off\nmods=6\nvk=32\ncombo=true\n");
+        assert_eq!((c.talk_key.as_str(), c.talk_mode.as_str()), ("chord:6:32", "tap"));
+        assert_eq!(Config::read("talk_key=rctrl\nmods=3\nvk=68\ncombo=true\n").talk_key, "rctrl");
+    }
+
+    #[test]
+    fn words_stay_in_their_program() {
+        let (desktop, shell) = unsafe { (GetDesktopWindow(), GetShellWindow()) };
+        assert!(strayed(shell, desktop));
+        assert!(!strayed(shell, shell));
+        assert!(!strayed(null_mut(), desktop)); // started from the tray: wherever the focus is
     }
 
     #[test]
@@ -1225,19 +1318,19 @@ mod tests {
 
     #[test]
     fn double_tap_also_holds() {
-        assert_eq!(how_to("rctrl", "double", "X"), "Hold or double-tap Right Ctrl and speak");
+        assert_eq!(how_to("rctrl", "double"), "Hold or double-tap Right Ctrl and speak");
     }
 
     #[test]
     fn talk_key_names() {
-        assert_eq!(talk_label("rctrl"), Some("Right Ctrl"));
+        assert_eq!(talk_label("rctrl").as_deref(), Some("Right Ctrl"));
         assert_eq!(talk_label("off"), None);
         assert_eq!(talk_name(0x77).as_deref(), Some("vk:119"));
-        assert_eq!(talk_label("vk:119"), Some("F8"));
+        assert_eq!(talk_label("vk:119").as_deref(), Some("F8"));
         assert_eq!(talk_vk("vk:65"), 0xA3); // a letter can never be it
         assert_eq!(talk_name(0x41), None);
-        assert_eq!(how_to("rctrl", "tap-hold", "X"), "Tap or hold Right Ctrl and speak");
-        assert_eq!(how_to("off", "tap", "X"), "Press X and speak");
+        assert_eq!(how_to("rctrl", "tap-hold"), "Tap or hold Right Ctrl and speak");
+        assert_eq!(how_to("off", "tap"), "Choose a shortcut to start dictating");
     }
 
     fn talk_key_in_another_shortcut() {

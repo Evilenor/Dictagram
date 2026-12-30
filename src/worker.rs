@@ -38,6 +38,8 @@ pub struct Shared {
     pub again: Option<(String, Result<String, String>)>,
     pub error: String,
     pub notice: Option<String>,
+    /// Recordings of dictations the recognizer failed on part-way.
+    pub rescued: Vec<String>,
 }
 
 /// The dictation the user closed last: what is still queued for it is thrown away unheard.
@@ -157,7 +159,14 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         heard.extend(chunk.iter().map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16));
                     }
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {
-                        d.push(e, &chunk)?;
+                        if let Err(err) = d.push(e, &chunk) {
+                            let audio = if RECORD.load(SeqCst) && !heard.is_empty() { crate::history::keep_recording(&heard).unwrap_or_default() } else { String::new() };
+                            heard.clear();
+                            if !audio.is_empty() {
+                                shared.lock().unwrap().rescued.push(audio);
+                            }
+                            return Err(err);
+                        }
                         show(d, current);
                     }
                 }

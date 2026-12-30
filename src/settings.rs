@@ -33,7 +33,7 @@ mod news_tests {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Item { Win(u8),
-    Tab(Tab), Subs(Style), Shortcut, ShortcutUse(bool), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
+    Tab(Tab), Subs(Style), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
@@ -185,10 +185,6 @@ pub struct Model {
     pub subtitles: Style,
     pub file_langs: Vec<(&'static str, bool)>,
     pub formats: String,
-    pub shortcut: String,
-    /// The key combination works, and whether a new one is being waited for.
-    pub combo: bool,
-    pub capturing_combo: bool,
     pub talk: String,
     pub talk_mode: String,
     pub capturing_talk: bool,
@@ -301,7 +297,7 @@ enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power,
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
-        Item::Shortcut => Icon::Key, Item::Language | Item::FileLangs => Icon::Globe, Item::Mixed => Icon::Swap,
+        Item::TalkCapture => Icon::Key, Item::Language | Item::FileLangs => Icon::Globe, Item::Mixed => Icon::Swap,
         Item::Paragraphs => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
@@ -1045,7 +1041,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Talk key" => Some(Icon::Mic), "How the key works" => Some(Icon::Tap), "Keyboard shortcut" => Some(Icon::Key), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Stop), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Where it appears" => Some(Icon::Size), _ => None };
+        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Stop), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Where it appears" => Some(Icon::Size), _ => None };
         let lead = if icon.is_some() { 60.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -1420,55 +1416,38 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     }
     match m.tab {
         Tab::Dictation => {
-            g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode, &m.shortcut), 108.0, Page::paint_hero);
+            g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode), 108.0, Page::paint_hero);
             let section = SECTION.load(std::sync::atomic::Ordering::SeqCst);
             g.sections(section);
             if section == 0 {
-            let custom = !matches!(m.talk.as_str(), "rctrl" | "ralt" | "caps" | "off");
-            let other = match crate::sys::talk_label(&m.talk) {
+            let custom = !matches!(m.talk.as_str(), "rctrl" | "ralt" | "caps");
+            let label = crate::sys::talk_label(&m.talk).unwrap_or_default();
+            let other = match custom {
                 _ if m.capturing_talk => "Press\u{2026}",
-                Some(name) if custom => name,
-                _ => "Other\u{2026}",
+                true => label.as_str(),
+                false => "Other\u{2026}",
             };
             let pick = |name: &'static str, key: &'static str| (name, !m.capturing_talk && m.talk == key, Item::TalkKey(key));
-            let keys = [pick("Right Ctrl", "rctrl"), pick("Right Alt", "ralt"), pick("Caps Lock", "caps"), (other, custom || m.capturing_talk, Item::TalkCapture), pick("Off", "off")];
+            let keys = [pick("Right Ctrl", "rctrl"), pick("Right Alt", "ralt"), pick("Caps Lock", "caps"), (other, custom || m.capturing_talk, Item::TalkCapture)];
             let about = match m.talk.as_str() {
-                _ if m.capturing_talk => "Press F1 to F24, Insert, Scroll Lock, Menu or a mouse side button. Esc cancels",
+                _ if m.capturing_talk => "Press a key, or a combination such as Ctrl + Shift + Space. Esc cancels",
                 "rctrl" => "Shortcuts such as Ctrl + C keep working",
                 "ralt" => "AltGr characters are off while this is chosen",
                 "caps" => "Caps Lock no longer changes case",
-                "off" => "Only the keyboard shortcut below starts dictation",
                 "vk:5" | "vk:6" => "This button no longer goes back or forward in other apps",
+                t if t.starts_with("chord:") => "Other apps no longer receive this combination",
                 _ => "Other apps no longer receive this key",
             };
-            g.chips("Talk key", about, &keys);
-            if m.talk != "off" {
-                let ways = [("Tap or hold", "tap-hold"), ("Hold only", "hold"), ("Tap only", "tap"), ("Double-tap", "double")]
-                    .map(|(name, way)| (name, m.talk_mode == way, Item::TalkMode(way)));
-                let does = match m.talk_mode.as_str() {
-                    "hold" => "Listens only while the key is down. A quick tap does nothing",
-                    "tap" => "One press starts, the next one finishes. Holding changes nothing",
-                    "double" => "Hold while you speak, or tap twice to talk hands-free",
-                    _ => "Tap to talk hands-free and tap again to finish, or hold and let go",
-                };
-                g.chips("How the key works", does, &ways);
-            }
-            let waiting = m.capturing_combo;
-            let mut combos = vec![
-                (m.shortcut.as_str(), m.combo && !waiting, Item::ShortcutUse(true)),
-                (if waiting { "Press\u{2026}" } else { "Change\u{2026}" }, waiting, Item::Shortcut),
-            ];
-            // with no talk key it is the only way in, so it cannot go off
-            if m.talk != "off" {
-                combos.push(("Off", !m.combo && !waiting, Item::ShortcutUse(false)));
-            }
-            let about = match (waiting, m.combo, m.talk.as_str()) {
-                (true, ..) => "Ctrl or Alt with a key, or an F key. Esc cancels",
-                (_, false, _) => "Off: only the talk key above starts dictation",
-                (_, _, "off") => "Press it once to start, again to finish",
-                _ => "Another way: press it to start, again to finish",
+            g.chips("Shortcut", about, &keys);
+            let ways = [("Tap or hold", "tap-hold"), ("Hold only", "hold"), ("Tap only", "tap"), ("Double-tap", "double")]
+                .map(|(name, way)| (name, m.talk_mode == way, Item::TalkMode(way)));
+            let does = match m.talk_mode.as_str() {
+                "hold" => "Listens only while the key is down. A quick tap does nothing",
+                "tap" => "One press starts, the next one finishes. Holding changes nothing",
+                "double" => "Hold while you speak, or tap twice to talk hands-free",
+                _ => "Tap to talk hands-free and tap again to finish, or hold and let go",
             };
-            g.chips("Keyboard shortcut", about, &combos);
+            g.chips("How it works", does, &ways);
             let waiting = m.capturing_cancel;
             let esc = !waiting && m.cancel == "Esc";
             let other = if waiting { "Press\u{2026}" } else if m.cancel.is_empty() || m.cancel == "Esc" { "Other\u{2026}" } else { m.cancel.as_str() };

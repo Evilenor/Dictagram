@@ -19,7 +19,7 @@ use dictagram::models_dir;
 use crate::canvas::{self, inside};
 use crate::settings::{self, Item, Lang, State, Tab};
 use crate::sys::{self, wide};
-use crate::{After, App, Menu, TOGGLE, after, download, downloads, history, jobs, point, with};
+use crate::{After, App, Menu, after, download, downloads, history, jobs, point, with};
 
 /// The window, hidden until asked for; also whether it got a glass backdrop, and its scale.
 pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
@@ -166,9 +166,6 @@ impl App {
                 codes.into_iter().map(|c| (c, self.cfg.file_langs.split(',').any(|o| o == c))).collect()
             },
             formats: self.cfg.formats.clone(),
-            shortcut: self.cfg.shortcut_name(),
-            combo: self.cfg.combo,
-            capturing_combo: self.capturing,
             talk: self.cfg.talk_key.clone(),
             talk_mode: self.cfg.talk_mode.clone(),
             capturing_talk: self.capturing_talk,
@@ -268,7 +265,7 @@ impl App {
         if code == 27 {
             return; // Escape is handled as a key press
         }
-        if !matches!(self.tab, Tab::Languages | Tab::History) || self.capturing || self.onboard.is_some() {
+        if !matches!(self.tab, Tab::Languages | Tab::History) || self.onboard.is_some() {
             return;
         }
         match code {
@@ -339,11 +336,6 @@ impl App {
         if !matches!(item, Item::Cue(_)) {
             self.end_edit(edit::KEEP);
         }
-        // a click anywhere else gives up waiting for a new shortcut, and brings the old one back
-        if self.capturing && item != Item::Shortcut {
-            self.capturing = false;
-            self.register();
-        }
         if self.capturing_cancel && item != Item::CancelCapture {
             self.capturing_cancel = false;
         }
@@ -359,14 +351,6 @@ impl App {
                     ShowWindow(self.page, if n == 0 { 6 } else if IsZoomed(self.page) != 0 { 9 } else { 3 });
                 }
             },
-            Item::ShortcutUse(on) => {
-                self.cfg.combo = on;
-                self.register();
-            }
-            Item::Shortcut => {
-                self.capturing = true;
-                unsafe { UnregisterHotKey(self.main, TOGGLE) };
-            }
             Item::Language | Item::Mic | Item::Silence | Item::FileLangs => {
                 // a second click on the row that opened the list closes it
                 let toggled = self.menu_from == Some(item) && self.menu_closed.is_some_and(|t| t.elapsed() < Duration::from_millis(250));
@@ -388,11 +372,6 @@ impl App {
             Item::TalkKey(name) => {
                 self.cfg.talk_key = name.into();
                 sys::set_talk_key(name);
-                // something must still start a dictation
-                if name == "off" && !self.cfg.combo {
-                    self.cfg.combo = true;
-                    self.register();
-                }
             }
             Item::TalkCapture => {
                 self.capturing_talk = true;
@@ -691,7 +670,7 @@ impl App {
             crate::news(hwnd);
         };
         let pack = download::PACKS[i];
-        let how = format!("{}.", sys::how_to(&self.cfg.talk_key, &self.cfg.talk_mode, &self.cfg.shortcut_name()));
+        let how = format!("{}.", sys::how_to(&self.cfg.talk_key, &self.cfg.talk_mode));
         downloads::start(&self.board, pack, post, move |result| {
             let what = pack.0.trim_end_matches(".tzf").split('-').map(language_name).collect::<Vec<_>>().join(" + ");
             match result {
@@ -702,9 +681,9 @@ impl App {
         });
     }
 
-    /// A key pressed while the shortcut row is waiting.
+    /// A key pressed while the cancel key is being chosen.
     fn capture(&mut self, vk: u16) {
-        if !(self.capturing || self.capturing_cancel) || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
+        if !self.capturing_cancel || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
             return;
         }
         let down = |k: u16| unsafe { GetKeyState(k as i32) } < 0;
@@ -714,51 +693,40 @@ impl App {
                 mods |= bit;
             }
         }
-        if self.capturing_cancel {
-            if vk != VK_ESCAPE && !sys::shortcut_fits(mods, vk as u32) {
-                return;
-            }
-            let shortcut = self.cfg.combo && (mods, vk as u32) == (self.cfg.mods, self.cfg.vk);
-            if shortcut || (mods == 0 && vk as u32 == sys::talk_vk(&self.cfg.talk_key)) {
-                self.status = "That key already starts dictation. Pick another one to cancel with.".into();
-                return self.refresh();
-            }
-            (self.cfg.cancel_mods, self.cfg.cancel_vk) = (mods, vk as u32);
-            self.capturing_cancel = false;
-            self.cfg.save();
+        if vk != VK_ESCAPE && !sys::shortcut_fits(mods, vk as u32) {
+            return;
+        }
+        if vk as u32 | mods << 16 == sys::talk_vk(&self.cfg.talk_key) {
+            self.status = "That key already starts dictation. Pick another one to cancel with.".into();
             return self.refresh();
         }
-        if vk != VK_ESCAPE {
-            if !sys::shortcut_fits(mods, vk as u32) {
-                return;
-            }
-            if (mods, vk as u32) == (self.cfg.cancel_mods, self.cfg.cancel_vk) {
-                self.status = "That key already cancels dictation. Pick another one.".into();
-                return self.refresh();
-            }
-            (self.cfg.mods, self.cfg.vk, self.cfg.combo) = (mods, vk as u32, true);
-            self.cfg.save();
-        }
-        self.capturing = false;
-        self.register();
+        (self.cfg.cancel_mods, self.cfg.cancel_vk) = (mods, vk as u32);
+        self.capturing_cancel = false;
+        self.cfg.save();
         self.refresh();
     }
 
-    /// The key pressed while "Other key" was waiting for one.
-    pub fn talk_captured(&mut self, vk: u32) {
-        if !std::mem::take(&mut self.capturing_talk) {
+    /// The key or combination pressed while "Other" was waiting; it waits on until one fits.
+    pub fn talk_captured(&mut self, code: u32) {
+        if !self.capturing_talk {
             return;
         }
-        if vk != VK_ESCAPE as u32 {
-            match sys::talk_name(vk) {
-                Some(name) => {
-                    self.cfg.talk_key = name;
-                    self.cfg.save();
-                    sys::set_talk_key(&self.cfg.talk_key);
-                }
-                None => self.status = "That key types text or belongs to Windows. Use an F key, Insert, Scroll Lock, Menu or a mouse side button.".into(),
+        if code != VK_ESCAPE as u32 {
+            if code == self.cfg.cancel_vk | self.cfg.cancel_mods << 16 {
+                self.status = "That key already cancels dictation. Pick another one.".into();
+                return self.refresh();
             }
+            let Some(name) = sys::talk_name(code) else {
+                self.status = "That key types text. Add Ctrl or Alt to it, or use an F key, Insert, Scroll Lock, Menu or a mouse side button.".into();
+                return self.refresh();
+            };
+            self.cfg.talk_key = name;
+            self.cfg.save();
+            sys::set_talk_key(&self.cfg.talk_key);
         }
+        self.status.clear();
+        self.capturing_talk = false;
+        sys::capture_talk_key(null_mut());
         self.refresh();
     }
 }
@@ -816,6 +784,18 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             });
             return if free { 2 } else { 1 };
         },
+        // WM_NCLBUTTONDBLCLK: the first run has no maximize button, so a double tap on it must not resize it
+        0x00A3 => {
+            let mut first = false;
+            with(|a| {
+                first = a.onboard.is_some();
+                None
+            });
+            if first {
+                return 0;
+            }
+            return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+        }
         WM_DPICHANGED => {
             let r = unsafe { &*(lp as *const RECT) };
             with(|a| {
@@ -834,13 +814,8 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 sys::capture_talk_key(null_mut());
                 a.refresh();
             }
-            // left for another app while waiting for a shortcut: keep the old one working
+            // left for another app while waiting for a key: stop waiting
             if std::mem::take(&mut a.capturing_cancel) {
-                a.refresh();
-            }
-            if a.capturing {
-                a.capturing = false;
-                a.register();
                 a.refresh();
             }
             None
@@ -907,7 +882,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             // Escape: give up a new shortcut, else clear the search, else close the window
             if wp as u16 == VK_ESCAPE && settings::NEWS.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 a.refresh();
-            } else if wp as u16 != VK_ESCAPE || a.capturing || a.capturing_cancel {
+            } else if wp as u16 != VK_ESCAPE || a.capturing_cancel {
                 a.capture(wp as u16);
             } else if a.query.is_empty() {
                 unsafe { PostMessageW(a.page, WM_CLOSE, 0, 0) };
@@ -956,10 +931,6 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             unsafe { ShowWindow(hwnd, SW_HIDE) };
             with(|a| {
                 a.end_edit(edit::KEEP);
-                if a.capturing {
-                    a.capturing = false;
-                    a.register();
-                }
                 a.capturing_cancel = false;
                 a.capturing_talk = false;
                 sys::capture_talk_key(null_mut());

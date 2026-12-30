@@ -255,11 +255,17 @@ impl Page<'_> {
         let s = self.s;
         let w = self.pix.width() as f32;
         let key = crate::sys::talk_label(&m.talk);
-        let name = key.map_or(m.shortcut.clone(), |k| k.to_string());
+        let name = key.clone().unwrap_or_default();
         let tapping = m.talk_mode == "tap";
         let (k, up) = arrive(t, 0.0);
         self.line_of("You are ready", 54.0 + up, 26.0, fade(WHITE, k), true);
-        self.line_of("This is all there is to it", 92.0 + up, 13.5, fade(DIM, k), false);
+        let waiting = m.capturing_talk;
+        let hint = match m.talk.as_str() {
+            _ if waiting => "Press the key or combination you want. Esc cancels",
+            "rctrl" => "No Right Ctrl on your keyboard? Pick another key below",
+            _ => "This is all there is to it",
+        };
+        self.line_of(hint, 92.0 + up, 13.5, fade(DIM, k), false);
         let c = (t - 0.6).max(0.0) % 6.0;
         let held = (0.6..4.2).contains(&c);
         let said = (((c - 1.0) / 2.8).clamp(0.0, 1.0) * SAID.len() as f32) as usize;
@@ -289,7 +295,10 @@ impl Page<'_> {
         } else {
             fill(&mut self.pix, cap, 16.0 * s, [52, 54, 64, 255]);
         }
-        self.text(&name, cap[0], cap[1] + 18.0 * s, cap[2], 16.0, WHITE, true, Some(Align::Center));
+        let shown = if waiting { "Press a key\u{2026}" } else { name.as_str() };
+        self.text(shown, cap[0], cap[1] + 18.0 * s, cap[2], 16.0, WHITE, true, Some(Align::Center));
+        // the picture of the key is a button too: people click it
+        self.hits.push((base, Item::TalkCapture));
         let say = match (held, landed) {
             (true, _) if tapping => "Listening: speak",
             (true, _) => "Holding: speak",
@@ -299,6 +308,25 @@ impl Page<'_> {
             _ => "Hold the key",
         };
         self.line_of(say, 336.0, 13.0, if landed { GREEN } else { LINK }, true);
+        // another key, right here: not every keyboard has Right Ctrl
+        let custom = !matches!(m.talk.as_str(), "rctrl" | "ralt" | "caps");
+        let other = if custom && !waiting { name.as_str() } else { "Other\u{2026}" };
+        let keys = [("Right Ctrl", m.talk == "rctrl", Item::TalkKey("rctrl")), ("Right Alt", m.talk == "ralt", Item::TalkKey("ralt")),
+            ("Caps Lock", m.talk == "caps", Item::TalkKey("caps")), (other, custom || waiting, Item::TalkCapture)];
+        for (n, (label, on, item)) in keys.into_iter().enumerate() {
+            let a = [w / 2.0 + (n as f32 * 112.0 - 220.0) * s, 362.0 * s, 104.0 * s, 32.0 * s];
+            if on {
+                canvas::face(&mut self.pix, a, 16.0 * s, s, 1.0);
+            } else {
+                fill(&mut self.pix, a, 16.0 * s, [44, 46, 56, 255]);
+            }
+            if self.hover == Some(item) {
+                fill(&mut self.pix, a, 16.0 * s, [255, 255, 255, 26]);
+            }
+            let label = self.fit(label, 96.0 * s, 13.0);
+            self.text(&label, a[0], a[1] + 7.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
+            self.hits.push((a, item));
+        }
         let tips = [
             (Icon::Swap, match (key, m.talk_mode.as_str()) {
                 (None, _) => "Press it once to start, and again to finish".to_string(),
@@ -312,7 +340,7 @@ impl Page<'_> {
         ];
         // a short window has no room for tips
         for (n, (icon, text)) in tips.into_iter().enumerate() {
-            let y = 370.0 + 44.0 * n as f32;
+            let y = 408.0 + 44.0 * n as f32;
             let (k, up) = arrive(t, 0.4 + 0.2 * n as f32);
             if y + 40.0 > high - 96.0 || k <= 0.0 {
                 continue;

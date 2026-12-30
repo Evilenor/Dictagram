@@ -76,6 +76,7 @@ const QUIET_MS: u32 = 200;
 const WM_FIELD: u32 = WM_APP + 5;
 /// The timer that brings back news that found the window busy.
 const RETRY: usize = 90;
+// no key is registered for this: the test scripts post it, the keyboard goes through the hook
 const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
 /// The key chosen for throwing a dictation away (Esc unless changed).
@@ -209,7 +210,6 @@ struct App {
     full: f32,
     /// The Languages page's last reading of the disk.
     listed: std::cell::RefCell<Option<(Instant, page::Listing)>>,
-    capturing: bool,
     /// "Other key" is waiting for one.
     capturing_talk: bool,
     capturing_cancel: bool,
@@ -287,16 +287,9 @@ impl App {
     fn register(&mut self) {
         sys::set_talk_key(&self.cfg.talk_key);
         sys::hook_right_ctrl(self.main, WM_CTRL as i32);
-        sys::set_combo(self.cfg.combo, self.cfg.mods, self.cfg.vk);
         overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
         worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
         worker::RECORD.store(self.cfg.history && self.cfg.keep_audio > 0, Ordering::SeqCst);
-        unsafe {
-            UnregisterHotKey(self.main, TOGGLE);
-            if self.cfg.combo && RegisterHotKey(self.main, TOGGLE, self.cfg.mods | MOD_NOREPEAT, self.cfg.vk) == 0 {
-                self.status = format!("{} is used by another app. Pick another shortcut.", self.cfg.shortcut_name());
-            }
-        }
     }
 
     /// One repaint of the settings window, after any mouse or key that is waiting.
@@ -568,6 +561,14 @@ impl App {
         self.hide();
     }
 
+    /// The screen locks or the PC goes to sleep: the key's release will not arrive, and nobody
+    /// should stay recorded behind a locked screen.
+    fn away(&mut self) {
+        sys::drop_hold();
+        self.down = None;
+        self.finish();
+    }
+
     fn hide(&mut self) {
         release(self.mic.take());
         (self.visible, self.finishing) = (false, false);
@@ -733,7 +734,8 @@ impl App {
             std::thread::sleep(Duration::from_millis(10));
             window = unsafe { GetForegroundWindow() };
         }
-        let paste = self.cfg.paste && window != self.page && !sys::out_of_reach(window);
+        // never into another program: the one it started in may refuse to come back to the front
+        let paste = self.cfg.paste && !sys::strayed(target, window) && window != self.page && !sys::out_of_reach(window);
         let way = if paste { field::Way::Typed } else { field::Way::Copied };
         field::send(field::Job { id, window: window as isize, text: text.to_owned(), way, seek: self.seek(), before: None }, self.main, WM_FIELD);
         true
@@ -826,6 +828,10 @@ impl App {
             (std::mem::take(&mut s.results), std::mem::take(&mut s.error), s.notice.take())
         };
         let again = self.shared.lock().unwrap().again.take();
+        let failed = !error.is_empty();
+        for audio in std::mem::take(&mut self.shared.lock().unwrap().rescued) {
+            history::add(&mut self.history, "", &audio, self.cfg.keep_audio as usize);
+        }
         if let Some((audio, outcome)) = &again {
             match outcome {
                 Ok(text) if !text.trim().is_empty() => {
@@ -864,7 +870,7 @@ impl App {
                 continue;
             };
             // the popup stays until the words are placed, so a slow program never looks like a hang
-            if !self.deliver(id, target, &text, &audio) {
+            if !self.deliver(id, target, &text, &audio) && !(failed && id == self.utterance) {
                 self.put_away(id);
             }
         }
@@ -1032,8 +1038,10 @@ impl App {
         self.close_menu();
         match id {
             1 => {
-                self.start();
-                self.target = null_mut(); // wherever the focus is when you finish
+                if !self.visible || self.finishing {
+                    self.start();
+                    self.target = null_mut(); // wherever the focus is when you finish
+                }
             }
             2 => {
                 (self.tab, self.scroll) = (Tab::Files, 0.0);
@@ -1533,6 +1541,15 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return 0;
         }
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT, // never steal the focus from where you type
+        // WM_WTSSESSION_CHANGE: locked; WM_POWERBROADCAST: going to sleep
+        0x02B1 if wp == 7 => with(|a| {
+            a.away();
+            None
+        }),
+        0x0218 if wp == 4 => with(|a| {
+            a.away();
+            None
+        }),
         // Windows is shutting down or signing out
         WM_ENDSESSION if wp != 0 => with(|a| {
             mute::back_now();
@@ -1633,7 +1650,7 @@ fn main() {
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
-            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing: false, capturing_talk: false, capturing_cancel: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
+            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
             onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();
