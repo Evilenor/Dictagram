@@ -190,7 +190,9 @@ pub fn render(dir: &Path) {
     model.hover = None;
     page("about.png", &model, &mut p, 0.0);
     settings::NEWS.store(true, std::sync::atomic::Ordering::SeqCst);
-    page("about_news.png", &model, &mut p, 200.0);
+    page("about_news.png", &model, &mut p, 0.0);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    page("about_news.png", &model, &mut p, 0.0);
     settings::NEWS.store(false, std::sync::atomic::Ordering::SeqCst);
     let _ = settings::draw(&mut p, &model, 885, 1600, 1.5, 0.0, false).0.save_png(dir.join("about_tall.png"));
     model.update = crate::update::State::Ready(crate::update::Release { version: "0.2.0".into(), url: String::new(), sha256: String::new() });

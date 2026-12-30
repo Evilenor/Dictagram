@@ -10,12 +10,15 @@ use dictagram::subs::{STYLES, Style};
 #[path = "onboard.rs"]
 pub mod onboard;
 
+#[path = "about.rs"]
+mod about;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab { Dictation, Files, Languages, Models, History, About }
 
 /// The first line is the version these notes belong to; a test holds it to the build's.
 const NOTES: &str = include_str!("../assets/whatsnew.txt");
-/// The notes are unfolded on the About page.
+/// The release notes are floating over the window.
 pub static NEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
@@ -36,7 +39,7 @@ pub enum Item { Win(u8),
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
-    Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
+    Sheet, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
 
 /// The subtitle line with the edit box on it.
@@ -933,111 +936,6 @@ impl Page<'_> {
         self.hits.push((a, item));
     }
 
-    fn about(&mut self, m: &Model) {
-        use crate::update::State;
-        self.hero("about", 196.0, Page::paint_about);
-        let modes = [("Automatic", true), ("Manual", false)].map(|(name, on)| (name, m.auto_update == on, Item::AutoUpdate(on)));
-        self.chips("Updates", "Automatic downloads new versions from GitHub; you say when to install", &modes);
-        let check = Some(("Check now", Item::UpdateCheck));
-        let (label, note, action) = match &m.update {
-            State::Unknown => ("Not checked yet".to_string(), "", check),
-            State::Checking => ("Looking for a new version\u{2026}".into(), "", None),
-            State::Latest => ("You have the latest version".into(), "", check),
-            State::Unpublished => ("No release is published yet".into(), "", check),
-            State::Found(r) => (format!("Version {} is available", r.version), "", Some(("Download", Item::UpdateGet))),
-            State::Downloading(r) => (format!("Downloading version {}\u{2026}", r.version), "", None),
-            State::Ready(r) => (format!("Version {} is ready", r.version), "Restarts by itself; your settings and models stay", Some(("Update now", Item::UpdateInstall))),
-            State::Failed(e) => ("The update did not work".into(), e.as_str(), Some(("Try again", Item::UpdateCheck))),
-        };
-        let (right, item) = action.map_or((Right::Nothing, None), |(t, i)| (Right::Pill(t), Some(i)));
-        if matches!(m.update, State::Downloading(_)) {
-            self.fetching(&label);
-        } else {
-            self.group(vec![Row { label, note: note.into(), right, item, extra: None, badge: None }]);
-        }
-        self.whats_new();
-        self.support();
-        let visit = |name: &str, note: &str, address: &'static str| row(name, note, Right::Value("Open".into()), Item::Web(address));
-        self.title("Credits");
-        self.group(vec![
-            visit("TinyASR speech models", "All the speech recognition here is Telegram's work", "https://huggingface.co/TelegramMessenger/TinyASR"),
-            visit("tinyasr recognizer", "The engine in Rust, by dkaraush, Apache-2.0", "https://github.com/dkaraush/tinyasr"),
-            visit("Telegram for Android", "Icons and type, GPL-2.0 or later", "https://github.com/DrKLO/Telegram"),
-            visit("Silero VAD", "Finds where speech starts and ends, MIT", "https://github.com/snakers4/silero-vad"),
-        ]);
-        self.title("The Evilenor");
-        self.links(&[
-            ("Website", "https://the-evilenor.vercel.app"),
-            ("GitHub", "https://github.com/Evilenor"),
-            ("X", "https://x.com/evilenor0"),
-            ("Telegram", "https://t.me/TheEvilenor"),
-        ]);
-        self.group(vec![
-            visit("Source code", "github.com/Evilenor/Dictagram", "https://github.com/Evilenor/Dictagram"),
-            row("Settings and history", "Kept in your user folder", Right::Value("Open".into()), Item::DataFolder),
-        ]);
-        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        self.text("An independent project, not made by or affiliated with Telegram.", x, y, w, 11.5, GREY, false, Some(Align::Center));
-        self.y += 24.0 * s;
-    }
-
-    /// What this version brought: one row until asked for, open by itself after an update.
-    fn whats_new(&mut self) {
-        let open = NEWS.load(std::sync::atomic::Ordering::SeqCst);
-        let mut rows = vec![row(concat!("What\u{2019}s new in ", env!("CARGO_PKG_VERSION")), "", Right::Pill(if open { "Hide" } else { "Show" }), Item::News)];
-        if open {
-            for (label, note) in NOTES.lines().skip(1).filter_map(|l| l.split_once('|')) {
-                rows.push(Row { label: label.into(), note: note.into(), right: Right::Nothing, item: None, extra: None, badge: None });
-            }
-        }
-        self.group(rows);
-    }
-
-    /// The top of the About page: the app's own mark, its name and what it promises.
-    fn paint_about(&mut self, _: &str, a: Area, moment: f32) {
-        let (s, [x, y, w, _]) = (self.s, a);
-        crate::overlay::slab(&mut self.pix, a, 24.0 * s, [12, 12, 15], true, s);
-        crate::glow::draw(&mut self.pix, a, 24.0 * s, s, 1.7 + moment, 0.45, false);
-        let logo = crate::mark::draw((64.0 * s).round() as u32);
-        let left = (x + w / 2.0 - logo.width() as f32 / 2.0).round() as i32;
-        self.pix.draw_pixmap(left, (y + 16.0 * s).round() as i32, logo.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
-        self.text("Dictagram", x, y + 84.0 * s, w, 22.0, WHITE, true, Some(Align::Center));
-        self.text(concat!("Version ", env!("CARGO_PKG_VERSION")), x, y + 116.0 * s, w, 12.0, LINK, true, Some(Align::Center));
-        self.text("Made for Telegram users who care about privacy", x, y + 141.0 * s, w, 13.5, WHITE, true, Some(Align::Center));
-        self.text("Speak and it types. Your voice never leaves this PC.", x, y + 164.0 * s, w, 12.5, GREY, false, Some(Align::Center));
-    }
-
-    /// The way to help the project along.
-    fn support(&mut self) {
-        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        self.card([x, y, w, 84.0 * s], 24.0);
-        disc(&mut self.pix, x + 38.0 * s, y + 42.0 * s, 20.0 * s, [232, 115, 122, 46]);
-        self.p.glyph(&mut self.pix, '\u{EB52}', x + 38.0 * s, y + 42.0 * s, 18.0 * s, RED);
-        let room = w - 216.0 * s;
-        self.text("Support Dictagram", x + 70.0 * s, y + 20.0 * s, room, 15.0, WHITE, true, None);
-        let note = self.fit("Free and open source. A donation keeps it growing.", room, 12.0);
-        self.text(&note, x + 70.0 * s, y + 44.0 * s, room, 12.0, GREY, false, None);
-        self.button(x + w - 134.0 * s, y + 25.0 * s, "Donate", LINK, Item::Web("https://the-evilenor.vercel.app/support"));
-        self.y += 98.0 * s;
-    }
-
-    /// A row of round-ended buttons that open in the browser.
-    fn links(&mut self, links: &[(&str, &'static str)]) {
-        self.heading();
-        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        self.card([x, y, w, 58.0 * s], 23.0);
-        let n = links.len() as f32;
-        let each = (w - 22.0 * s - (n - 1.0) * 8.0 * s) / n;
-        for (i, &(name, address)) in links.iter().enumerate() {
-            let a = [x + 11.0 * s + i as f32 * (each + 8.0 * s), y + 11.0 * s, each, 36.0 * s];
-            let item = Item::Web(address);
-            fill(&mut self.pix, a, 18.0 * s, [255, 255, 255, if self.hover == Some(item) { 52 } else { 22 }]);
-            self.text(name, a[0], a[1] + 8.0 * s, each, 13.0, WHITE, true, Some(Align::Center));
-            self.hits.push((a, item));
-        }
-        self.y += 72.0 * s;
-    }
-
     /// The pages as icons in one floating dock; a name shows only while the pointer is on its icon.
     fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 5]) {
         use crate::overlay::slab;
@@ -1657,6 +1555,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         g.p.glyph(&mut g.pix, ['\u{E921}', '\u{E922}', '\u{E8BB}'][n as usize], cx, cy, 10.0 * s, WHITE);
         g.hits.push((a, Item::Win(n)));
     }
+    g.notes_sheet();
     // a backdrop under the pieces, so clicks never fall through to the apps behind
     underlay(&mut g.pix, s);
     onboard::leave(&mut g.pix);

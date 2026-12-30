@@ -447,7 +447,7 @@ impl App {
                 history::trim(&mut self.history, n as usize);
                 history::save(&self.history);
             }
-            Item::Entry(_) | Item::Play(_) | Item::Seek(_) => {}
+            Item::Entry(_) | Item::Play(_) | Item::Seek(_) | Item::Sheet => {}
             Item::Again(i) => {
                 if let Some(audio) = self.history.iter().rev().nth(i).map(|e| e.audio.clone()) {
                     self.status = "Writing the recording out again\u{2026}".into();
@@ -837,7 +837,9 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             return 0;
         }
         WM_MOUSEWHEEL => with(|a| {
-            a.wheel((wp >> 16) as u16 as i16);
+            if !settings::NEWS.load(std::sync::atomic::Ordering::SeqCst) {
+                a.wheel((wp >> 16) as u16 as i16);
+            }
             None
         }),
         WM_MOUSEMOVE => {
@@ -878,7 +880,9 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         WM_LBUTTONUP => with(|a| a.click_page(point(lp).0, point(lp).1)),
         WM_KEYDOWN | WM_SYSKEYDOWN => with(|a| {
             // Escape: give up a new shortcut, else clear the search, else close the window
-            if wp as u16 != VK_ESCAPE || a.capturing || a.capturing_cancel {
+            if wp as u16 == VK_ESCAPE && settings::NEWS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                a.refresh();
+            } else if wp as u16 != VK_ESCAPE || a.capturing || a.capturing_cancel {
                 a.capture(wp as u16);
             } else if a.query.is_empty() {
                 unsafe { PostMessageW(a.page, WM_CLOSE, 0, 0) };
