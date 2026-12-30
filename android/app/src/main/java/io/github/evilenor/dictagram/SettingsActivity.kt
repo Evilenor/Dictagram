@@ -96,6 +96,10 @@ class SettingsActivity : Activity() {
         page.addView(field, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         text("Keyboard", 18f, blue)
         toggle("Number row", "numbers", false)
+        toggle("Arrow keys", "arrows", true)
+        toggle("Key pop-ups", "popups", true)
+        toggle("Key sound", "sound", false)
+        toggle("Double space types a period", "quickPeriod", true)
         toggle("Vibrate on key press", "haptics", true)
         text("Speech language", 18f, blue)
         button(Models.name(Models.prefs(this).getString("speech", "") ?: "")) { it.text = Models.name(Models.nextLanguage(this)) }
