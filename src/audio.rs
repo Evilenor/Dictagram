@@ -110,7 +110,16 @@ pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
             waveInPrepareHeader(wave, h, size);
             waveInAddBuffer(wave, h, size);
         }
-        waveInStart(wave);
+        let code = waveInStart(wave);
+        if code != 0 {
+            waveInReset(wave);
+            for h in headers.iter_mut() {
+                waveInUnprepareHeader(wave, h, size);
+            }
+            waveInClose(wave);
+            let _ = ready_tx.send(Err(format!("Microphone is not available (error {code})")));
+            return;
+        }
         let _ = ready_tx.send(Ok(()));
         let mut next = 0;
         let mut since = None;

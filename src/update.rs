@@ -206,8 +206,9 @@ pub fn check(download: bool, news: impl Fn() + Send + 'static) {
             }
             other => Ok(other),
         });
-        BUSY.store(false, SeqCst);
+        // the result is in place before another look may start and overwrite it
         set(result.unwrap_or_else(State::Failed), &news);
+        BUSY.store(false, SeqCst);
     });
 }
 
@@ -223,8 +224,18 @@ pub fn install(news: impl Fn() + Send + 'static) {
         if true {
             return crate::sys::probe("opened.txt", &file_of(&r).to_string_lossy());
         }
+        // a second click while Windows is asking must not start a second installer
+        static RUNNING: AtomicBool = AtomicBool::new(false);
+        if RUNNING.swap(true, SeqCst) {
+            return;
+        }
         let file = wide(&file_of(&r).to_string_lossy());
         let done = unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), file.as_ptr(), wide("--quiet").as_ptr(), null(), 1) };
+        if done as isize > 32 {
+            // it closes the app; if it gives up instead, the button works again a little later
+            std::thread::sleep(std::time::Duration::from_secs(15));
+        }
+        RUNNING.store(false, SeqCst);
         // 5: you said no to Windows' question, so the update simply stays waiting
         if done as isize == 5 {
             set(State::Ready(r), &news);

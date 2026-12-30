@@ -120,7 +120,7 @@ pub fn free_space(dir: &Path) -> Option<u64> {
 }
 
 /// Appends what the server still has to `part`.
-fn pull((host, root): (&str, &str), name: &str, part: &Path, stop: &AtomicBool, report: &dyn Fn(News)) -> Result<(), String> {
+fn pull((host, root): (&str, &str), name: &str, part: &Path, most: u64, stop: &AtomicBool, report: &dyn Fn(News)) -> Result<(), String> {
     let have = std::fs::metadata(part).map_or(0, |m| m.len());
     let fail = || format!("network error: {}", std::io::Error::last_os_error());
     unsafe {
@@ -160,6 +160,12 @@ fn pull((host, root): (&str, &str), name: &str, part: &Path, stop: &AtomicBool, 
             }
             file.write_all(&buf[..read as usize]).map_err(|e| e.to_string())?;
             done += read as u64;
+            // a broken server or proxy must not fill the drive
+            if done > most {
+                drop(file);
+                let _ = std::fs::remove_file(part);
+                return Err("the server sent far more than the file holds".into());
+            }
             report(News::Have(done));
         }
     }
@@ -197,7 +203,13 @@ fn gunzip(d: &[u8]) -> Result<Vec<u8>, String> {
 /// Written beside and renamed into place, so a half-written model is never taken for a whole one.
 fn place(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
     let new = dir.join(format!("{name}.new"));
-    std::fs::write(&new, data).and_then(|_| std::fs::rename(&new, dir.join(name))).map_err(|e| {
+    // on the disk before it takes the name: a power cut must not leave an empty "model"
+    let write = || -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&new)?;
+        file.write_all(data)?;
+        file.sync_all()
+    };
+    write().and_then(|_| std::fs::rename(&new, dir.join(name))).map_err(|e| {
         let _ = std::fs::remove_file(&new);
         format!("could not save {name}: {e}")
     })
@@ -207,7 +219,8 @@ fn place(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
 /// minutes in which nothing at all arrives.
 pub fn fetch(dir: &Path, pack: Pack, stop: &AtomicBool, report: &dyn Fn(News)) -> Result<(), String> {
     let (name, size, id) = pack;
-    if dir.join(name).exists() {
+    // an empty file is not a model: fetch it again
+    if std::fs::metadata(dir.join(name)).is_ok_and(|m| m.len() > 0) {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -219,7 +232,7 @@ pub fn fetch(dir: &Path, pack: Pack, stop: &AtomicBool, report: &dyn Fn(News)) -
     let (mut failures, mut source) = (0u32, 0usize);
     while length() < size as u64 {
         let before = length();
-        let result = pull(SOURCES[source], name, &part, stop, report);
+        let result = pull(SOURCES[source], name, &part, size as u64 + (1 << 20), stop, report);
         if stop.load(Relaxed) {
             return Err(STOPPED.into());
         }

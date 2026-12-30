@@ -36,6 +36,12 @@ fn run() -> Result<(), String> {
     if files.is_empty() {
         return Err("usage: cli [--lang xx] [--export] [--no-mixed] [--out file.tsv] audio files".into());
     }
+    // the result file is emptied first, so it must not be one of the recordings
+    if let Some(p) = out.as_ref().and_then(|p| std::fs::canonicalize(p).ok()) {
+        if files.iter().any(|f| std::fs::canonicalize(f).is_ok_and(|f| f == p)) {
+            return Err("--out names one of the audio files".into());
+        }
+    }
     let mut e = Engine::open(models_dir())?;
     e.mixed = mixed;
     e.only = only;
