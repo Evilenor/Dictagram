@@ -305,6 +305,10 @@ impl App {
         // later entries lie on top of earlier ones
         let item = self.page_hits.iter().rev().find(|h| inside(h.0, x, y))?.1;
         self.status.clear();
+        // whatever was clicked, the line being edited is kept first
+        if !matches!(item, Item::Cue(_)) {
+            self.end_edit(edit::KEEP);
+        }
         // a click anywhere else gives up waiting for a new shortcut, and brings the old one back
         if self.capturing && item != Item::Shortcut {
             self.capturing = false;
@@ -398,10 +402,10 @@ impl App {
             Item::OutPick => return Some(After::ChooseOut),
             Item::Cue(i) => self.edit_line(i),
             Item::SaveCues(copy) => {
-                self.end_edit(edit::KEEP);
-                let mut s = self.shared.lock().unwrap();
-                if let Some(said) = s.job.as_mut().map(|j| j.save(copy)) {
-                    s.notice = Some(said.unwrap_or_else(|e| format!("Not saved: {e}")));
+                let said = self.shared.lock().unwrap().job.as_mut().map(|j| j.save(copy));
+                if let Some(said) = said {
+                    self.shared.lock().unwrap().notice = Some(said.unwrap_or_else(|e| format!("Not saved: {e}")));
+                    crate::news(self.main as isize);
                 }
             }
             Item::Tab(t) => {
@@ -826,7 +830,7 @@ impl App {
 
     fn edit_line(&mut self, i: usize) {
         self.end_edit(edit::KEEP);
-        let Some(text) = self.shared.lock().unwrap().job.as_ref().and_then(|j| j.cues.get(i).map(|c| c.1.clone())) else { return };
+        let Some((of, text)) = self.shared.lock().unwrap().job.as_ref().and_then(|j| j.cues.get(i).map(|c| (j.path.clone(), c.1.clone()))) else { return };
         self.paint_page();
         let Some(mut r) = self.cue_area(i) else { return };
         let mut c: windows_sys::Win32::Foundation::RECT = unsafe { std::mem::zeroed() };
@@ -844,7 +848,9 @@ impl App {
         settings::EDITING.store(i, std::sync::atomic::Ordering::Relaxed);
         self.paint_page();
         let area = [r[0] + 84.0 * s, r[1] + 3.0 * s, r[2] - 94.0 * s, r[3] - 6.0 * s];
-        edit::put(edit::open(self.page, i, &text, area, s, dictagram::subs::rtl(&text)));
+        let mut field = edit::open(self.page, i, &text, area, s, dictagram::subs::rtl(&text));
+        field.of = of;
+        edit::put(field);
     }
 
     fn end_edit(&mut self, what: usize) {
@@ -852,7 +858,7 @@ impl App {
         settings::EDITING.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
         let (line, text) = (f.line, f.text());
         if what != edit::DROP {
-            if let Some(j) = self.shared.lock().unwrap().job.as_mut() {
+            if let Some(j) = self.shared.lock().unwrap().job.as_mut().filter(|j| j.path == f.of) {
                 j.set(line, text);
             }
         }

@@ -26,6 +26,8 @@ fn wide(t: &str) -> Vec<u16> {
 pub struct Field {
     pub hwnd: HWND,
     pub line: usize,
+    /// The file whose line this is.
+    pub of: std::path::PathBuf,
     font: HFONT,
 }
 
@@ -46,7 +48,7 @@ pub fn open(owner: HWND, line: usize, text: &str, area: [f32; 4], s: f32, rtl: b
         SetFocus(hwnd);
         let end = text.encode_utf16().count();
         SendMessageW(hwnd, 0x00B1 /* EM_SETSEL */, end, end as isize);
-        Field { hwnd, line, font }
+        Field { hwnd, line, of: Default::default(), font }
     }
 }
 

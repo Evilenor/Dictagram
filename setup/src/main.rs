@@ -28,6 +28,11 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::GUID;
 
+const NOTICES: [(&str, &str); 3] = [
+    ("LICENSE.txt", include_str!("../../LICENSE")),
+    ("LICENSE-APACHE.txt", include_str!("../../engine/LICENSE")),
+    ("NOTICE.txt", include_str!("../../assets/telegram/NOTICE.txt")),
+];
 const APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.z"));
 /// The app's version, which build.rs reads from its Cargo.toml.
 const VERSION: &str = env!("APP_VERSION");
@@ -209,6 +214,9 @@ fn install() -> Result<(), String> {
         let _ = std::fs::remove_file(&new);
         format!("Cannot write the program. Close Dictagram and try again. ({e})")
     })?;
+    for (name, text) in NOTICES {
+        std::fs::write(p.dir.join(name), text).map_err(|e| format!("Cannot write {name}: {e}"))?;
+    }
     PROGRESS.store(65, SeqCst);
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let remover = p.dir.join("uninstall.exe");
@@ -244,6 +252,9 @@ fn uninstall() -> Result<(), String> {
     let exe = p.dir.join("Dictagram.exe");
     close_app();
     let _ = std::fs::remove_file(p.dir.join("Dictagram.new"));
+    for (name, _) in NOTICES {
+        let _ = std::fs::remove_file(p.dir.join(name));
+    }
     if exe.exists() {
         std::fs::remove_file(&exe).map_err(|e| format!("Close Dictagram and try again. ({e})"))?;
     }

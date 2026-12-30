@@ -741,7 +741,7 @@ impl Page<'_> {
         self.title("Credits");
         self.group(vec![
             visit("TinyASR speech models", "All the speech recognition here is Telegram's work", "https://huggingface.co/TelegramMessenger/TinyASR"),
-            visit("tinyasr recognizer", "The engine in Rust, by dkaraush, GPL-3.0", "https://github.com/dkaraush/tinyasr"),
+            visit("tinyasr recognizer", "The engine in Rust, by dkaraush, Apache-2.0", "https://github.com/dkaraush/tinyasr"),
             visit("Telegram for Android", "Icons and type, GPL-2.0 or later", "https://github.com/DrKLO/Telegram"),
             visit("Silero VAD", "Finds where speech starts and ends, MIT", "https://github.com/snakers4/silero-vad"),
         ]);

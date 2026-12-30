@@ -1,3 +1,4 @@
+// Modified for Dictagram, see engine/CHANGES.md.
 //! A finished recording: only the full-context pass, piece by piece, fed in chunks.
 //!
 //! Audio is fed via [`Transcription::push`] in arbitrary chunks (and ended with [`Transcription::finish`]). Silero VAD

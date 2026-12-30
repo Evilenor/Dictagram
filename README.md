@@ -27,7 +27,7 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Live text** while you are still speaking, with automatic punctuation and language detection.
 - **73 languages**, mostly 30–40 MB per model, downloaded inside the app. Persian + English mixed speech is supported.
 - **Works in other apps**: finds the text box and pastes. If there is none, the words are kept and you are told to press Ctrl+V.
-- **Transcribe files**: audio and video to `.srt`, `.vtt`, `.txt`, `.lrc` and `.json`. Dictation always goes first.
+- **Transcribe files**: audio and video to `.srt`, `.vtt`, `.txt`, `.lrc` and `.json`. Dictation always goes first. Click any subtitle line to fix it, then apply it to the files or save a new version.
 - **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away.
 - **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
 
@@ -100,7 +100,7 @@ cargo build --release --manifest-path setup\Cargo.toml
 
 ## Credits
 
-The speech recognition is Telegram's work: the [TinyASR models](https://huggingface.co/TelegramMessenger/TinyASR) and the [tinyasr](https://github.com/dkaraush/tinyasr) engine (commit `39021c5`, in `engine/`). Dictagram turns them into a Windows app. Icons and fonts come from [Telegram for Android](https://github.com/DrKLO/Telegram) (see `assets/telegram/NOTICE.txt`), speech detection is [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), and the sound dots follow the layout of TelegramMessenger/Dictator (MIT, © 2026 Telegram Messenger LLP).
+The speech recognition is Telegram's work: the [TinyASR models](https://huggingface.co/TelegramMessenger/TinyASR) and the [tinyasr](https://github.com/dkaraush/tinyasr) engine (commit `39021c5`, in `engine/`, Apache-2.0 since 29 December 2026). Dictagram turns them into a Windows app. Icons and fonts come from [Telegram for Android](https://github.com/DrKLO/Telegram) (see `assets/telegram/NOTICE.txt`), speech detection is [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), and the sound dots follow the layout of TelegramMessenger/Dictator (MIT, © 2026 Telegram Messenger LLP).
 
 **An independent project, not affiliated with or endorsed by Telegram.**
 
@@ -112,4 +112,4 @@ Dictagram is free and open source. A [donation](https://the-evilenor.vercel.app/
 
 ## License
 
-[GPL-3.0-or-later](LICENSE)
+[GPL-3.0-or-later](LICENSE). The app includes work ported from Telegram for Android (GPL), so it stays under the GPL. The engine and models it uses are Apache-2.0.
