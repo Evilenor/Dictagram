@@ -41,6 +41,8 @@ Planned for future updates, with no fixed dates yet:
 
 - **macOS, Linux and Android** versions.
 - **Offline translation** between 82 languages with the open-source TinyTranslate models: translate what you dictate, subtitles, files and copied text, all on your device.
+- **A careful second pass** for files: transcribe again, compare both results and keep the more accurate words.
+- **A command line for AI agents**, with a small skill file, to transcribe and subtitle videos.
 
 ## Screenshots
 

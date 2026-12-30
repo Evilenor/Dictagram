@@ -27,6 +27,8 @@ Sonraki güncellemeler için planlandı, henüz kesin tarih yok:
 
 - **macOS, Linux ve Android** sürümleri.
 - Açık kaynaklı TinyTranslate modelleriyle 82 dil arasında **çevrimdışı çeviri**: dikte, altyazı, dosya ve kopyalanan metin, hepsi cihazınızda.
+- **Dosyalar için daha dikkatli ikinci geçiş:** yeniden çözümle, iki sonucu karşılaştır ve daha doğru olanı al.
+- **Yapay zekâ ajanları için komut satırı** ve küçük bir skill dosyası: videoları çözümleme ve altyazı.
 
 ## Kurulum
 

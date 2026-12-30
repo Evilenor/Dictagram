@@ -199,6 +199,8 @@ impl App {
             paste_way: self.cfg.paste_way.clone(),
             cancel: if self.cfg.cancel_vk == 0 { String::new() } else { sys::chord_name(self.cfg.cancel_mods, self.cfg.cancel_vk) },
             capturing_cancel: self.capturing_cancel,
+            again: if self.cfg.again_vk == 0 { String::new() } else { sys::chord_name(self.cfg.again_mods, self.cfg.again_vk) },
+            capturing_again: self.capturing_again,
             keep_audio: self.cfg.keep_audio,
             history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star, e.key())).collect() } else { Vec::new() },
             query: self.query.clone(),
@@ -336,6 +338,9 @@ impl App {
         if !matches!(item, Item::Cue(_)) {
             self.end_edit(edit::KEEP);
         }
+        if item != Item::AgainCapture {
+            self.capturing_again = false;
+        }
         if self.capturing_cancel && item != Item::CancelCapture {
             self.capturing_cancel = false;
         }
@@ -437,6 +442,14 @@ impl App {
             Item::PasteWay(way) => self.cfg.paste_way = way.into(),
             Item::CancelKey(vk) => (self.cfg.cancel_vk, self.cfg.cancel_mods) = (vk, 0),
             Item::CancelCapture => self.capturing_cancel = true,
+            Item::AgainCapture => self.capturing_again = true,
+            Item::AgainKey(vk) => {
+                (self.cfg.again_vk, self.cfg.again_mods) = (vk, if vk == 0 { 0 } else { MOD_CONTROL });
+                self.cfg.save();
+                if !self.bind_again() {
+                    self.status = "Another program already uses that combination.".into();
+                }
+            }
             Item::KeepAudio(n) => {
                 self.cfg.keep_audio = n;
                 history::trim(&mut self.history, n as usize);
@@ -528,6 +541,19 @@ impl App {
             Item::Archive(code) => self.archive(code),
             Item::Select(code) => self.set_language(code.to_string()),
             Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
+            Item::Redo => {
+                // the same file with the options as they are now; earlier results are not overwritten
+                let path = {
+                    let mut s = self.shared.lock().unwrap();
+                    if let Some(old) = s.job.as_mut().filter(|j| j.dirty == 1) {
+                        let _ = old.save(true);
+                    }
+                    s.job.take().map(|j| j.path)
+                };
+                if let Some(path) = path {
+                    self.queue_file(path);
+                }
+            }
             Item::Subs(style) => {
                 self.cfg.subtitles = style.name().into();
                 self.cfg.save();
@@ -599,6 +625,7 @@ impl App {
                 }
             }
             Item::ClearHistory => {
+                self.last.clear();
                 if confirmed(settings::ARM_CLEAR) {
                     history::clear(&mut self.history);
                     if !self.history.is_empty() {
@@ -683,7 +710,7 @@ impl App {
 
     /// A key pressed while the cancel key is being chosen.
     fn capture(&mut self, vk: u16) {
-        if !self.capturing_cancel || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
+        if !(self.capturing_cancel || self.capturing_again) || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
             return;
         }
         let down = |k: u16| unsafe { GetKeyState(k as i32) } < 0;
@@ -695,6 +722,24 @@ impl App {
         }
         if vk != VK_ESCAPE && !sys::shortcut_fits(mods, vk as u32) {
             return;
+        }
+        let code = vk as u32 | mods << 16;
+        if self.capturing_again {
+            if vk != VK_ESCAPE {
+                if code == sys::talk_vk(&self.cfg.talk_key) || code == self.cfg.cancel_vk | self.cfg.cancel_mods << 16 {
+                    self.status = "That key is already a dictation shortcut. Pick another one.".into();
+                    return self.refresh();
+                }
+                (self.cfg.again_mods, self.cfg.again_vk) = (mods, vk as u32);
+                self.cfg.save();
+                self.status = if self.bind_again() { String::new() } else { "Another program already uses that combination.".into() };
+            }
+            self.capturing_again = false;
+            return self.refresh();
+        }
+        if vk != VK_ESCAPE && code == self.cfg.again_vk | self.cfg.again_mods << 16 {
+            self.status = "That key already pastes again. Pick another one.".into();
+            return self.refresh();
         }
         if vk as u32 | mods << 16 == sys::talk_vk(&self.cfg.talk_key) {
             self.status = "That key already starts dictation. Pick another one to cancel with.".into();
@@ -712,6 +757,10 @@ impl App {
             return;
         }
         if code != VK_ESCAPE as u32 {
+            if code == self.cfg.again_vk | self.cfg.again_mods << 16 {
+                self.status = "That key already pastes again. Pick another one.".into();
+                return self.refresh();
+            }
             if code == self.cfg.cancel_vk | self.cfg.cancel_mods << 16 {
                 self.status = "That key already cancels dictation. Pick another one.".into();
                 return self.refresh();
@@ -815,7 +864,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 a.refresh();
             }
             // left for another app while waiting for a key: stop waiting
-            if std::mem::take(&mut a.capturing_cancel) {
+            if std::mem::take(&mut a.capturing_cancel) | std::mem::take(&mut a.capturing_again) {
                 a.refresh();
             }
             None
@@ -882,7 +931,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             // Escape: give up a new shortcut, else clear the search, else close the window
             if wp as u16 == VK_ESCAPE && settings::NEWS.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 a.refresh();
-            } else if wp as u16 != VK_ESCAPE || a.capturing_cancel {
+            } else if wp as u16 != VK_ESCAPE || a.capturing_cancel || a.capturing_again {
                 a.capture(wp as u16);
             } else if a.query.is_empty() {
                 unsafe { PostMessageW(a.page, WM_CLOSE, 0, 0) };

@@ -81,6 +81,7 @@ const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
 /// The key chosen for throwing a dictation away (Esc unless changed).
 const CANCEL: i32 = 3;
+const AGAIN: i32 = 4;
 /// The talk key is still down from a press that went hands-free with Shift: a letter now means it was a shortcut.
 static FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The top of the screen the panel opened on.
@@ -213,6 +214,9 @@ struct App {
     /// "Other key" is waiting for one.
     capturing_talk: bool,
     capturing_cancel: bool,
+    capturing_again: bool,
+    /// The last words dictated, for pasting them again.
+    last: String,
     page_hits: Vec<(Area, Item)>,
     page_hover: Option<Item>,
     /// A switch on its way to the other side.
@@ -287,9 +291,36 @@ impl App {
     fn register(&mut self) {
         sys::set_talk_key(&self.cfg.talk_key);
         sys::hook_right_ctrl(self.main, WM_CTRL as i32);
+        self.bind_again();
         overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
         worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
         worker::RECORD.store(self.cfg.history && self.cfg.keep_audio > 0, Ordering::SeqCst);
+    }
+
+    /// False when another program already holds the combination.
+    fn bind_again(&self) -> bool {
+        unsafe {
+            UnregisterHotKey(self.main, AGAIN);
+            self.cfg.again_vk == 0 || RegisterHotKey(self.main, AGAIN, self.cfg.again_mods | MOD_NOREPEAT, self.cfg.again_vk) != 0
+        }
+    }
+
+    fn again(&mut self) {
+        if self.visible {
+            return;
+        }
+        let kept = || self.history.iter().rev().find(|e| !e.text.is_empty()).map(|e| e.text.clone());
+        let Some(text) = Some(self.last.clone()).filter(|t| !t.is_empty()).or_else(kept) else {
+            return self.toast("Nothing dictated yet.");
+        };
+        let window = unsafe { GetForegroundWindow() };
+        if window == self.page || sys::out_of_reach(window) {
+            if sys::deliver(self.main, &text, false, false) {
+                self.toast("Copied. Press Ctrl + V.");
+            }
+        } else if !sys::put(self.main, &text, &self.cfg.paste_way, self.cfg.keep_clipboard, false, field::missed) {
+            self.toast("The clipboard is busy, the text was not copied.");
+        }
     }
 
     /// One repaint of the settings window, after any mouse or key that is waiting.
@@ -720,6 +751,7 @@ impl App {
         if text.is_empty() {
             return false;
         }
+        self.last = text.to_owned();
         unsafe {
             if !target.is_null() && IsWindow(target) != 0 && GetForegroundWindow() != target {
                 SetForegroundWindow(target);
@@ -1231,6 +1263,12 @@ impl App {
     /// Queues the whole list, with the options as they are now.
     fn start_files(&mut self) {
         for path in std::mem::take(&mut self.staged) {
+            self.queue_file(path);
+        }
+        self.scroll = 0.0;
+    }
+
+    fn queue_file(&mut self, path: PathBuf) {
             self.shared.lock().unwrap().queue.push(path.clone());
             let style = dictagram::subs::Style::from_name(&self.cfg.subtitles);
             let have = crate::sys::languages();
@@ -1239,8 +1277,6 @@ impl App {
             let forced = (only.len() == 1).then(|| only[0].clone());
             let only = if only.is_empty() { self.cfg.active() } else { only };
             let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir)) });
-        }
-        self.scroll = 0.0;
     }
 }
 
@@ -1453,6 +1489,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 TOGGLE if a.visible && !a.finishing && FRESH.load(Ordering::SeqCst) => {}
                 TOGGLE if a.visible && !a.finishing => a.finish(),
                 TOGGLE => a.start(),
+                AGAIN => a.again(),
                 _ if a.menu_open => a.close_menu(),
                 _ => a.cancel(),
             }
@@ -1650,7 +1687,7 @@ fn main() {
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
-            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
+            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, capturing_again: false, last: String::new(), page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
             onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();

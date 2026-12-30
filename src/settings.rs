@@ -38,7 +38,7 @@ pub enum Item { Win(u8),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
-    News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
+    News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, AgainKey(u32), AgainCapture, Redo, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Sheet, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
 
@@ -216,6 +216,8 @@ pub struct Model {
     /// The cancel key by name; empty when off.
     pub cancel: String,
     pub capturing_cancel: bool,
+    pub again: String,
+    pub capturing_again: bool,
     pub keep_audio: u32,
     pub update: crate::update::State,
     pub auto_update: bool,
@@ -298,7 +300,7 @@ enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power,
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
         Item::TalkCapture => Icon::Key, Item::Language | Item::FileLangs => Icon::Globe, Item::Mixed => Icon::Swap,
-        Item::Paragraphs => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
+        Item::Paragraphs => Icon::Lines, Item::AgainKey(_) | Item::AgainCapture => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
@@ -1309,6 +1311,9 @@ impl Page<'_> {
             if j.state == JobState::Done {
                 self.button(x + 142.0 * s, y + 74.0 * s, "Copy text", LINK, Item::Copy);
                 self.button(x + 268.0 * s, y + 74.0 * s, "Open folder", LINK, Item::Folder);
+                self.button(x + 394.0 * s, y + 74.0 * s, "Redo", GREY, Item::Redo);
+            } else {
+                self.button(x + 142.0 * s, y + 74.0 * s, "Redo", LINK, Item::Redo);
             }
         }
         self.y += 128.0 * s;
@@ -1454,6 +1459,12 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             let cancels = [("Esc", esc, Item::CancelKey(0x1B)), (other, waiting || (!m.cancel.is_empty() && !esc), Item::CancelCapture), ("Off", !waiting && m.cancel.is_empty(), Item::CancelKey(0))];
             let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
             g.chips("Cancel key", about, &cancels);
+            let waiting = m.capturing_again;
+            let standard = !waiting && m.again == crate::sys::chord_name(2, 0xBE);
+            let other = if waiting { "Press\u{2026}" } else if m.again.is_empty() || standard { "Other\u{2026}" } else { m.again.as_str() };
+            let agains = [("Ctrl + .", standard, Item::AgainKey(0xBE)), (other, waiting || (!m.again.is_empty() && !standard), Item::AgainCapture), ("Off", !waiting && m.again.is_empty(), Item::AgainKey(0))];
+            let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc leaves it as it was" } else { "Puts your last dictation where the cursor is" };
+            g.chips("Paste last again", about, &agains);
             }
             if section == 1 {
             g.title("Speaking");

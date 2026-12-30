@@ -67,6 +67,9 @@ pub struct Config {
     pub motion: bool,
     /// The key that throws a dictation away (0: none), with its modifiers.
     pub cancel_vk: u32,
+    /// Pastes the last dictation again; 0 is off.
+    pub again_vk: u32,
+    pub again_mods: u32,
     pub cancel_mods: u32,
     /// The speakers are silent while you speak.
     pub mute: bool,
@@ -117,7 +120,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5 }
+        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: 0xBE, again_mods: 2 }
     }
 
     pub fn load() -> Config {
@@ -162,6 +165,8 @@ impl Config {
                 "panel_style" if PANEL_STYLES.contains(&v) => c.panel_style = v.to_string(),
                 "panel_top" => c.panel_top = v == "true",
                 "motion" => c.motion = v == "true",
+                "again_vk" => c.again_vk = v.parse().unwrap_or(c.again_vk),
+                "again_mods" => c.again_mods = v.parse().unwrap_or(c.again_mods),
                 "cancel_vk" => c.cancel_vk = v.parse().unwrap_or(c.cancel_vk),
                 "cancel_mods" => c.cancel_mods = v.parse().unwrap_or(0),
                 "mute" => c.mute = v == "true",
@@ -191,8 +196,8 @@ impl Config {
             c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let more = format!(
-            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\nmute_set=1\n",
-            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio
+            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\nagain_vk={}\nagain_mods={}\nmute_set=1\n",
+            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
     }

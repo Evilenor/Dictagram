@@ -27,6 +27,8 @@ Növbəti yeniləmələr üçün planlaşdırılıb, hələ dəqiq tarix yoxdur:
 
 - **macOS, Linux və Android** versiyaları.
 - Açıq mənbəli TinyTranslate modelləri ilə 82 dil arasında **oflayn tərcümə**: diktə, altyazı, fayl və kopyalanmış mətn, hamısı cihazınızda.
+- **Fayllar üçün daha diqqətli ikinci keçid:** yenidən transkripsiya, iki nəticənin müqayisəsi və daha dəqiq mətn.
+- **Süni intellekt agentləri üçün əmr sətri** və kiçik bir skill faylı: videoların transkripsiyası və subtitrlər.
 
 ## Quraşdırma
 
