@@ -1,29 +1,317 @@
-//! Transcribe files:  cli [--lang fa] [--export] [--formats srt,vtt,txt,lrc,json] [--only fa,en] [--out result.tsv] a.wav b.mp3 ...
+//! Dictagram from a terminal, for scripts and AI agents. Nothing leaves this PC: see `help`.
 use std::io::Write;
-use std::path::PathBuf;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use dictagram::asr::{Engine, RATE, join};
-use dictagram::subs::Style;
+use dictagram::asr::{self, Engine, RATE, join};
+use dictagram::subs::{STYLES, Style};
 use dictagram::{export, models_dir, transcribe_file, wav};
 
+const SKILL: &str = include_str!("../../assets/skill/SKILL.md");
+const FORMATS: [&str; 5] = ["srt", "vtt", "txt", "lrc", "json"];
+const HELP: &str = "Dictagram command line: offline transcription and subtitles.
+
+  dictagram-cli transcribe <files...>   print what is said
+  dictagram-cli subtitles <files...>    write subtitle files beside each video or audio file
+  dictagram-cli languages               list the installed languages
+  dictagram-cli skill                   print the skill file for AI agents
+  dictagram-cli version
+
+Options
+  --lang fa                       write this language only
+  --only fa,en                    switch between these only
+  --format srt,vtt,txt,lrc,json   subtitle files to write (default srt)
+  --style standard|short|words    how lines are cut (default standard)
+  --out-dir <folder>              write the files there
+  --json                          one JSON object on stdout
+
+Exit code: 0 all done, 1 something failed, 2 wrong usage.
+";
+
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let rest = args.get(1..).unwrap_or_default();
+    let result = match args.first().map(String::as_str) {
+        None | Some("help" | "--help" | "-h") => say(HELP).map(|_| 0),
+        Some("version" | "--version") => say(concat!(env!("CARGO_PKG_VERSION"), "\n")).map(|_| 0),
+        // the file names this very program, so an agent can call it from anywhere
+        Some("skill") => say(&SKILL.replace("{CLI}", &std::env::current_exe().map_or_else(|_| "dictagram-cli".into(), |p| p.display().to_string()))).map(|_| 0),
+        Some("languages") => options(rest).and_then(|o| languages(o.json)),
+        Some(cmd @ ("transcribe" | "subtitles")) => options(rest).and_then(|o| run(&o, cmd == "subtitles")),
+        // the test scripts' way of calling it: files and flags, one tab-separated row each
+        Some(a) if a.starts_with("--") || Path::new(a).is_file() => rows(&args).map(|_| 0),
+        Some(a) => Err(Fail::Usage(format!("unknown command '{a}', see: dictagram-cli help"))),
+    };
+    let code = result.unwrap_or_else(|e| {
+        let (text, code) = match e {
+            Fail::Usage(t) => (t, 2),
+            Fail::Run(t) => (t, 1),
+        };
+        eprintln!("error: {text}");
+        code
+    });
+    std::process::exit(code);
+}
+
+enum Fail {
+    Usage(String),
+    Run(String),
+}
+
+impl From<String> for Fail {
+    fn from(t: String) -> Fail {
+        Fail::Run(t)
     }
 }
 
-fn run() -> Result<(), String> {
+/// A reader that stops early (`| head`) is no reason to crash.
+fn say(text: &str) -> Result<(), Fail> {
+    let _ = std::io::stdout().write_all(text.as_bytes());
+    Ok(())
+}
+
+struct Options {
+    files: Vec<PathBuf>,
+    forced: Option<String>,
+    only: Vec<String>,
+    formats: String,
+    style: Style,
+    out: Option<PathBuf>,
+    json: bool,
+}
+
+fn options(args: &[String]) -> Result<Options, Fail> {
+    let mut o = Options { files: Vec::new(), forced: None, only: Vec::new(), formats: "srt".into(), style: Style::Standard, out: None, json: false };
+    let mut args = args.iter().peekable();
+    while let Some(a) = args.next() {
+        let mut value = || args.next().cloned().ok_or_else(|| Fail::Usage(format!("{a} needs a value")));
+        match a.as_str() {
+            "--lang" => o.forced = Some(value()?),
+            // PowerShell hands an unquoted `fa,en` over as two arguments: take them all back
+            "--only" => {
+                o.only = value()?.split(',').map(String::from).collect();
+                while let Some(more) = args.next_if(|n| (2..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_lowercase()) && !Path::new(n).is_file()) {
+                    o.only.push(more.clone());
+                }
+            }
+            "--format" | "--formats" => {
+                o.formats = value()?;
+                while let Some(more) = args.next_if(|n| FORMATS.contains(&n.as_str()) && !Path::new(n).is_file()) {
+                    o.formats = format!("{},{more}", o.formats);
+                }
+                if let Some(bad) = o.formats.split(',').find(|f| !FORMATS.contains(f)) {
+                    return Err(Fail::Usage(format!("unknown format '{bad}', use: {}", FORMATS.join(","))));
+                }
+            }
+            "--style" => {
+                let name = value()?;
+                o.style = STYLES.into_iter().find(|s| s.name() == name).ok_or_else(|| Fail::Usage(format!("unknown style '{name}'")))?;
+            }
+            "--out-dir" => o.out = Some(value()?.into()),
+            "--json" => o.json = true,
+            flag if flag.starts_with('-') => return Err(Fail::Usage(format!("unknown option {flag}"))),
+            _ => o.files.push(a.into()),
+        }
+    }
+    if o.forced.is_none() && o.only.len() == 1 {
+        o.forced = o.only.pop();
+    }
+    Ok(o)
+}
+
+/// The app's own settings and words, so both write the same way.
+fn app_file(name: &str) -> String {
+    let base = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into()));
+    std::fs::read_to_string(base.join("Dictagram").join(name)).unwrap_or_default().trim_start_matches('\u{feff}').to_string()
+}
+
+fn setting(all: &str, key: &str) -> String {
+    all.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).unwrap_or_default().trim().to_string()
+}
+
+/// Russian and Ukrainian ride along in the English model: guessed only with their keyboard.
+fn has_keyboard(code: &str) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList;
+    let id = match code {
+        "ru" => 0x19,
+        "uk" => 0x22,
+        _ => return true,
+    };
+    let mut list = [std::ptr::null_mut(); 32];
+    let n = unsafe { GetKeyboardLayoutList(list.len() as i32, list.as_mut_ptr()) };
+    list.iter().take(n.max(0) as usize).any(|&layout| layout as usize & 0x3ff == id)
+}
+
+fn parked(settings: &str, code: &str) -> bool {
+    setting(settings, "archived").split(',').any(|c| c == code)
+}
+
+fn open() -> Result<(Engine, Vec<String>), Fail> {
+    let help = "Open Dictagram, go to Languages and download one.";
+    let e = Engine::open(models_dir()).map_err(|m| Fail::Run(format!("no speech models ({m}). {help}")))?;
+    let installed = e.langs();
+    if installed.is_empty() {
+        return Err(Fail::Run(format!("no language model is installed. {help}")));
+    }
+    Ok((e, installed))
+}
+
+fn engine(o: &Options) -> Result<Engine, Fail> {
+    let (mut e, installed) = open()?;
+    if let Some(bad) = o.forced.iter().chain(&o.only).find(|c| !installed.contains(c)) {
+        return Err(Fail::Run(format!("no model for '{bad}'. Installed: {}. Others are downloaded in Dictagram, Languages.", installed.join(", "))));
+    }
+    let settings = app_file("settings.txt");
+    e.only = match &o.forced {
+        Some(one) => vec![one.clone()],
+        None if !o.only.is_empty() => o.only.clone(),
+        None => {
+            let on: Vec<String> = installed.iter().filter(|c| has_keyboard(c) && !parked(&settings, c)).cloned().collect();
+            if on.is_empty() { installed } else { on }
+        }
+    };
+    e.mixed = o.forced.is_none() && setting(&settings, "mixed") != "false";
+    e.set_paragraphs(setting(&settings, "paragraphs") != "false");
+    let words = app_file("words.txt");
+    for line in words.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        match line.split_once('=') {
+            Some((heard, written)) => e.rules.extend(asr::rule(heard, written)),
+            None => e.phrases.push(line.to_string()),
+        }
+    }
+    Ok(e)
+}
+
+struct Done {
+    language: String,
+    text: String,
+    written: Vec<PathBuf>,
+}
+
+fn one(e: &mut Engine, o: &Options, file: &Path, subtitles: bool) -> Result<Done, String> {
+    if !file.is_file() {
+        return Err("there is no such file".into());
+    }
+    let (language, words) = transcribe_file(e, file, o.forced.as_deref(), &mut |_, _| true)?;
+    let written = if subtitles {
+        let target = match &o.out {
+            Some(dir) => {
+                std::fs::create_dir_all(dir).map_err(|e| format!("cannot write to {}: {e}", dir.display()))?;
+                dir.join(file.file_name().ok_or("the file has no name")?)
+            }
+            None => file.to_path_buf(),
+        };
+        export(&target, &words, o.style, &o.formats)?
+    } else {
+        Vec::new()
+    };
+    Ok(Done { language, text: join(&words), written })
+}
+
+fn run(o: &Options, subtitles: bool) -> Result<i32, Fail> {
+    if o.files.is_empty() {
+        return Err(Fail::Usage("name at least one audio or video file".into()));
+    }
+    let mut e = engine(o)?;
+    let (mut json, mut code) = (Vec::new(), 0);
+    for file in &o.files {
+        // a crash in the recognizer costs this file only
+        let result = catch_unwind(AssertUnwindSafe(|| one(&mut e, o, file, subtitles))).unwrap_or_else(|_| Err("the recognizer stopped unexpectedly".into()));
+        let name = quote(&file.display().to_string());
+        match result {
+            Ok(done) if o.json => {
+                let written: Vec<String> = done.written.iter().map(|p| quote(&p.display().to_string())).collect();
+                json.push(format!("{{\"file\":{name},\"ok\":true,\"language\":{},\"text\":{},\"written\":[{}]}}", quote(&done.language), quote(&done.text), written.join(",")));
+            }
+            Ok(done) if subtitles => done.written.iter().try_for_each(|p| say(&format!("{}\n", p.display())))?,
+            Ok(done) => {
+                if o.files.len() > 1 {
+                    say(&format!("== {}\n", file.display()))?;
+                }
+                say(&format!("{}\n", done.text))?;
+            }
+            Err(why) => {
+                code = 1;
+                eprintln!("error: {}: {why}", file.display());
+                json.push(format!("{{\"file\":{name},\"ok\":false,\"error\":{}}}", quote(&why)));
+                e = engine(o)?;
+            }
+        }
+    }
+    if o.json {
+        say(&format!("{{\"files\":[{}]}}\n", json.join(",")))?;
+    }
+    Ok(code)
+}
+
+fn languages(json: bool) -> Result<i32, Fail> {
+    let (e, installed) = open()?;
+    let settings = app_file("settings.txt");
+    let list: Vec<String> = installed.iter().map(|code| {
+        let model = e.pack(code).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+        let active = !parked(&settings, code);
+        let name = asr::language_name(code);
+        if json {
+            format!("{{\"code\":{},\"name\":{},\"model\":{},\"active\":{active}}}", quote(code), quote(name), quote(&model))
+        } else {
+            format!("{code}\t{name}\t{model}{}", if active { "" } else { "\tarchived" })
+        }
+    }).collect();
+    if json {
+        say(&format!("{{\"languages\":[{}]}}\n", list.join(",")))?;
+    } else {
+        say(&format!("{}\n", list.join("\n")))?;
+    }
+    Ok(0)
+}
+
+/// A JSON string in plain ASCII, so no console code page can garble Persian or Chinese.
+fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            ' '..='~' => out.push(c),
+            _ => c.encode_utf16(&mut [0; 2]).iter().for_each(|u| out.push_str(&format!("\\u{u:04x}"))),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_text_is_ascii_and_escaped() {
+        assert_eq!(quote("a\"b\\c\nسلام"), "\"a\\\"b\\\\c\\u000a\\u0633\\u0644\\u0627\\u0645\"");
+    }
+
+    #[test]
+    fn options_refuse_what_they_do_not_know() {
+        let args = |a: &[&str]| options(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(args(&["--format", "doc", "a.wav"]).is_err());
+        assert!(args(&["--nope"]).is_err());
+        assert!(args(&["--lang"]).is_err());
+        assert_eq!(args(&["--only", "fa", "a.wav"]).ok().and_then(|o| o.forced).as_deref(), Some("fa"));
+        let split = args(&["--format", "srt", "vtt", "--only", "fa", "en", "a.wav"]).ok().unwrap();
+        assert_eq!((split.formats.as_str(), split.only.len(), split.files.len()), ("srt,vtt", 2, 1));
+    }
+}
+
+/// `cli [--lang fa] [--export] [--only fa,en] [--out result.tsv] files`: the rows the scoring scripts read.
+fn rows(args: &[String]) -> Result<(), Fail> {
     let (mut forced, mut save, mut out, mut mixed, mut files) = (None, false, None, true, Vec::new());
     let mut only = Vec::new();
     let mut style = Style::Standard;
     let mut formats = String::from("srt");
-    let mut args = std::env::args().skip(1);
+    let mut args = args.iter().cloned();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--lang" => forced = args.next(),
-            // the languages automatic detection may answer with, as the app limits them
             "--only" => only = args.next().unwrap_or_default().split(',').map(String::from).collect(),
             "--export" => save = true,
             "--formats" => (save, formats) = (true, args.next().unwrap_or_default()),
@@ -34,12 +322,12 @@ fn run() -> Result<(), String> {
         }
     }
     if files.is_empty() {
-        return Err("usage: cli [--lang xx] [--export] [--no-mixed] [--out file.tsv] audio files".into());
+        return Err(Fail::Usage("usage: cli [--lang xx] [--export] [--no-mixed] [--out file.tsv] audio files".into()));
     }
     // the result file is emptied first, so it must not be one of the recordings
     if let Some(p) = out.as_ref().and_then(|p| std::fs::canonicalize(p).ok()) {
         if files.iter().any(|f| std::fs::canonicalize(f).is_ok_and(|f| f == p)) {
-            return Err("--out names one of the audio files".into());
+            return Err(Fail::Run("--out names one of the audio files".into()));
         }
     }
     let mut e = Engine::open(models_dir())?;
