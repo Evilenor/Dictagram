@@ -1047,7 +1047,8 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                     0xA0 | 0xA1 if down => send(4),
                     // Win by itself is not a Ctrl shortcut
                     0x5B | 0x5C => {}
-                    _ if down && in_shortcuts(talk) => send(2),
+                    // Win + Shift + S takes a picture of the panel; Ctrl + Shift + Space is our own
+                    _ if down && in_shortcuts(talk) && !shortcut && unsafe { GetAsyncKeyState(0x5B) >= 0 && GetAsyncKeyState(0x5C) >= 0 } => send(2),
                     _ => {}
                 }
             }

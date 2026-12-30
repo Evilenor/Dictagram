@@ -126,6 +126,11 @@ pub fn render(dir: &Path) {
     };
     model.hover = None;
     page("settings.png", &model, &mut p, 0.0);
+    for i in 0..5 {
+        settings::SECTION.store(i, std::sync::atomic::Ordering::SeqCst);
+        let _ = settings::draw(&mut p, &model, 885, 1500, 1.5, 0.0, false).0.save_png(dir.join(format!("dictation_{i}.png")));
+    }
+    settings::SECTION.store(0, std::sync::atomic::Ordering::SeqCst);
     let _ = settings::draw(&mut p, &model, 885, 2500, 1.5, 0.0, false).0.save_png(dir.join("dictation_tall.png"));
     // both rows waiting for keys: their notes are the longest
     (model.capturing_talk, model.capturing_combo) = (true, true);

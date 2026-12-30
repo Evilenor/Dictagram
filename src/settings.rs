@@ -39,8 +39,11 @@ pub enum Item { Win(u8),
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
-    Sheet, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
+    Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Sheet, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
+
+/// The part of the Dictation page that is open.
+pub static SECTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// The subtitle line with the edit box on it.
 pub static EDITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
@@ -304,7 +307,7 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
         Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
-        Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::News => Icon::Lines,
+        Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::Motion => Icon::Swap, Item::News => Icon::Lines,
         _ => return None,
     })
 }
@@ -1042,7 +1045,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Talk key" => Some(Icon::Mic), "How the key works" => Some(Icon::Tap), "Keyboard shortcut" => Some(Icon::Key), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), _ => None };
+        let icon = match title { "Talk key" => Some(Icon::Mic), "How the key works" => Some(Icon::Tap), "Keyboard shortcut" => Some(Icon::Key), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Stop), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Where it appears" => Some(Icon::Size), _ => None };
         let lead = if icon.is_some() { 60.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -1076,6 +1079,25 @@ impl Page<'_> {
             self.hits.push((a, item));
         }
         self.y += h + 10.0 * s;
+    }
+
+    /// The Dictation page in five short parts, so nothing is far down a list.
+    fn sections(&mut self, open: u8) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        self.card([x, y, w, 46.0 * s], 17.0);
+        let each = (w - 12.0 * s) / 5.0;
+        for (i, name) in ["Keys", "Voice", "Text", "Paste", "Panel"].iter().enumerate() {
+            let a = [x + 6.0 * s + i as f32 * each, y + 6.0 * s, each, 34.0 * s];
+            let item = Item::Section(i as u8);
+            if open == i as u8 {
+                crate::canvas::face(&mut self.pix, a, 17.0 * s, s, 1.0);
+            } else if self.hover == Some(item) {
+                fill(&mut self.pix, a, 17.0 * s, [255, 255, 255, 26]);
+            }
+            self.text(name, a[0], a[1] + 7.0 * s, each, 13.5, WHITE, true, Some(Align::Center));
+            self.hits.push((a, item));
+        }
+        self.y += 60.0 * s;
     }
 
     fn waiting(&mut self, queue: &[String]) {
@@ -1399,6 +1421,9 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     match m.tab {
         Tab::Dictation => {
             g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode, &m.shortcut), 108.0, Page::paint_hero);
+            let section = SECTION.load(std::sync::atomic::Ordering::SeqCst);
+            g.sections(section);
+            if section == 0 {
             let custom = !matches!(m.talk.as_str(), "rctrl" | "ralt" | "caps" | "off");
             let other = match crate::sys::talk_label(&m.talk) {
                 _ if m.capturing_talk => "Press\u{2026}",
@@ -1444,17 +1469,18 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 _ => "Another way: press it to start, again to finish",
             };
             g.chips("Keyboard shortcut", about, &combos);
+            let waiting = m.capturing_cancel;
+            let esc = !waiting && m.cancel == "Esc";
+            let other = if waiting { "Press\u{2026}" } else if m.cancel.is_empty() || m.cancel == "Esc" { "Other\u{2026}" } else { m.cancel.as_str() };
+            let cancels = [("Esc", esc, Item::CancelKey(0x1B)), (other, waiting || (!m.cancel.is_empty() && !esc), Item::CancelCapture), ("Off", !waiting && m.cancel.is_empty(), Item::CancelKey(0))];
+            let about = if waiting { "Ctrl, Alt or Shift with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
+            g.chips("Cancel key", about, &cancels);
+            }
+            if section == 1 {
             g.title("Speaking");
             g.group(vec![
                 row("Spoken language", &m.language_note, Right::Value(m.language.clone()), Item::Language),
                 row("Mixed speech", "Fill gaps with your other language", Right::Switch(m.mixed), Item::Mixed),
-            ]);
-            g.title("Text");
-            g.group(vec![
-                row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
-                row("Drop the last full stop", "For chat messages and search boxes", Right::Switch(m.no_period), Item::NoPeriod),
-                row("Numbers as 0-9", "Instead of Persian or Arabic digits", Right::Switch(m.latin_digits), Item::Digits),
-                row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
             ]);
             g.title("Microphone");
             g.group(vec![
@@ -1463,12 +1489,17 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Sounds", "A soft tick when listening starts and ends", Right::Switch(m.sounds), Item::Sounds),
                 row("Mute other sound while you speak", "It comes back when you finish", Right::Switch(m.mute), Item::Mute),
             ]);
-            let waiting = m.capturing_cancel;
-            let esc = !waiting && m.cancel == "Esc";
-            let other = if waiting { "Press\u{2026}" } else if m.cancel.is_empty() || m.cancel == "Esc" { "Other\u{2026}" } else { m.cancel.as_str() };
-            let cancels = [("Esc", esc, Item::CancelKey(0x1B)), (other, waiting || (!m.cancel.is_empty() && !esc), Item::CancelCapture), ("Off", !waiting && m.cancel.is_empty(), Item::CancelKey(0))];
-            let about = if waiting { "Ctrl, Alt or Shift with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
-            g.chips("Cancel key", about, &cancels);
+            }
+            if section == 2 {
+            
+            g.group(vec![
+                row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
+                row("Drop the last full stop", "For chat messages and search boxes", Right::Switch(m.no_period), Item::NoPeriod),
+                row("Numbers as 0-9", "Instead of Persian or Arabic digits", Right::Switch(m.latin_digits), Item::Digits),
+                row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
+            ]);
+            }
+            if section == 3 {
             g.title("After you speak");
             g.group(vec![
                 row("Paste into the active app", "Otherwise it is only copied", Right::Switch(m.paste), Item::Paste),
@@ -1476,7 +1507,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Show the Ctrl + V note", "When the words may not have landed", Right::Switch(m.paste_note), Item::PasteNote),
             ]);
             if m.paste {
-                let ways = [("Ctrl + V", "ctrl-v"), ("Ctrl + Shift + V", "ctrl-shift-v"), ("Shift + Insert", "shift-insert"), ("Type it", "type")]
+                let ways = [("Ctrl + V", "ctrl-v"), ("Ctrl + Shift + V", "ctrl-shift-v"), ("Shift + Ins", "shift-insert"), ("Type it", "type")]
                     .map(|(name, way)| (name, m.paste_way == way, Item::PasteWay(way)));
                 let does = match m.paste_way.as_str() {
                     "ctrl-shift-v" => "For terminals, and for pasting as plain text",
@@ -1497,6 +1528,16 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 g.y -= 10.0 * g.s;
                 g.chips("Which box to pick", "When a window has more than one", &boxes);
             }
+            }
+            if section == 4 {
+            let look = crate::overlay::LOOK.load(std::sync::atomic::Ordering::SeqCst);
+            let has = |bit: u8| look & bit != 0;
+            let shows = [("Your words", "live", !has(crate::overlay::VOICE | crate::overlay::OFF)), ("Voice only", "voice", has(crate::overlay::VOICE)), ("Nothing", "off", has(crate::overlay::OFF))]
+                .map(|(name, style, on)| (name, on, Item::PanelStyle(style)));
+            g.chips("What the panel shows", "Words as you speak, just the sound of your voice, or no panel at all", &shows);
+            let places = [("Bottom", false), ("Top", true)].map(|(name, top)| (name, has(crate::overlay::TOP) == top, Item::PanelTop(top)));
+            g.chips("Where it appears", "Centred on the screen you are working on", &places);
+            g.group(vec![row("Animations", "The panel slides, glows and forms each word", Right::Switch(!has(crate::overlay::STILL)), Item::Motion)]);
             g.title("Panel and memory");
             let sizes = [("Small", "small"), ("Normal", "normal"), ("Large", "large")].map(|(name, size)| (name, m.panel == size, Item::PanelSize(size)));
             g.chips("Panel size", "How big the dictation panel appears", &sizes);
@@ -1508,6 +1549,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Start with Windows", "", Right::Switch(m.autostart), Item::Autostart),
                 row(if armed { "Click again to reset everything" } else { "Reset all settings" }, "", Right::Nothing, Item::Reset),
             ]);
+            }
         }
         Tab::Files => g.files(&m.job, m.subtitles, &m.staged, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder),
         Tab::Languages | Tab::Models => {

@@ -47,6 +47,27 @@ const FIELD_WIDE: f32 = 346.0;
 const FIELD_TOP: f32 = 52.0;
 const LINE: f32 = 22.0;
 
+/// How the panel looks, as chosen in Settings: bits of `VOICE`, `STILL`, `OFF` and `TOP`.
+pub static LOOK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub const VOICE: u8 = 1;
+pub const STILL: u8 = 2;
+pub const OFF: u8 = 4;
+pub const TOP: u8 = 8;
+
+pub fn look(style: &str, top: bool, motion: bool) {
+    let bits = match style { "voice" => VOICE, "off" => OFF, _ => 0 } | if top { TOP } else { 0 } | if motion { 0 } else { STILL };
+    LOOK.store(bits, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn chosen(bit: u8) -> bool {
+    LOOK.load(std::sync::atomic::Ordering::SeqCst) & bit != 0
+}
+
+/// Transparent room above what is drawn, in dp.
+pub fn empty_above() -> f32 {
+    if chosen(VOICE) { 68.0 } else { 0.0 }
+}
+
 const WHITE: Rgba = [255, 255, 255, 255];
 /// Telegram's blue, as on the app icon.
 const ACCENT: Rgba = [65, 156, 255, 255];
@@ -126,7 +147,8 @@ fn bubble(pix: &mut Pixmap, x: f32, y: f32, s: f32) {
 pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<(Area, Hit)>) {
     let k = |x: f32| x * s;
     let now = Instant::now();
-    let t = EPOCH.elapsed().as_secs_f32();
+    let t = if chosen(STILL) { 0.0 } else { EPOCH.elapsed().as_secs_f32() };
+    let voice = chosen(VOICE) && v.message.is_empty();
     let busy = v.polishing || v.finishing;
     let mut motion = MOTION.lock().unwrap_or_else(|e| e.into_inner());
     let m = &mut *motion;
@@ -217,6 +239,10 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     slab(&mut pix, field, k(22.0), FIELD, false, s);
     glow::draw(&mut pix, field, k(22.0), s, t, level, busy);
 
+    if voice {
+        pix.fill(tiny_skia::Color::TRANSPARENT); // the field and its light stay away
+    }
+
     // bottom bar: cancel, the red dot, the time, then the voice as a trail of dots
     slab(&mut pix, [left, mid - k(22.0), k(392.0), k(44.0)], k(22.0), BAR, true, s);
     let cx = left + k(23.0);
@@ -249,6 +275,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         }
     }
 
+    if !voice {
     // the words, with a few sparks where each one starts to form
     let (text_x, text_y) = (left + k(17.0), box_y + box_h - k(11.0) - text.height);
     if !v.words.is_empty() {
@@ -365,6 +392,8 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     }
     hits.push((pause, Hit::Pause));
 
+    }
+
     // the send button: two soft blobs ripple round it, wider and wilder the louder the voice
     let bx = left + k(374.0);
     for (base, grow, wave, turn, alpha) in [(37.0, 10.0, 6.0, 1.0f32, 42), (34.5, 5.0, 3.5, -1.4, 84)] {
@@ -379,7 +408,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     crate::mark::button(&mut pix, bx, mid, k(32.0 + 3.0 * level), level, t);
     hits.push(([bx - k(36.0), mid - k(36.0), k(72.0), k(72.0)], Hit::Send));
 
-    let open = (0.2 + v.age / 0.18).min(1.0); // the panel fades in
+    let open = if chosen(STILL) { 1.0 } else { (0.2 + v.age / 0.18).min(1.0) }; // the panel fades in
     if open < 1.0 { for b in pix.data_mut() { *b = (*b as f32 * open) as u8; } }
     (pix, hits)
 }

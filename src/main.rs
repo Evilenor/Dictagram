@@ -80,6 +80,10 @@ const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
 /// The key chosen for throwing a dictation away (Esc unless changed).
 const CANCEL: i32 = 3;
+/// The talk key is still down from a press that went hands-free with Shift: a letter now means it was a shortcut.
+static FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The top of the screen the panel opened on.
+static WORK_TOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 /// Windows hands out posted messages before mouse clicks, so a backlog of them leaves every
 /// button dead. Only one "there is news" message is ever waiting.
@@ -283,6 +287,7 @@ impl App {
     fn register(&mut self) {
         sys::set_talk_key(&self.cfg.talk_key);
         sys::hook_right_ctrl(self.main, WM_CTRL as i32);
+        overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
         worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
         worker::RECORD.store(self.cfg.history && self.cfg.keep_audio > 0, Ordering::SeqCst);
         unsafe {
@@ -350,6 +355,7 @@ impl App {
                 GetMonitorInfoW(monitor, &mut info);
                 self.ps = scale_of(monitor) * self.cfg.panel_scale();
                 self.centre = (info.rcWork.left + info.rcWork.right) / 2;
+                WORK_TOP.store(info.rcWork.top, Ordering::SeqCst);
                 self.bottom = info.rcWork.bottom - (24.0 * self.ps) as i32;
                 // take the picture of what is behind before the panel covers it
                 if IsWindowVisible(self.main) != 0 {
@@ -368,7 +374,9 @@ impl App {
                 return;
             }
             self.paint();
-            ShowWindow(self.main, SW_SHOWNOACTIVATE);
+            if !self.unseen() {
+                ShowWindow(self.main, SW_SHOWNOACTIVATE);
+            }
         }
         sys::raise(self.main);
         self.raised = Instant::now();
@@ -395,6 +403,9 @@ impl App {
         }
         self.born = Instant::now();
         self.paint();
+        if self.unseen() {
+            return;
+        }
         unsafe { ShowWindow(self.main, SW_SHOWNOACTIVATE) };
         sys::raise(self.main);
         self.raised = Instant::now();
@@ -440,6 +451,7 @@ impl App {
         let at = if at == 0 { unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() } } else { at };
         match what {
             0 => {
+                FRESH.store(false, Ordering::SeqCst);
                 if std::mem::take(&mut self.stopping) {
                     return self.finish();
                 }
@@ -469,6 +481,9 @@ impl App {
             }
             2 => {
                 self.stopping = false;
+                if FRESH.swap(false, Ordering::SeqCst) && self.shared.lock().unwrap().words.is_empty() {
+                    return self.cancel();
+                }
                 if self.down.take().is_some() {
                     self.cancel();
                 }
@@ -478,6 +493,7 @@ impl App {
                 self.stopping = false;
                 if self.down.take().is_some() {
                     self.latched = true;
+                    FRESH.store(true, Ordering::SeqCst);
                     self.reveal();
                 }
             }
@@ -485,6 +501,9 @@ impl App {
             _ if !self.visible || self.finishing => {
                 self.quiet = what == 1 && !self.visible;
                 self.start();
+                if what == 3 {
+                    FRESH.store(true, Ordering::SeqCst);
+                }
                 if what == 1 {
                     (self.latched, self.down) = (false, Some(at));
                 }
@@ -551,6 +570,7 @@ impl App {
     fn hide(&mut self) {
         release(self.mic.take());
         (self.visible, self.finishing) = (false, false);
+        FRESH.store(false, Ordering::SeqCst);
         (self.down, self.tap, self.stopping, self.back) = (None, false, false, None);
         self.quiet = false;
         self.close_menu();
@@ -565,7 +585,18 @@ impl App {
         }
     }
 
+    /// The panel is switched off; it still comes up to say that something is wrong.
+    fn unseen(&self) -> bool {
+        self.cfg.panel_style == "off" && self.message.is_empty()
+    }
+
     fn paint(&mut self) {
+        if self.unseen() {
+            return;
+        }
+        if self.cfg.panel_style == "off" && !self.quiet {
+            unsafe { ShowWindow(self.main, SW_SHOWNOACTIVATE) };
+        }
         let (words, lang, sure, polishing) = {
             let s = self.shared.lock().unwrap();
             if s.words_of == self.utterance { (s.words.clone(), s.lang.clone(), s.sure, s.polishing) } else { Default::default() }
@@ -587,7 +618,7 @@ impl App {
         let view = overlay::View {
             language: self.pill.1.clone(),
             was: self.pill.0.clone(),
-            swap: (self.swapped.elapsed().as_secs_f32() / 0.35).min(1.0),
+            swap: if self.cfg.motion { (self.swapped.elapsed().as_secs_f32() / 0.35).min(1.0) } else { 1.0 },
             age: self.born.elapsed().as_secs_f32(),
             copied: self.copied.is_some_and(|t| t.elapsed() < Duration::from_millis(1400)),
             words,
@@ -601,14 +632,19 @@ impl App {
             update: update::waiting().is_some(),
         };
         // slides up into place when it opens
-        let left = 1.0 - (self.born.elapsed().as_secs_f32() / 0.22).min(1.0);
+        let left = if self.cfg.motion { 1.0 - (self.born.elapsed().as_secs_f32() / 0.22).min(1.0) } else { 0.0 };
         let drop = (left * left * left * 28.0 * self.ps) as i32;
         let behind = self.back.as_ref().map(|b| (b, self.centre, self.bottom + drop));
         let (pix, hits) = overlay::draw(&mut self.painter, &view, self.ps, behind);
         self.hits = hits;
         #[cfg(feature = "uitest")]
         sys::probe("panel.txt", &self.hits.iter().map(|(a, h)| format!("{h:?}\t{}\t{}\n", a[0] + a[2] / 2.0, a[1] + a[3] / 2.0)).collect::<String>());
-        canvas::present(self.main, &pix, self.centre - pix.width() as i32 / 2, self.bottom - pix.height() as i32 + drop, (255.0 * (1.0 - left * left)) as u8);
+        let y = if self.cfg.panel_top {
+            WORK_TOP.load(Ordering::SeqCst) + ((8.0 - overlay::empty_above()) * self.ps) as i32 - drop
+        } else {
+            self.bottom - pix.height() as i32 + drop
+        };
+        canvas::present(self.main, &pix, self.centre - pix.width() as i32 / 2, y, (255.0 * (1.0 - left * left)) as u8);
     }
 
     /// Puts a language away, or brings it back.
@@ -1407,6 +1443,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     let next = match msg {
         WM_HOTKEY => with(|a| {
             match wp as i32 {
+                TOGGLE if a.visible && !a.finishing && FRESH.load(Ordering::SeqCst) => {}
                 TOGGLE if a.visible && !a.finishing => a.finish(),
                 TOGGLE => a.start(),
                 _ if a.menu_open => a.close_menu(),

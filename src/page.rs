@@ -429,6 +429,22 @@ impl App {
             Item::UpdateCheck => crate::update::check(self.cfg.auto_update, crate::update_news(self.main as isize)),
             Item::UpdateGet => crate::update::check(true, crate::update_news(self.main as isize)),
             Item::UpdateInstall => crate::update::install(crate::update_news(self.main as isize)),
+            Item::Section(n) => {
+                settings::SECTION.store(n, Ordering::SeqCst);
+                self.scroll = 0.0;
+            }
+            Item::PanelStyle(style) => {
+                self.cfg.panel_style = style.into();
+                crate::overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
+            }
+            Item::PanelTop(top) => {
+                self.cfg.panel_top = top;
+                crate::overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
+            }
+            Item::Motion => {
+                self.cfg.motion = !self.cfg.motion;
+                crate::overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
+            }
             Item::News => {
                 settings::NEWS.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
             }
