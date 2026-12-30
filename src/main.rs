@@ -113,6 +113,7 @@ enum After {
     ChooseFolder,
     ChooseOut,
     ExportHistory,
+    SaveAudio(String),
 }
 
 /// Which list the floating menu shows.
@@ -1249,11 +1250,11 @@ fn set_tray(hwnd: HWND, action: u32) {
 const AUDIO: &str = "Video and audio\0*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.mpg;*.mpeg;*.3gp;*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus\0All files\0*.*\0";
 const MODELS: &str = "Model files\0*.gz;*.tzf\0All files\0*.*\0";
 
-/// Asks where to write a text file.
-fn save_as(owner: HWND, name: &str) -> Option<PathBuf> {
+/// Asks where to write a file.
+fn save_as(owner: HWND, name: &str, filter: &str, extension: &str) -> Option<PathBuf> {
     #[cfg(feature = "uitest")]
     return sys::picked().into_iter().next();
-    let (filter, extension) = (wide("Text file\0*.txt\0"), wide("txt"));
+    let (filter, extension) = (wide(filter), wide(extension));
     let mut buf = vec![0u16; 1024];
     for (to, from) in buf.iter_mut().zip(name.encode_utf16()) {
         *to = from;
@@ -1322,12 +1323,23 @@ fn after(what: After) {
             });
         }
         After::ExportHistory => {
-            let Some(path) = save_as(owner, "Dictagram history.txt") else { return };
+            let Some(path) = save_as(owner, "Dictagram history.txt", "Text file\0*.txt\0", "txt") else { return };
             with(|a| {
                 let text: String = a.history.iter().map(|e| format!("[{}] {}\r\n\r\n", e.when, e.text.replace('\n', "\r\n"))).collect();
                 a.status = match std::fs::write(&path, text) {
                     Ok(()) => format!("Saved to {}", path.display()),
                     Err(e) => format!("Could not save: {e}"),
+                };
+                a.refresh();
+                None
+            });
+        }
+        After::SaveAudio(audio) => {
+            let Some(path) = save_as(owner, &format!("Dictagram {audio}"), "WAV audio\0*.wav\0", "wav") else { return };
+            with(|a| {
+                a.status = match std::fs::copy(history::recordings().join(&audio), &path) {
+                    Ok(_) => format!("Saved to {}", path.display()),
+                    Err(e) => format!("Could not save the audio: {e}"),
                 };
                 a.refresh();
                 None

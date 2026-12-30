@@ -462,6 +462,11 @@ impl App {
                     history::save(&self.history);
                 }
             }
+            Item::SaveAudio(i) => {
+                if let Some(e) = self.history.iter().rev().nth(i) {
+                    return Some(After::SaveAudio(e.audio.clone()));
+                }
+            }
             Item::Recordings => {
                 let _ = std::fs::create_dir_all(history::recordings());
                 open(&history::recordings());
@@ -601,6 +606,9 @@ impl App {
             Item::ClearHistory => {
                 if confirmed(settings::ARM_CLEAR) {
                     history::clear(&mut self.history);
+                    if !self.history.is_empty() {
+                        self.status = "Starred entries were kept.".into();
+                    }
                 }
             }
             Item::Remove(i) if settings::ARMED.compare_exchange(i, usize::MAX, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err() => settings::ARMED.store(i, std::sync::atomic::Ordering::Relaxed),

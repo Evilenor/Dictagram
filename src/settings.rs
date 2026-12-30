@@ -35,7 +35,7 @@ pub enum Item { Win(u8),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
-    News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
+    News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
 }
 
@@ -760,7 +760,7 @@ impl Page<'_> {
             buttons.push((Item::Recordings, '\u{E8B7}', "Open recordings"));
         }
         if !empty {
-            buttons.push((Item::ClearHistory, '\u{E74D}', if armed { "Click again" } else { "Clear history" }));
+            buttons.push((Item::ClearHistory, '\u{E74D}', if armed { "Click again" } else { "Clear all but starred" }));
         }
         let count = match (m.keep_history, m.history.len()) {
             (false, _) => "Not saving".to_string(),
@@ -895,18 +895,25 @@ impl Page<'_> {
         let mut actions = vec![(Item::CopyEntry(i), '\u{E8C8}', "Copy")];
         if secs.is_some() {
             actions.push((Item::Again(i), '\u{E72C}', "Write again"));
-            actions.push((Item::Star(i), if star { '\u{E735}' } else { '\u{E734}' }, if star { "Unstar" } else { "Star" }));
+            actions.push((Item::SaveAudio(i), '\u{E74E}', "Save audio"));
         }
+        actions.push((Item::Star(i), if star { '\u{E735}' } else { '\u{E734}' }, if star { "Unstar" } else { "Star" }));
         actions.push((Item::Forget(i), '\u{E74D}', "Delete"));
         let mut at = x + 14.0 * s;
+        let named = |name: &str| if name.contains(' ') { 112.0 } else { 84.0 };
+        // a narrow window keeps every button: the names give way, the icons stay
+        let all: f32 = actions.iter().map(|a| (named(a.2) + 8.0) * s).sum();
+        let icons = all > w - 20.0 * s;
         for (item, glyph, name) in actions {
-            let wide = if name == "Write again" { 118.0 } else { 88.0 } * s;
+            let wide = if icons { 40.0 } else { named(name) } * s;
             let a = [at, row, wide, 32.0 * s];
             let hot = self.hover == Some(item);
             let back = if hot && matches!(item, Item::Forget(_)) { [229, 78, 70, 120] } else { [255, 255, 255, if hot { 46 } else { 18 }] };
             fill(&mut self.pix, a, 16.0 * s, back);
             self.p.glyph(&mut self.pix, glyph, at + 19.0 * s, row + 16.0 * s, 13.0 * s, WHITE);
-            self.text(name, at + 32.0 * s, row + 7.0 * s, wide - 36.0 * s, 12.0, WHITE, false, None);
+            if !icons {
+                self.text(name, at + 32.0 * s, row + 7.0 * s, wide - 36.0 * s, 12.0, WHITE, false, None);
+            }
             self.hits.push((a, item));
             at += wide + 8.0 * s;
         }

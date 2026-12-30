@@ -115,9 +115,19 @@ pub fn forget(list: &mut Vec<Entry>, i: usize) {
     }
 }
 
+/// Clears everything but the starred: those go only by their own Delete.
 pub fn clear(list: &mut Vec<Entry>) {
-    list.drain(..).for_each(|e| discard(&e.audio));
+    drop_unstarred(list);
     save(list);
+}
+
+fn drop_unstarred(list: &mut Vec<Entry>) {
+    list.retain(|e| {
+        if !e.star {
+            discard(&e.audio);
+        }
+        e.star
+    });
 }
 
 pub fn discard(audio: &str) {
@@ -198,6 +208,13 @@ mod tests {
             assert_eq!((back.text, back.audio, back.star), (e.text.replace('\t', " "), e.audio, e.star));
         }
         assert_eq!(parse("w\tt\t..\\secret.txt\t").unwrap().audio, "");
+    }
+
+    #[test]
+    fn clearing_leaves_the_starred() {
+        let mut list = vec![entry("1", "none-1.wav", false), entry("2", "none-2.wav", true), entry("3", "", true), entry("4", "", false)];
+        drop_unstarred(&mut list);
+        assert_eq!(list.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["2", "3"]);
     }
 
     #[test]

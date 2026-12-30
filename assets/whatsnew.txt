@@ -1,6 +1,7 @@
 0.1.5
 History cards|Open one to play, seek, copy or delete
 Your recordings|History keeps the last 5, 10 or 25
+Save and star|Export any audio; starred ones stay
 Mute while you speak|Speakers go quiet, on by default
 Cancel key|Throw a dictation away, Esc by default
 Your own panel|Words, voice only, or nothing on screen
