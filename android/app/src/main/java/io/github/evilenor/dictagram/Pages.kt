@@ -38,9 +38,9 @@ internal fun SettingsActivity.dictationPage(page: LinearLayout) {
     tryField(page)
 }
 
-private class Step(val title: String, val hint: String, val done: () -> Boolean, val act: () -> Unit)
+internal class Step(val title: String, val hint: String, val done: () -> Boolean, val act: () -> Unit)
 
-private fun SettingsActivity.steps(): List<Step> {
+internal fun SettingsActivity.steps(): List<Step> {
     val input = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
     return listOf(
         Step("Turn on the keyboard", "In Android's keyboard list",
@@ -71,17 +71,18 @@ private fun SettingsActivity.setupCard(page: LinearLayout) {
     val state = steps.map { it.done() }
     live.add { if (steps.map { it.done() } != state) redraw() }
     if (state.all { it }) return
-    ui.title(page, "Get started")
-    steps.forEachIndexed { i, step ->
+    ui.title(page, "Finish setup \u00b7 ${state.count { it }} of 4 done")
+    val next = state.indexOf(false)
+    steps.forEachIndexed { i, step -> stepCard(page, i + 1, i, step, state[i], i == next) }
+}
+/*REMOVE
         val badge = ui.label(if (state[i]) "\u2713" else "${i + 1}", 14f, Palette.TEXT, true).apply {
             gravity = Gravity.CENTER
             background = if (state[i]) ui.blue(15) else ui.shape(Palette.CHIP, 15)
             minWidth = ui.dp(30)
             minHeight = ui.dp(30)
         }
-        ui.card(page, null, step.title, step.hint, badge) { step.act() }
-    }
-}
+        END*/
 
 private fun SettingsActivity.voiceTab(page: LinearLayout) {
     val spoken = listOf("" to "Auto-Detect") + Models.installed(this).map { it to Models.name(it) }

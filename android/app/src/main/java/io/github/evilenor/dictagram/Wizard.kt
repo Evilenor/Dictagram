@@ -1,0 +1,85 @@
+package io.github.evilenor.dictagram
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.LinearLayout
+
+private val VERBS = listOf("Turn on", "Choose keyboard", "Allow", "Choose a language")
+
+/** One setup step. Only the next one carries a button, so what to press is never a guess. */
+internal fun SettingsActivity.stepCard(page: LinearLayout, number: Int, which: Int, step: Step, done: Boolean, next: Boolean) {
+    val badge = ui.label(if (done) "\u2713 Done" else "$number", 13f, if (done) Palette.LINK else Palette.GREY, true)
+    val card = ui.card(page, null, step.title, step.hint, badge)
+    if (next) {
+        val button = ui.chip(VERBS[which]) { step.act() }
+        ui.paint(button, true)
+        ui.add(card.body, button, 10)
+    }
+    card.root.alpha = if (done || next) 1f else 0.5f
+}
+
+/** First run, in three stages: the microphone, the keyboard, then a language and a live try. */
+internal fun SettingsActivity.wizardPage(page: LinearLayout) {
+    val steps = steps() // turn on, switch to, microphone, language
+    val state = steps.map { it.done() }
+    val stage = when {
+        !state[2] -> 0
+        !state[0] || !state[1] -> 1
+        else -> 2
+    }
+    live.add { if (steps.map { it.done() } != state) redraw() }
+
+    ui.add(page, Hero(this) {
+        when {
+            stage == 0 -> "Let Dictagram hear you"
+            stage == 1 -> "Set up your keyboard"
+            state[3] -> "Try it now"
+            else -> "Pick your languages"
+        }
+    }, 2)
+    // thin segments, not pills: nothing here looks pressable
+    val bar = ui.line()
+    for (i in 0..2) bar.addView(View(this).apply {
+        background = if (i <= stage) ui.blue(3) else ui.shape(Palette.CHIP, 3)
+    }, LinearLayout.LayoutParams(0, ui.dp(5), 1f).apply { setMargins(ui.dp(3), 0, ui.dp(3), 0) })
+    ui.add(page, bar, 14)
+    ui.title(page, "Step ${stage + 1} of 3 \u00b7 ${listOf("Microphone", "Keyboard", "Try it")[stage]}")
+
+    when (stage) {
+        0 -> {
+            stepCard(page, 1, 2, steps[2], false, true)
+            ui.note(page, "Your voice and typing stay on this phone. The internet is for downloads and updates.")
+            ui.actions(page, listOf("Nothing appeared? Open app settings" to {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }))
+        }
+        1 -> {
+            for (i in 0..1) stepCard(page, i + 1, i, steps[i], state[i], i == state.indexOf(false))
+            ui.note(page, "Android warns about every new keyboard. You can switch back at any time.")
+        }
+        else -> if (!state[3]) {
+            ui.note(page, "Download at least one language below to continue.")
+            languagesPage(page)
+        } else {
+            ui.note(page, "Type, or tap the mic on the keyboard and speak.")
+            trying = true
+            tryField(page)
+            ui.actions(page, listOf("Finish setup" to { finishWizard() }))
+        }
+    }
+    ui.actions(page, listOf("Skip setup" to { finishWizard() }))
+}
+
+private fun SettingsActivity.finishWizard() {
+    prefs().edit().putBoolean("wizardDone", true).apply()
+    wizard = false
+    trying = false
+    currentFocus?.let {
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(it.windowToken, 0)
+    }
+    show("dictation")
+}

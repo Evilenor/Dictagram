@@ -47,6 +47,8 @@ class SettingsActivity : Activity() {
     val live = ArrayList<() -> Unit>()
     /** opened to try the keyboard: its field takes the focus */
     var trying = false
+    /** the first-run setup, see Wizard.kt */
+    var wizard = false
     private var section = "dictation"
     private val tabs = HashMap<String, Int>()
     private lateinit var root: LinearLayout
@@ -71,6 +73,8 @@ class SettingsActivity : Activity() {
         section = saved?.getString("page") ?: intent.getStringExtra("page") ?: "dictation"
         tabs[section] = saved?.getInt("tab") ?: intent.getIntExtra("tab", 0)
         trying = intent.getBooleanExtra("try", false)
+        wizard = !Models.prefs(this).getBoolean("wizardDone", false) && !trying &&
+            !intent.hasExtra("page") && intent.action != Intent.ACTION_SEND
         window.statusBarColor = Palette.WINDOW
         window.navigationBarColor = Palette.WINDOW
         window.setSoftInputMode(
@@ -93,6 +97,7 @@ class SettingsActivity : Activity() {
         trying = intent.getBooleanExtra("try", false)
         val page = intent.getStringExtra("page")
         if (page != null) tabs[page] = intent.getIntExtra("tab", 0)
+        if (trying || page != null || intent.action == Intent.ACTION_SEND) wizard = false
         show(page ?: section)
         take(intent)
     }
@@ -215,7 +220,7 @@ class SettingsActivity : Activity() {
         root.viewTreeObserver.addOnGlobalLayoutListener {
             root.getWindowVisibleDisplayFrame(seen)
             val typing = root.rootView.height - seen.bottom > ui.dp(180)
-            val want = if (typing && !wide) View.GONE else View.VISIBLE
+            val want = if (wizard || typing && !wide) View.GONE else View.VISIBLE
             if (nav.visibility != want) nav.visibility = want
         }
         show(section)
@@ -248,9 +253,10 @@ class SettingsActivity : Activity() {
         section = id
         live.clear()
         content.removeAllViews()
-        heading.text = SECTIONS.firstOrNull { it.id == id }?.name ?: "Dictation"
+        heading.text = if (wizard) "Setup" else SECTIONS.firstOrNull { it.id == id }?.name ?: "Dictation"
         paintNav()
-        when (id) {
+        when (if (wizard) "wizard" else id) {
+            "wizard" -> wizardPage(content)
             "keyboard" -> keyboardPage(content)
             "transcribe" -> transcribePage(content)
             "languages" -> languagesPage(content)

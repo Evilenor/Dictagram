@@ -12,7 +12,7 @@ adb logcat -c
 # Android 14 takes a moment to list a freshly installed keyboard
 for _ in $(seq 30); do adb shell ime enable $P/.DictagramIme && break; sleep 2; done
 adb shell ime set $P/.DictagramIme
-adb shell am start -W -n $P/.SettingsActivity
+adb shell am start -W -n $P/.SettingsActivity --es page dictation
 sleep 10
 # the page opens at the top: the dictation panel drawn by the Rust code is there
 adb exec-out screencap -p > shots/settings.png
@@ -44,6 +44,12 @@ tap() {
   set -- $box
   adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
 }
+# a plain first launch shows the setup
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity
+sleep 5
+adb exec-out screencap -p > shots/wizard.png
+tap "Skip setup" || { echo "the first run shows no setup"; exit 1; }
+sleep 2
 # every section of the window, one after the other; the last is About, where the updates are
 for section in Keyboard Transcribe Languages History About; do
   tap "$section" || { echo "the $section section is not in the bar"; exit 1; }
