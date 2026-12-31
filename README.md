@@ -39,8 +39,8 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Spoken punctuation** (off by default): say “comma”, “question mark”, “new line” or “delete word”, in English or Persian. Turn it on under **Dictation → Text**, where the full list is.
 - **Works with AI agents**: one click on the **AI agents** page connects Dictagram to Claude, Codex, Cursor, VS Code, Gemini CLI and more as an MCP server. `dictagram-cli` does the same job from a terminal.
 - **Your panel, your way**: show the words, only your voice, or nothing at all, and choose how text is pasted.
-- **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away.
-- **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
+- **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away. **About** keeps the history of what every release brought.
+- **Light**: pure Rust, one small installer or a portable zip, no runtime to install. Models are unloaded when idle.
 
 ## Actively developed
 
@@ -63,6 +63,10 @@ Planned for future updates, with no fixed dates yet:
 | 📁 Transcribe audio & video | 🎬 Subtitles in many scripts |
 |---|---|
 | <img src="assets/screens/files_ready.png" width="420" alt="Files waiting to be transcribed"> | <img src="assets/screens/files_done.png" width="420" alt="Finished subtitles in many scripts"> |
+
+| 🤖 AI agents, one click | 📖 My words |
+|---|---|
+| <img src="assets/screens/agents.png" width="420" alt="Connecting AI agents to Dictagram"> | <img src="assets/screens/words.png" width="420" alt="Names and fixes in My words"> |
 
 | 🕘 History | ℹ️ About & updates |
 |---|---|
@@ -135,7 +139,7 @@ cargo build --release
 cargo build --release --manifest-path setup\Cargo.toml
 ```
 
-`tools\dist.ps1` builds both and leaves the installer in `dist\`.
+`tools\dist.ps1` builds both and leaves the installer and the portable zip in `dist\`.
 
 ## Credits
 

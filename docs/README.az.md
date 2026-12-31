@@ -24,6 +24,7 @@
 - Süni intellekt agentləri üçün əmr sətri: proqramla birlikdə quraşdırılan `dictagram-cli` və `SKILL.md` faylları oflayn transkripsiya edir və subtitr yazır.
 - Səslə durğu işarələri (standart olaraq söndürülü): «nöqtə», «vergül», «sual işarəsi» və ya «yeni sətir» deyin; ingiliscə və farsca əmrlər də işləyir. **Dictation → Text** bölməsindən açın.
 - Bir kliklə süni intellekt agentləri: **AI agents** səhifəsi Dictagram-ı MCP serveri kimi Claude, Codex, Cursor, VS Code və başqalarına qoşur.
+- **My words**: vacib adları və “eşidilən = yazılan” düzəlişlərini birbaşa proqramın içində əlavə edin. **About** səhifəsi hər versiyada nə gəldiyini göstərir.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 

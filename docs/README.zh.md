@@ -24,6 +24,7 @@
 - 面向 AI 代理的命令行工具：`dictagram-cli` 和 `SKILL.md` 随程序一起安装，可离线转写文件并生成字幕。
 - 语音标点（默认关闭）：用英语或波斯语说出 “comma”、“new line”、“delete word” 等指令。在 **Dictation → Text** 中开启，完整列表也在那里。
 - 一键连接 AI 代理：**AI agents** 页面把 Dictagram 作为 MCP 服务器接入 Claude、Codex、Cursor、VS Code 等。
+- **My words**：直接在应用内添加需要优先识别的名字和“听到 = 写成”的更正。**About** 页面可查看每个版本的新增内容。
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 

@@ -24,6 +24,7 @@
 - Yapay zekâ ajanları için komut satırı: programla birlikte kurulan `dictagram-cli` ve `SKILL.md`, dosyaları çevrimdışı çözümler ve altyazı yazar.
 - Sesli noktalama (varsayılan olarak kapalı): “nokta”, “virgül”, “soru işareti” veya “yeni satır” deyin; İngilizce ve Farsça komutlar da çalışır. **Dictation → Text** altından açın.
 - Tek tıkla yapay zekâ ajanları: **AI agents** sayfası Dictagram’ı MCP sunucusu olarak Claude, Codex, Cursor, VS Code ve diğerlerine bağlar.
+- **My words**: önem verdiğiniz adları ve “duyulan = yazılan” düzeltmelerini uygulamanın içinde ekleyin. **About** sayfası her sürümde neler geldiğini gösterir.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 
