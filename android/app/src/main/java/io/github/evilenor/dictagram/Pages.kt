@@ -247,8 +247,11 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     }
     ui.add(updates.body, ui.line().apply { addView(check) }, 10)
     live.add {
-        updates.hint.text = Updater.status.ifEmpty { "New versions come from GitHub" }
-        check.text = Updater.found?.let { "Install ${it.version}" } ?: "Check now"
+        // only when it changed: setting the same text again would redraw the page twice a second
+        val hint = Updater.status.ifEmpty { "New versions come from GitHub" }
+        if (updates.hint.text.toString() != hint) updates.hint.text = hint
+        val action = Updater.found?.let { "Install ${it.version}" } ?: "Check now"
+        if (check.text.toString() != action) check.text = action
     }
     ui.option(page, "clock", "Update automatically", "Looks once a day", "autoUpdate", true) { Updater.schedule(this) }
     if (Build.VERSION.SDK_INT >= 26 && !Updater.allowed(this)) {

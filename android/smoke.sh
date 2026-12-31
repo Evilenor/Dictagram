@@ -22,6 +22,7 @@ adb exec-out screencap -p > shots/settings-cards.png
 has() {
   # the dump is sometimes refused while a view is still moving (Android 6): ask again
   for _ in 1 2 3 4 5; do
+    adb shell rm -f /sdcard/ui.xml
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
     if adb shell cat /sdcard/ui.xml | grep -q "$1"; then return 0; fi
     sleep 2
@@ -30,6 +31,7 @@ has() {
 }
 # taps the section bar's item of that name (its description), found in the screen's own tree
 tap() {
+  adb shell rm -f /sdcard/ui.xml
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   local box
   box=$(adb shell cat /sdcard/ui.xml | tr -d '\r' | sed 's/></>\n</g' | grep "content-desc=\"$1\"" | head -1 \

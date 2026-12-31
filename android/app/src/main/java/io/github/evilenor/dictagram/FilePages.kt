@@ -118,12 +118,14 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
             if (Transcriber.state != state) redraw()
             else {
                 bar.percent = Transcriber.percent
-                card.hint.text = when (state) {
+                val line = when (state) {
                     Transcriber.READY -> Transcriber.note.ifEmpty { "Ready to start" }
                     Transcriber.WORKING -> "${Transcriber.percent}%  \u00b7  ${Transcriber.note}"
                     Transcriber.DONE -> Transcriber.note.ifEmpty { "Done" }
                     else -> Transcriber.note
                 }
+                // only when it changed: the same text again would redraw the page twice a second
+                if (card.hint.text.toString() != line) card.hint.text = line
                 val words = Transcriber.words
                 if (words.length != shown) {
                     shown = words.length
