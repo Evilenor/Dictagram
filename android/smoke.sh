@@ -18,11 +18,25 @@ sleep 10
 adb exec-out screencap -p > shots/settings.png
 adb shell input swipe 360 1300 360 500 300; sleep 2
 adb exec-out screencap -p > shots/settings-cards.png
-for _ in $(seq 8); do adb shell input swipe 360 1300 360 250 100; sleep 1; done
-adb exec-out screencap -p > shots/updates.png
 # is this on the screen now?
 has() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -q "$1"; }
-has "Update automatically" || { echo "the settings page did not scroll to its end"; exit 1; }
+# taps the section bar's item of that name (its description), found in the screen's own tree
+tap() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  local box
+  box=$(adb shell cat /sdcard/ui.xml | tr -d '\r' | sed 's/></>\n</g' | grep "content-desc=\"$1\"" | head -1 \
+    | grep -o 'bounds="[^"]*"' | grep -o '[0-9]\+' | tr '\n' ' ') || return 1
+  [[ -n $box ]] || return 1
+  set -- $box
+  adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+}
+# every section of the window, one after the other; the last is About, where the updates are
+for section in Keyboard Transcribe Languages History About; do
+  tap "$section" || { echo "the $section section is not in the bar"; exit 1; }
+  sleep 2
+  adb exec-out screencap -p > shots/section-$section.png
+done
+has "Update automatically" || { echo "the About section did not open"; exit 1; }
 adb shell dumpsys jobscheduler | grep UpdateJob > /dev/null
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
