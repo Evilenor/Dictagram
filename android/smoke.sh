@@ -86,6 +86,22 @@ sleep 2
 adb shell input tap 300 $((top + 21 * 175 / 100))
 sleep 30; adb exec-out screencap -p > shots/translated.png
 has "سلام" || { echo "the typed text was not translated"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
+# word suggestions, end to end: the list goes where a download would put it, and the word offered in the middle is tapped
+lists=https://raw.githubusercontent.com/hermitdave/FrequencyWords/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018
+curl -fsSL --retry 3 $lists/en/en_50k.txt -o en.txt
+adb push en.txt /data/local/tmp/ > /dev/null
+dicts=/data/data/$P/files/dictionaries
+adb shell "mkdir -p $dicts && cp /data/local/tmp/en.txt $dicts/ && chown -R $owner /data/data/$P/files && restorecon -R /data/data/$P/files"
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+# the keyboard was left on Persian: back to English
+adb shell input swipe 250 $(row 4) 520 $(row 4) 150; sleep 1
+adb shell input text hel
+sleep 5; adb exec-out screencap -p > shots/suggestions.png
+adb shell input tap 352 $((top + 21 * 175 / 100))
+sleep 2; adb exec-out screencap -p > shots/suggestion-picked.png
+has 'text="he[a-z]* "' || { echo "the offered word did not reach the field"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
+adb logcat -d | grep 'dictionary en:' || true
 # file transcription, end to end: the speech models and a clip go where the app keeps its own files, then the
 # clip is shared to the app like any recording would be, and Start is pressed
 src=https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models

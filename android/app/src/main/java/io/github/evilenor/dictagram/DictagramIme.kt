@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -46,6 +48,19 @@ class DictagramIme : InputMethodService() {
     private var root: View? = null
     /** a password, or a field that asks not to be learned from: nothing typed there is remembered */
     private var incognito = false
+    /** this field takes offered words */
+    private var offers = false
+    /** an address or a search filter: nothing is corrected or learned there */
+    private var careful = false
+    private var selecting = false
+    /** a picked word left a space behind: a sign takes its place, a space is already there */
+    private var autoSpace = false
+    /** the last correction (typed, put instead, what ended it), so that delete can take it back */
+    private var fixed: Triple<String, String, String>? = null
+    /** a word the person took back from the correction */
+    private var kept = ""
+    private val main = Handler(Looper.getMainLooper())
+    private val refresh = Runnable { offer() }
 
     /** settings changed while the keyboard is up are shown at once */
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -65,6 +80,7 @@ class DictagramIme : InputMethodService() {
 
     override fun onCreateInputView(): View {
         val keyboard = KeyboardView(this, ::key)
+        keyboard.switched = ::later
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
         val faces = EmojiView(this, ::key, ::showKeys) { !incognito }.apply { visibility = View.GONE }
         val translation = TranslateBar(this, ::nextTarget).apply { visibility = View.GONE }
@@ -102,6 +118,19 @@ class DictagramIme : InputMethodService() {
         wordsEnd = -1
         keys?.secret = passwordField()
         incognito = passwordField() || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        val kind = info.inputType and InputType.TYPE_MASK_CLASS
+        val variation = info.inputType and InputType.TYPE_MASK_VARIATION
+        offers = kind == InputType.TYPE_CLASS_TEXT && !passwordField() &&
+            info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
+            Models.prefs(this).getBoolean("suggestions", true)
+        careful = variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+            variation == InputType.TYPE_TEXT_VARIATION_URI || variation == InputType.TYPE_TEXT_VARIATION_FILTER
+        selecting = info.initialSelStart != info.initialSelEnd
+        autoSpace = false
+        fixed = null
+        kept = ""
+        later()
         style()
         keys?.enter = enterIcon(info)
         updateShift()
@@ -111,19 +140,121 @@ class DictagramIme : InputMethodService() {
         visible = false
         voice.cancel()
         showKeys()
+        Dictionaries.save(this)
         super.onFinishInputView(finishingInput)
     }
 
     override fun onUpdateSelection(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) {
         super.onUpdateSelection(a, b, c, d, e, f)
+        selecting = c != d
         updateShift()
+        later()
+    }
+
+    private fun later() {
+        main.removeCallbacks(refresh)
+        main.post(refresh)
+    }
+
+    /** Fills the row above the keys from the text around the cursor. */
+    private fun offer() {
+        val keyboard = keys ?: return
+        if (visible && keyboard.visibility == View.VISIBLE) keyboard.suggest(words(keyboard.typing))
+    }
+
+    private fun words(board: Board): List<String> {
+        val input = currentInputConnection
+        if (!offers || selecting || input == null) return emptyList()
+        val before = input.getTextBeforeCursor(64, 0) ?: return emptyList()
+        val after = input.getTextAfterCursor(1, 0)
+        // in the middle of a word there is nothing to complete
+        if (!after.isNullOrEmpty() && Suggest.letter(after[0])) return emptyList()
+        val typed = Suggest.word(before)
+        if (typed.isEmpty()) {
+            val previous = Suggest.previous(before)
+            return if (previous.isEmpty()) emptyList()
+            else Dictionaries.learned(this).after(board.code, Suggest.low(board.code, previous))
+        }
+        val lexicon = Dictionaries.lexicon(this, board, ::later)
+        val found = Suggest.offer(lexicon, Dictionaries.learned(this), board.code, typed)
+        // without a word list the toolbar stays unless there is something real to offer
+        return if (lexicon == null && found.size < 2) emptyList() else found
+    }
+
+    private fun learn(board: Board, previous: String, word: String, times: Int = 1) {
+        if (incognito || careful || !Models.prefs(this).getBoolean("learn", true)) return
+        if (word.length !in 2..24 || !word.all { Suggest.letter(it) }) return
+        val last = if (previous.isEmpty()) "" else Suggest.low(board.code, previous)
+        Dictionaries.learned(this).add(board.code, last, Suggest.low(board.code, word), times)
+    }
+
+    /** A word has just ended: it may be corrected, and is learned. [ending] is what comes after it. */
+    private fun finishWord(ending: String) {
+        val input = currentInputConnection ?: return
+        val board = keys?.typing ?: return
+        if (!offers || careful) return
+        val before = input.getTextBeforeCursor(64, 0) ?: return
+        val typed = Suggest.word(before)
+        if (typed.isEmpty()) return
+        var word = typed
+        if (ending.isNotEmpty() && typed != kept && Models.prefs(this).getBoolean("autocorrect", false)) {
+            val lexicon = Dictionaries.lexicon(this, board, ::later)
+            Suggest.fix(lexicon, Dictionaries.learned(this), board.code, typed)?.let {
+                input.beginBatchEdit()
+                input.deleteSurroundingText(typed.length, 0)
+                input.commitText(it, 1)
+                input.endBatchEdit()
+                word = it
+                fixed = Triple(typed, it, ending)
+            }
+        }
+        learn(board, Suggest.previous(before), word)
+    }
+
+    /** Delete right after a correction brings back what was typed. */
+    private fun unfix(undo: Triple<String, String, String>?): Boolean {
+        val (typed, word, ending) = undo ?: return false
+        val input = currentInputConnection ?: return false
+        if (input.getTextBeforeCursor(word.length + ending.length, 0)?.toString() != word + ending) return false
+        input.beginBatchEdit()
+        input.deleteSurroundingText(word.length + ending.length, 0)
+        input.commitText(typed, 1)
+        input.endBatchEdit()
+        kept = typed
+        keys?.typing?.let { learn(it, "", typed, 2) }
+        return true
+    }
+
+    /** An offered word takes the place of what was being typed. */
+    private fun pick(word: String) {
+        val input = currentInputConnection ?: return
+        val board = keys?.typing ?: return
+        val before = input.getTextBeforeCursor(64, 0) ?: return
+        val typed = Suggest.word(before)
+        input.beginBatchEdit()
+        if (typed.isNotEmpty()) input.deleteSurroundingText(typed.length, 0)
+        input.commitText("$word ", 1)
+        input.endBatchEdit()
+        autoSpace = true
+        lastSpace = 0
+        // keeping one's own spelling says it is meant
+        learn(board, Suggest.previous(before), word, if (word == typed) 2 else 1)
+    }
+
+    private fun type(text: String, spaced: Boolean) {
+        val input = currentInputConnection ?: return
+        if (text.length == 1 && text[0] in Suggest.SIGNS) {
+            finishWord(text)
+            if (spaced && input.getTextBeforeCursor(1, 0)?.toString() == " ") input.deleteSurroundingText(1, 0)
+        }
+        input.commitText(text, 1)
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (panel?.visibility != View.VISIBLE) voice.drop()
         translator.drop()
-    }
+        if (!visible) Dictionaries.drop()    }
 
     override fun onDestroy() {
         Models.prefs(this).unregisterOnSharedPreferenceChangeListener(changed)
@@ -166,15 +297,26 @@ class DictagramIme : InputMethodService() {
         keys?.visibility = View.VISIBLE
         panel?.keepScreenOn = false
         if (away) rise(keys, 16)
+        later()
     }
 
     private fun key(act: Act, text: String) {
         val input = currentInputConnection
+        val undo = fixed
+        fixed = null
+        val spaced = autoSpace
+        autoSpace = false
         when (act) {
-            Act.TEXT -> input?.commitText(text, 1)
-            Act.SPACE -> space()
-            Act.DELETE -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-            Act.ENTER -> sendKeyChar('\n')
+            Act.TEXT -> type(text, spaced)
+            Act.SPACE -> if (spaced && input?.getTextBeforeCursor(1, 0)?.toString() == " ") {
+                lastSpace = SystemClock.uptimeMillis()
+            } else space()
+            Act.DELETE -> if (!unfix(undo)) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            Act.ENTER -> {
+                finishWord("")
+                sendKeyChar('\n')
+            }
+            Act.SUGGEST -> pick(text)
             Act.LEFT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
             Act.RIGHT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
             Act.UP -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP)
@@ -196,6 +338,7 @@ class DictagramIme : InputMethodService() {
 
     /** A second space right after a word turns the first one into a period. */
     private fun space() {
+        finishWord(" ")
         val input = currentInputConnection ?: return
         val now = SystemClock.uptimeMillis()
         val before = input.getTextBeforeCursor(2, 0)

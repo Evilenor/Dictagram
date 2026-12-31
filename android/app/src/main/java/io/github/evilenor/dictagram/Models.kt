@@ -88,7 +88,7 @@ object Models {
     }
 
     /** Continues a half-fetched file where it stopped. */
-    private fun pull(url: URL, part: File, size: Long, report: (Int) -> Unit) {
+    internal fun pull(url: URL, part: File, size: Long, report: (Int) -> Unit) {
         var have = part.length()
         if (have >= size) return
         val link = url.openConnection() as HttpURLConnection
@@ -118,7 +118,8 @@ object Models {
         }
     }
 
-    private fun blobId(file: File): String {
+    /** the id git gives these bytes, which the publishers' repositories show */
+    internal fun blobId(file: File): String {
         val digest = MessageDigest.getInstance("SHA-1")
         digest.update("blob ${file.length()}\u0000".toByteArray())
         file.inputStream().use { from ->

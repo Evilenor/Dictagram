@@ -116,6 +116,14 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private var tracking = false
     private var trackAt = 0L
 
+    /** words offered in place of the toolbar */
+    private var offered = emptyList<String>()
+    /** the person asked for the toolbar while words were offered */
+    private var tools = false
+    /** the language being typed changed */
+    var switched: () -> Unit = {}
+    val typing: Board get() = board
+
     /** the icon of the enter key, from the text field */
     var enter = "enter"
         set(value) { field = value; invalidate() }
@@ -141,6 +149,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         symbols = false
         page = 0
         shift = 0
+        offered = emptyList()
+        tools = false
         build()
     }
 
@@ -165,12 +175,37 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         }
     }
 
+    private fun cells(zone: Zone, keys: List<Key>) = zone to keys.map { Cell(it, zone, board.locale) }
+
+    /** the words for what is being typed, or the toolbar */
+    private fun bar(): List<Key> {
+        if (offered.isEmpty() || tools) return listOf(Key("emoji", Act.EMOJI), Key("clipboard", Act.PASTE),
+            Key("translate", Act.TRANSLATE), Key("logo", Act.MIC), Key("globe", Act.LANGUAGE), Key("gear", Act.SETTINGS))
+        fun word(i: Int) = offered.getOrNull(i).let { if (it == null) Key("", Act.NONE, 2.3f) else Key(it, Act.SUGGEST, 2.3f) }
+        // the likeliest word sits in the middle, the others beside it in reading order
+        val sides = listOf(word(1), word(2)).let { if (board.rtl) it.reversed() else it }
+        return listOf(Key("right", Act.TOOLS, 0.8f), sides[0], word(0), sides[1], Key("logo", Act.MIC))
+    }
+
+    /** Shows [words] above the keys, the likeliest first; none brings the toolbar back. */
+    fun suggest(words: List<String>) {
+        if (words == offered) return
+        offered = words
+        tools = false
+        rebar()
+    }
+
+    private fun rebar() {
+        if (rows.isEmpty()) return
+        live.removeAll { it.zone == Zone.BAR }
+        rows = listOf(cells(Zone.BAR, bar())) + rows.drop(1)
+        if (width > 0) place()
+        invalidate()
+    }
+
     private fun build() {
-        fun cells(zone: Zone, keys: List<Key>) = zone to keys.map { Cell(it, zone, board.locale) }
         val letters = if (symbols) Layouts.symbols(page, board) else Layouts.rows(board)
-        val bar = listOf(Key("emoji", Act.EMOJI), Key("clipboard", Act.PASTE), Key("translate", Act.TRANSLATE), Key("logo", Act.MIC),
-            Key("globe", Act.LANGUAGE), Key("gear", Act.SETTINGS))
-        val list = mutableListOf(cells(Zone.BAR, bar))
+        val list = mutableListOf(cells(Zone.BAR, bar()))
         if (numbers && !symbols) list.add(cells(Zone.KEYS, Layouts.digits(board)))
         letters.forEach { list.add(cells(Zone.KEYS, it)) }
         if (arrows) {
@@ -312,6 +347,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             return icons.draw(c, key.label, x, y, (22 - 3 * heat) * dp, Motion.mix(theme.text, theme.accent, heat))
         }
         if (cell.zone == Zone.BAR) {
+            if (key.act == Act.SUGGEST || key.act == Act.NONE) return word(c, cell, heat)
             if (heat > 0f) {
                 paint.color = fade(theme.pressed, heat)
                 c.drawCircle(x, y, (15 + 5 * heat) * dp, paint)
@@ -373,6 +409,31 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 }
             }
         }
+    }
+
+    /** One offered word: the likeliest in full color, thin lines between them. */
+    private fun word(c: Canvas, cell: Cell, heat: Float) {
+        val key = cell.key
+        paint.color = fade(theme.faint, 0.35f)
+        c.drawRect(cell.box.left, cell.box.top + 11 * dp, cell.box.left + dp, cell.box.bottom - 11 * dp, paint)
+        if (key.act != Act.SUGGEST) return
+        if (heat > 0f) {
+            paint.color = fade(theme.pressed, heat)
+            box.set(cell.box)
+            box.inset(2 * dp, 5 * dp)
+            c.drawRoundRect(box, 8 * dp, 8 * dp, paint)
+        }
+        var text = key.label
+        paint.textSize = 17 * dp
+        val room = cell.box.width() - 10 * dp
+        if (paint.measureText(text) > room) {
+            var n = text.length
+            while (n > 1 && paint.measureText(text, 0, n) + paint.measureText("\u2026") > room) n--
+            text = text.substring(0, n) + "\u2026"
+        }
+        val first = offered.firstOrNull() == key.label
+        middle(c, text, cell.box.centerX(), cell.box.centerY(), 17f,
+            if (first) theme.text else Motion.mix(theme.faint, theme.text, 0.5f))
     }
 
     /** The language's name follows a swiping finger, and the other one comes in behind it. */
@@ -476,8 +537,10 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         symbols = false
         shift = 0
         Models.prefs(context).edit().putString("board", board.code).apply()
+        offered = emptyList()
         build()
         slide(-from * width * 0.22f, 0f)
+        switched()
     }
 
     private fun commit(key: Key) {
@@ -491,6 +554,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             Act.PAGE -> { page = 1 - page; build(); slide(0f, 14 * dp) }
             Act.LANGUAGE -> switchLanguage(1)
             Act.TEXT -> type(key.out)
+            Act.SUGGEST -> send(Act.SUGGEST, key.out)
+            Act.TOOLS -> { tools = true; rebar() }
+            Act.NONE -> {}
             else -> send(key.act, "")
         }
         invalidate()

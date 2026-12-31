@@ -174,7 +174,7 @@ private fun SettingsActivity.panelTab(page: LinearLayout) {
 // ---- Keyboard ----
 
 internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
-    ui.tabs(page, listOf("Languages", "Layout", "Feel", "Look"), tab) { openTab(it) }
+    ui.tabs(page, listOf("Languages", "Layout", "Feel", "Look", "Words"), tab) { openTab(it) }
     when (tab) {
         1 -> {
             ui.option(page, "keyboard", "Number row", "Digits always above the letters", "numbers", false)
@@ -196,9 +196,56 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
                 listOf("dark" to "Dictagram", "light" to "Light", "phone" to "As phone"))
             ui.option(page, "palette", "Animations", "Off also when the phone's animations are off", "animations", true)
         }
+        4 -> wordsTab(page)
         else -> boardsTab(page)
     }
     tryField(page)
+}
+
+private fun SettingsActivity.wordsTab(page: LinearLayout) {
+    ui.option(page, "text", "Suggest words", "Above the keys while you type", "suggestions", true)
+    ui.option(page, "text", "Fix typos on space", "Delete right after brings your own word back", "autocorrect", false)
+    ui.option(page, "words", "Learn my words", "Never from password or private fields", "learn", true)
+    ui.title(page, "Word lists")
+    for (board in Layouts.chosen(prefs().getString("boards", "en,fa") ?: "en,fa")) wordList(page, board)
+    val own = ui.card(page, "shield", "Learned words", "What you typed stays in this app")
+    ui.actions(own.body, listOf("Forget them" to {
+        Dictionaries.forget(this)
+        toast("Learned words forgotten")
+    }))
+    ui.note(page, "Lists: FrequencyWords (CC BY-SA 4.0); Azerbaijani from LocalDoc (MIT).")
+}
+
+/** One language's word list: getting it, or taking it off the phone. */
+private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
+    val source = Dictionaries.all[board.code] ?: return
+    val card = ui.card(page, "download", board.english, " ")
+    val bar = Bar(this)
+    ui.add(card.body, bar, 8)
+    val button = ui.chip("Download") {
+        if (Dictionaries.has(this, board.code)) Dictionaries.delete(this, board.code)
+        else Dictionaries.download(this, board.code)
+    }
+    ui.add(card.body, ui.line().apply { addView(button) }, 8)
+    var last = ""
+    live.add {
+        val percent = Dictionaries.progress[board.code] ?: -2
+        val have = Dictionaries.has(this, board.code)
+        val hint = when {
+            percent >= 0 -> "Downloading $percent%"
+            have -> "Ready"
+            percent == -1 -> "The download stopped"
+            else -> "${source.size / 1000} KB to download"
+        }
+        if (hint != last) {
+            last = hint
+            card.hint.text = hint
+            bar.percent = percent.coerceAtLeast(0)
+            bar.visibility = if (percent >= 0) View.VISIBLE else View.GONE
+            button.text = if (have) "Delete" else if (percent == -1) "Retry" else "Download"
+            button.visibility = if (percent >= 0) View.GONE else View.VISIBLE
+        }
+    }
 }
 
 private fun SettingsActivity.boardsTab(page: LinearLayout) {
@@ -221,6 +268,7 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
 // ---- About ----
 
 private val NEWS = listOf(
+    "Word suggestions, learned words and typo fixing",
     "Settings laid out like the Windows app",
     "Sound and video files to text and subtitles",
     "History of your dictations, and My words",
@@ -263,8 +311,8 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     for (line in listOf(
         "Speech is recognized and translated on this phone. Audio is never saved or sent.",
         "No accounts, no ads, no analytics.",
-        "The internet is used only to download models and updates.",
-        "In password fields there is no dictation, translation, history or key pop-up.",
+        "The internet is used only to download models, word lists and updates.",
+        "In password fields there is no dictation, translation, history, suggestion or key pop-up.",
         "The app's data is left out of backups and phone-to-phone copies.",
     )) ui.add(privacy.body, ui.label("\u2022 $line", 13f, Palette.GREY), 8)
     ui.actions(privacy.body, listOf("Clear recent emoji" to {
@@ -292,6 +340,8 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
         "tinyasr engine" to { open("https://github.com/dkaraush/tinyasr") },
         "tinytranslate" to { open("https://github.com/dkaraush/tinytranslate") },
         "Silero VAD" to { open("https://github.com/snakers4/silero-vad") },
+        "FrequencyWords" to { open("https://github.com/hermitdave/FrequencyWords") },
+        "Azerbaijani words" to { open("https://huggingface.co/datasets/LocalDoc/azerbaijani_words_frequency") },
     ))
     ui.card(page, "file", "Source code", "Open source, GPL-3.0") { open("https://github.com/Evilenor/Dictagram") }
     ui.note(page, "An independent project, not made by or affiliated with Telegram.")
