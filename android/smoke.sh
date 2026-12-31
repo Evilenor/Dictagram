@@ -164,9 +164,24 @@ adb logcat -d > shots/logcat-clips.txt
 adb shell pm grant $P android.permission.RECORD_AUDIO
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
+# the popup floats: the app behind it must neither move nor resize. A band of the app, under the status bar and well
+# above the popup, is compared pixel for pixel from raw screenshots (a few bytes of header, then four a pixel)
+band() {
+  adb exec-out screencap > shots/screen.raw
+  local head=$(( $(stat -c %s shots/screen.raw) - 720 * 1560 * 4 ))
+  dd if=shots/screen.raw of="$1" iflag=skip_bytes,count_bytes skip=$(( head + 80 * 720 * 4 )) count=$(( 500 * 720 * 4 )) status=none
+  rm shots/screen.raw
+}
+adb exec-out screencap -p > shots/popup-before.png
+band shots/band-before.raw
 # the fourth key of the toolbar's six
 adb shell input tap 420 $bar
 sleep 3; adb exec-out screencap -p > shots/popup.png
+band shots/band-popup.raw
+moved=$({ cmp -l shots/band-before.raw shots/band-popup.raw || true; } | wc -l)
+rm shots/band-*.raw
+echo "bytes of the app that changed behind the popup: $moved"
+(( moved < 20000 )) || { echo "the app behind the popup moved"; exit 1; }
 # Cancel, in the middle of the bar, gives the toolbar back
 adb shell input tap 360 $bar
 shot popup-closed

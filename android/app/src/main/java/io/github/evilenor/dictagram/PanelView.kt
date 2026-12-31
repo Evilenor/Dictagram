@@ -315,7 +315,7 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
     }
 
     private companion object {
-        const val FILL = 0xF51E1E20.toInt()
+        const val FILL = 0xFF1E1E20.toInt()   // opaque: the app's own text must not show through the words
         const val SEND = 0xFF229AF0.toInt()
         const val HALO = 0x59229AF0
     }

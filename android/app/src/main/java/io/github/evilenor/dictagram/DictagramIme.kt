@@ -134,13 +134,14 @@ class DictagramIme : InputMethodService() {
         val at = IntArray(2)
         keyboard.getLocationInWindow(at)
         out.contentTopInsets = at[1]
+        // the popup floats: an app must neither resize nor scroll for it, so it sees only the keys
+        out.visibleTopInsets = at[1]
         var top = at[1]
         val popup = panel
         if (popup != null && popup.visibility == View.VISIBLE) {
             popup.getLocationInWindow(at)
             top = minOf(top, at[1] + popup.reach)
         }
-        out.visibleTopInsets = top
         out.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
         out.touchableRegion.set(0, top, whole.rootView.width, whole.rootView.height)
     }
