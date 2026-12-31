@@ -18,23 +18,27 @@ sleep 10
 adb exec-out screencap -p > shots/settings.png
 adb shell input swipe 360 1300 360 500 300; sleep 2
 adb exec-out screencap -p > shots/settings-cards.png
+# is it on the screen right now (one look, no waiting)?
+look() {
+  adb shell rm -f /sdcard/ui.xml
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb shell cat /sdcard/ui.xml | grep -q "$1"
+}
 # is this on the screen now?
 has() {
   # the dump is sometimes refused while a view is still moving (Android 6): ask again
   for _ in 1 2 3 4 5; do
-    adb shell rm -f /sdcard/ui.xml
-    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-    if adb shell cat /sdcard/ui.xml | grep -q "$1"; then return 0; fi
+    if look "$1"; then return 0; fi
     sleep 2
   done
   return 1
 }
-# taps the section bar's item of that name (its description), found in the screen's own tree
+# taps the item of that name: a section of the bar (its description) or a button (its text), found in the screen's own tree
 tap() {
   adb shell rm -f /sdcard/ui.xml
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   local box
-  box=$(adb shell cat /sdcard/ui.xml | tr -d '\r' | sed 's/></>\n</g' | grep "content-desc=\"$1\"" | head -1 \
+  box=$(adb shell cat /sdcard/ui.xml | tr -d '\r' | sed 's/></>\n</g' | grep "\(content-desc\|text\)=\"$1\"" | head -1 \
     | grep -o 'bounds="[^"]*"' | grep -o '[0-9]\+' | tr '\n' ' ') || return 1
   [[ -n $box ]] || return 1
   set -- $box
@@ -81,7 +85,33 @@ sleep 2
 adb shell input tap 300 $((top + 21 * 175 / 100))
 sleep 30; adb exec-out screencap -p > shots/translated.png
 has "سلام" || { echo "the typed text was not translated"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
+# file transcription, end to end: the speech models and a clip go where the app keeps its own files, then the
+# clip is shared to the app like any recording would be, and Start is pressed
+src=https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models
+for n in silero_vad.onnx tinylid.bin tinypar.tpar fa.tzf; do
+  curl -fsSL --retry 3 $src/$n.gz | gunzip > $n
+  adb push $n /data/local/tmp/ > /dev/null
+done
+adb push clips/clip.mp3 /data/local/tmp/ > /dev/null
+adb shell "mkdir -p /data/data/$P/files/models && cd /data/local/tmp && cp silero_vad.onnx tinylid.bin tinypar.tpar fa.tzf /data/data/$P/files/models/ && cp clip.mp3 /data/data/$P/files/ && chown -R $owner /data/data/$P/files && restorecon -R /data/data/$P/files"
+adb logcat -d > shots/logcat-before.txt
+adb logcat -c
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity -a android.intent.action.SEND -t audio/mpeg --eu android.intent.extra.STREAM file:///data/data/$P/files/clip.mp3
+sleep 6
+adb exec-out screencap -p > shots/file-chosen.png
+tap "Start" || { echo "the Files page did not offer Start"; exit 1; }
+finished=0
+for _ in $(seq 70); do
+  if look "Save as"; then finished=1; break; fi
+  if look "could not be read\|No speech\|Download a language\|did not let"; then break; fi
+  sleep 4
+done
+adb exec-out screencap -p > shots/file-transcribed.png
 adb logcat -d > shots/logcat.txt
+adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -15
+[[ $finished == 1 ]] || { echo "the file was not transcribed"; exit 1; }
+words=$(adb logcat -d | grep -o 'transcribed [0-9]* words' | tail -1 | grep -o '[0-9]\+')
+[[ ${words:-0} -ge 5 ]] || { echo "too few words came out of the clip: ${words:-none}"; exit 1; }
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
-if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat.txt; then exit 1; fi
+if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt; then exit 1; fi
 adb shell "pidof $P || ps | grep $P"

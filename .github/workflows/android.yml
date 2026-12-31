@@ -79,6 +79,13 @@ jobs:
         with:
           name: apk
           path: apk
+      - name: A recording for the file test
+        run: |
+          sudo apt-get install -y ffmpeg > /dev/null
+          python3 tools/fetch_samples.py clips 1 fa
+          test -s clips/fa_00.wav
+          ffmpeg -loglevel error -i clips/fa_00.wav -ac 1 -b:a 48k clips/clip.mp3
+          ls -l clips
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

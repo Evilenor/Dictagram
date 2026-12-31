@@ -10,7 +10,10 @@ def open_url(url):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "tinyasr-dictate-test"}), timeout=90)
 
 refs = []
+only = sys.argv[3].split(",") if len(sys.argv) > 3 else None   # e.g. "fa": just those languages
 for lang, cfg in [("fa", "fa_ir"), ("tr", "tr_tr"), ("az", "az_az"), ("en", "en_us")]:
+    if only and lang not in only:
+        continue
     try:
         texts = {}
         for line in open_url(f"{base}/{cfg}/test.tsv").read().decode("utf-8").splitlines():

@@ -73,9 +73,9 @@ object Transcriber {
         words = ""
         note = "Reading the file\u2026"
         stopped = false
-        val service = Intent(c, TranscribeService::class.java).setData(uri)
-            // the right to read the file lasts as long as the service does
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val service = Intent(c, TranscribeService::class.java)
+        // the right to read a shared file lasts as long as the service does; the service reads it from here
+        if (uri.scheme == "content") service.setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(service) else c.startService(service)
         } catch (e: RuntimeException) {
@@ -126,6 +126,8 @@ object Transcriber {
         var speech = 0L
         var lang = ""
         val all = StringBuilder()
+        var length = 0.0
+        val started = System.nanoTime()
         try {
             if (!Models.ready(c)) return fail("Download a language first")
             speech = Native.open(Models.dir(c).path)
@@ -136,6 +138,7 @@ object Transcriber {
                 // dictation comes first
                 while (Voice.listening && !stopped) Thread.sleep(200)
                 if (!stopped) {
+                    length = total
                     val answer = Native.transcribe(speech, pcm, n, rate, forced, lang)
                     lang = answer.substringBefore('\u001f')
                     for (record in answer.substringAfter('\u001f').split('\u001f')) {
@@ -163,6 +166,9 @@ object Transcriber {
                 percent = 100
                 note = ""
                 state = DONE
+                // numbers only: what was said is never written to the log
+                Log.i("Dictagram", "transcribed ${all.count { it == '\u001f' } + 1} words, ${length.toInt()} s of sound in " +
+                    "${(System.nanoTime() - started) / 1_000_000} ms")
             }
         } catch (e: InterruptedException) {
             state = READY

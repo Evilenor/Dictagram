@@ -125,7 +125,8 @@ class Ui(val context: Context) {
     }
 
     /** Chips of which one is chosen. */
-    fun chips(into: LinearLayout, options: List<Pair<String, String>>, current: () -> String, pick: (String) -> Unit) {
+    fun chips(into: LinearLayout, options: List<Pair<String, String>>, current: () -> String,
+        more: List<Pair<String, () -> Unit>> = emptyList(), pick: (String) -> Unit) {
         val flow = Flow(context, dp(8))
         val all = ArrayList<Pair<String, View>>()
         fun repaint() = all.forEach { paint(it.second, it.first == current()) }
@@ -137,6 +138,8 @@ class Ui(val context: Context) {
             all.add(id to chip)
             flow.addView(chip)
         }
+        // chips that do something sit in the same rows, never chosen
+        for ((name, act) in more) flow.addView(chip(name, act))
         repaint()
         add(into, flow, 10)
     }

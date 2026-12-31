@@ -86,10 +86,9 @@ private fun SettingsActivity.setupCard(page: LinearLayout) {
 private fun SettingsActivity.voiceTab(page: LinearLayout) {
     val spoken = listOf("" to "Auto-Detect") + Models.installed(this).map { it to Models.name(it) }
     val card = ui.card(page, "globe", "Spoken language", "Auto-Detect picks it sentence by sentence")
-    ui.chips(card.body, spoken, { prefs().getString("speech", "") ?: "" }) {
+    ui.chips(card.body, spoken, { prefs().getString("speech", "") ?: "" }, listOf("Get languages" to { go("languages") })) {
         prefs().edit().putString("speech", it).apply()
     }
-    ui.actions(card.body, listOf("Get languages" to { go("languages") }))
     ui.option(page, "words", "Mixed speech", "Fill gaps with your other language", "mixed", true)
     ui.pick(page, "clock", "Stop after silence", "Ends the dictation by itself", "silence", "0",
         listOf("0" to "Off", "2" to "2 s", "4" to "4 s", "8" to "8 s"))
