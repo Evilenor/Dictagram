@@ -19,7 +19,15 @@ adb exec-out screencap -p > shots/settings.png
 adb shell input swipe 360 1300 360 500 300; sleep 2
 adb exec-out screencap -p > shots/settings-cards.png
 # is this on the screen now?
-has() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -q "$1"; }
+has() {
+  # the dump is sometimes refused while a view is still moving (Android 6): ask again
+  for _ in 1 2 3 4 5; do
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    if adb shell cat /sdcard/ui.xml | grep -q "$1"; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
 # taps the section bar's item of that name (its description), found in the screen's own tree
 tap() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
@@ -36,7 +44,7 @@ for section in Keyboard Transcribe Languages History About; do
   sleep 2
   adb exec-out screencap -p > shots/section-$section.png
 done
-has "Update automatically" || { echo "the About section did not open"; exit 1; }
+has "Update automatically" || { echo "the About section did not open"; adb shell cat /sdcard/ui.xml > shots/ui-fail.xml; exit 1; }
 adb shell dumpsys jobscheduler | grep UpdateJob > /dev/null
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
