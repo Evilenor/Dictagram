@@ -124,10 +124,13 @@ jobs:
       - run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cargo ndk -t arm64-v8a --platform 21 build --release --example bench
+          # the same, scheduled for the in-order cores of small phones
+          RUSTFLAGS="-C target-cpu=cortex-a53" cargo ndk -t arm64-v8a --platform 21 build --release --example bench --target-dir target-a53
       - name: Public speech to measure with (FLEURS, CC BY 4.0)
         run: |
           python3 tools/fetch_samples.py bench-out 3 fa,en
           cp target/aarch64-linux-android/release/examples/bench bench-out/
+          cp target-a53/aarch64-linux-android/release/examples/bench bench-out/bench-a53
       - uses: actions/upload-artifact@v4
         with:
           name: bench-arm64

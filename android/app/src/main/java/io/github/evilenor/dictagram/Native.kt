@@ -13,7 +13,7 @@ object Native {
     external fun feed(speech: Long, pcm: ShortArray, n: Int): String
     external fun spoken(speech: Long): String
     external fun finish(speech: Long, noPeriod: Boolean, latinDigits: Boolean): String
-    external fun configure(speech: Long, words: String, paragraphs: Boolean, mixed: Boolean)
+    external fun configure(speech: Long, words: String, paragraphs: Boolean, mixed: Boolean, quick: Boolean)
     /** a finished text as dictation types it: the choices about the last full stop and the digits */
     external fun tidy(text: String, noPeriod: Boolean, latinDigits: Boolean): String
     /** one piece of a file at [rate]: see native/src/lib.rs */

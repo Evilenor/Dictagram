@@ -167,10 +167,10 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_cancel(_: JNIEnv
 }
 
 /// The person's choices: their words ("a name" or "heard = written", one a line), paragraphs,
-/// and whether a second language may fill the gaps.
+/// whether a second language may fill the gaps, and whether this device reads the fast way.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_configure<'a>(
-    mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, words: JString<'a>, paragraphs: jboolean, mixed: jboolean,
+    mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, words: JString<'a>, paragraphs: jboolean, mixed: jboolean, quick: jboolean,
 ) {
     guard(&mut env, (), |env| {
         let text = read(env, &words)?;
@@ -186,6 +186,7 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_configure<'a>(
         s.engine.phrases = phrases;
         s.engine.rules = rules;
         s.engine.mixed = mixed != 0;
+        s.engine.quick = quick != 0;
         s.engine.set_paragraphs(paragraphs != 0);
         Ok(())
     })

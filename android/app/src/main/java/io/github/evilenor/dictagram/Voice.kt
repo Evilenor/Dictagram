@@ -1,11 +1,13 @@
 package io.github.evilenor.dictagram
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -14,6 +16,37 @@ import android.util.Log
 import java.io.File
 import java.util.Locale
 import kotlin.math.sqrt
+
+/**
+ * How a dictation is read. A slow phone takes one guess at a time and keeps what it wrote while you
+ * spoke; a fast one reads every sentence a second, more careful time.
+ */
+object Pace {
+    fun quick(c: Context): Boolean {
+        val prefs = Models.prefs(c)
+        return when (prefs.getString("speed", "auto")) {
+            "fast" -> true
+            "careful" -> false
+            else -> prefs.getBoolean("slowPhone", small(c))
+        }
+    }
+
+    /** the guess until a dictation has been timed */
+    private fun small(c: Context): Boolean {
+        val memory = ActivityManager.MemoryInfo()
+        (c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+        return Build.SUPPORTED_64_BIT_ABIS.isEmpty() || memory.totalMem < 4_500_000_000L
+    }
+
+    /** [work] ms of recognizing went into [speech] ms of sound */
+    fun timed(c: Context, quick: Boolean, work: Long, speech: Long) {
+        if (speech < 4000) return
+        val share = work.toFloat() / speech
+        // far apart, so that a phone does not swing from one way to the other
+        val slow = if (!quick && share > 0.6f) true else if (quick && share < 0.2f) false else return
+        Models.prefs(c).edit().putBoolean("slowPhone", slow).apply()
+    }
+}
 
 /**
  * One dictation at a time: the microphone on one thread, the recognizer on another. For History the
@@ -48,6 +81,9 @@ class Voice(
     @Volatile private var interrupted = 0
     private var samples = 0 // speech thread only
     private var work = 0L // speech thread only: ms spent recognizing
+    private var quick = false // speech thread only
+    /** sound the recognizer has not taken yet: on a slow phone several pieces go in as one */
+    private val waiting = ArrayDeque<ShortArray>()
     var born = 0L
         private set
 
@@ -100,6 +136,7 @@ class Voice(
     /** [keep]: what is said may be written to History; never from a password or private field. */
     fun start(keep: Boolean) {
         val id = ++turn
+        synchronized(waiting) { waiting.clear() }
         val record = keep && History.on(context) && History.keepAudio(context) > 0
         state = ""; message = ""; level = 0f; paused = false; finishing = false; spoken = ""
         born = SystemClock.uptimeMillis()
@@ -114,7 +151,8 @@ class Voice(
             work = 0L
             if (speech == 0L) speech = Native.open(Models.dir(context).path)
             val prefs = prefs()
-            Native.configure(speech, Words.read(context), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true))
+            quick = Pace.quick(context)
+            Native.configure(speech, Words.read(context), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), quick)
             // automatic detection leans to the language of the keyboard in use
             Native.start(speech, prefs.getString("speech", "") ?: "", prefs.getString("board", null) ?: Locale.getDefault().language)
         }
@@ -130,6 +168,7 @@ class Voice(
         if (keep || message.isNotEmpty()) interrupted = turn
         turn++
         listening = false
+        synchronized(waiting) { waiting.clear() }
         hush(false)
         engine.post { if (speech != 0L) Native.cancel(speech) }
         rest()
@@ -160,6 +199,39 @@ class Voice(
         if (keep && (id == turn || id == interrupted)) History.add(context, text, language, audio)
         else History.discard(context, audio)
     }
+
+    /** speech thread only: at most two seconds of what is waiting; true when more is left */
+    private fun take(id: Int): Boolean {
+        val parts = ArrayList<ShortArray>()
+        var length = 0
+        val more = synchronized(waiting) {
+            while (waiting.isNotEmpty() && length < Tape.RATE * 2) {
+                val part = waiting.removeFirst()
+                parts.add(part)
+                length += part.size
+            }
+            waiting.isNotEmpty()
+        }
+        if (length == 0) return false
+        val sound = ShortArray(length)
+        var at = 0
+        for (part in parts) {
+            part.copyInto(sound, at)
+            at += part.size
+        }
+        val before = SystemClock.uptimeMillis()
+        val next = Native.feed(speech, sound, length)
+        work += SystemClock.uptimeMillis() - before
+        samples += length
+        if (next != state) {
+            state = next
+            spoken = Native.spoken(speech)
+            main.post { if (id == turn) heard() }
+        }
+        return more
+    }
+
+    private fun feed(id: Int): Unit = run(id) { if (take(id)) feed(id) }
 
     @SuppressLint("MissingPermission") // checked before start()
     private fun listen(id: Int, keep: Boolean, recorded: Boolean) {
@@ -193,17 +265,12 @@ class Voice(
                 if (level > 0.08f) loud = now
                 // only after something was said: a slow start is not the end
                 if (silence > 0 && now - loud > silence && state.contains('\u001f')) finishing = true
-                run(id) {
-                    val before = SystemClock.uptimeMillis()
-                    val next = Native.feed(speech, pcm, n)
-                    work += SystemClock.uptimeMillis() - before
-                    samples += n
-                    if (next != state) {
-                        state = next
-                        spoken = Native.spoken(speech)
-                        main.post { if (id == turn) heard() }
-                    }
+                val piece = pcm.copyOf(n)
+                val first = synchronized(waiting) {
+                    if (id == turn) waiting.addLast(piece)
+                    waiting.size == 1
                 }
+                if (first) feed(id)
             }
         } catch (e: Exception) {
             Log.w("Dictagram", e)
@@ -234,11 +301,13 @@ class Voice(
 
     private fun finish(id: Int, keep: Boolean, audio: String) {
         click(AudioManager.FX_KEYPRESS_RETURN)
+        while (take(id)) Unit
         val before = SystemClock.uptimeMillis()
         val done = Native.finish(speech, prefs().getBoolean("noPeriod", false), prefs().getBoolean("latinDigits", false))
         // numbers only, never the words: how fast this phone is
         val last = SystemClock.uptimeMillis() - before
-        Log.i("Dictagram", "speech: ${samples / 16} ms of audio, $work ms recognizing, $last ms to finish")
+        Log.i("Dictagram", "speech: ${samples / 16} ms of audio, $work ms recognizing, $last ms to finish${if (quick) ", quick" else ""}")
+        Pace.timed(context, quick, work + last, samples / 16L)
         rest()
         val text = done.substringAfter('\u001f')
         val language = done.substringBefore('\u001f')

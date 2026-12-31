@@ -89,6 +89,8 @@ private fun SettingsActivity.voiceTab(page: LinearLayout) {
     ui.option(page, "mute", "Pause other sound", "Music and videos wait while you speak", "muteOthers", true)
     ui.pick(page, "memory", "Free memory when unused", "Models kept in memory start the next dictation sooner",
         "unload", "120", listOf("30" to "30 s", "120" to "2 min", "300" to "5 min"))
+    ui.pick(page, "go", "Speed", "Automatic times this phone. Fastest reads once, Most careful reads twice",
+        "speed", "auto", listOf("auto" to "Automatic", "fast" to "Fastest", "careful" to "Most careful"))
 }
 
 private fun SettingsActivity.textTab(page: LinearLayout) {

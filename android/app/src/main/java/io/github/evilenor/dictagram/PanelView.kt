@@ -3,7 +3,11 @@ package io.github.evilenor.dictagram
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.os.SystemClock
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.ceil
@@ -25,6 +29,11 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
     /** time spent paused: the clock stands still meanwhile */
     private var held = 0L
     private var heldSince = 0L
+    /** what one frame costs here, and the frames since it was last written down */
+    private var cost = 0f
+    private var frames = 0
+    private val dusk = Paint()
+    private var duskAt = Int.MIN_VALUE
 
     private val wide get() = resources.displayMetrics.run { widthPixels > heightPixels }
 
@@ -88,14 +97,33 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
         // "voice only": the language and the wave, without the words
         if (Models.prefs(context).getString("panelShows", "live") == "voice") state = state.substringBefore('\u001f')
         val into = if (voice == null) "" else Translation.target(context)
+        val before = System.nanoTime()
         reach = Native.panelDraw(
             shared, state, voice?.message ?: "", voice?.level ?: 0.4f, age, spokenFor.toInt(),
             voice?.paused ?: false, voice?.finishing ?: false, copiedAt != 0L && now - copiedAt < 1200,
             voice == null || moving, scale, width / scale, if (wide) 1f else 3f,
             target, into.uppercase(java.util.Locale.ROOT), translated, image,
         )
+        val took = (System.nanoTime() - before) / 1e6f
+        cost = if (cost == 0f) took else cost * 0.9f + took * 0.1f
+        if (voice != null) {
+            if (++frames % 90 == 0) Log.i("Dictagram", "panel: ${cost.toInt()} ms a frame")
+            dusk(canvas, if (moving) minOf(1f, age / 0.25f) else 1f)
+        }
         canvas.drawBitmap(image, 0f, 0f, null)
-        if (voice != null && isShown) postInvalidateDelayed(if (age < 0.4f) 16 else 33)
+        // drawing takes at most a quarter of one core: a slow phone's recognizer needs the rest
+        if (voice != null && isShown) postInvalidateDelayed(if (age < 0.4f) 16 else (cost * 3).toLong().coerceIn(33, 80))
+    }
+
+    /** A soft dusk behind the popup, so that what lies under it does not read through. */
+    private fun dusk(canvas: Canvas, amount: Float) {
+        val top = reach - 48 * scale
+        if (reach != duskAt) {
+            duskAt = reach
+            dusk.shader = LinearGradient(0f, top, 0f, reach + 40 * scale, 0, 0x52000000, Shader.TileMode.CLAMP)
+        }
+        dusk.alpha = (255 * amount).toInt()
+        canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), dusk)
     }
 
     @Suppress("ClickableViewAccessibility")
