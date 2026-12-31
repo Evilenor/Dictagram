@@ -69,7 +69,8 @@ adb shell input tap 36 $(row 4); shot symbols
 adb shell input tap 36 $(row 4); adb shell input tap 108 $(row 4); shot emoji
 # translation, end to end: the packs go where a download would put them, then the toolbar key translates
 packs=https://raw.githubusercontent.com/dkaraush/tinytranslate/7a5531ca12c0712394664dd7dc9f94d888c9a6c5/models
-adb root; adb wait-for-device; sleep 3
+for _ in 1 2 3 4 5; do adb root && break; sleep 3; done   # adbd sometimes closes the connection as it restarts
+adb wait-for-device; sleep 3
 for n in core en en_in fa fa_out; do
   curl -fsSL --retry 3 $packs/$n.ttpack.gz | gunzip > $n.ttpack
   adb push $n.ttpack /data/local/tmp/ > /dev/null
