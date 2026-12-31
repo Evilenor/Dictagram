@@ -10,18 +10,19 @@ use dictagram::json::{self, Node, quote};
 use dictagram::draft;
 use dictagram::subs::{STYLES, Style};
 
-use super::{FORMATS, Fail, Options, drafts, engine, listed, one};
+use super::{FORMATS, Fail, Options, drafts, engine, listed, one, tr};
 
 const MODERN: &str = "2026-07-28";
 const OLDER: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const ABOUT: &str = "Speech to text that runs on this Windows PC; audio never leaves it. Pass absolute file paths. Pass `language` when you know what is spoken. Text and subtitles are in the spoken language: nothing is translated. Subtitles come as a draft: read every page, correct misheard words and names, then call finish_subtitles. No file exists before that, so never tell the person it does.";
+const ABOUT: &str = "Speech to text and translation that run on this Windows PC; nothing leaves it. Pass absolute file paths. Pass `language` when you know what is spoken. Transcripts and subtitles are in the spoken language; use `translate` to carry text or finished subtitle files into another language, then read the result and fix what reads wrong. Subtitles come as a draft: read every page, correct misheard words and names, then call finish_subtitles. No file exists before that, so never tell the person it does.";
 
 const TOOLS: &str = r#"[
 {"name":"transcribe","title":"Transcribe audio or video","description":"Turn the speech in audio or video files on this PC into text.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Absolute paths of the files"},"language":{"type":"string","description":"The one language spoken, e.g. fa, en, tr. Leave out to detect it."},"languages":{"type":"array","items":{"type":"string"},"description":"When the speech mixes languages: the codes to choose between"}},"required":["files"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}},
 {"name":"make_subtitles","title":"Draft subtitles","description":"Step 1 of 2. Transcribes each audio or video file into a draft and returns page 1 of its numbered lines. No file is written yet: read every page (read_draft), then call finish_subtitles.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Absolute paths of the files"},"formats":{"type":"array","items":{"type":"string","enum":["srt","vtt","txt","lrc","json"]},"description":"Default: srt"},"style":{"type":"string","enum":["standard","short","words"],"description":"standard: one line per subtitle; short: shorter lines; words: one word each"},"out_dir":{"type":"string","description":"Absolute folder for the new files; default: beside each file"},"names":{"type":"array","items":{"type":"string"},"description":"Names and terms you expect, spelled right: near misses are pointed out"},"language":{"type":"string","description":"The one language spoken, e.g. fa, en, tr. Leave out to detect it."},"languages":{"type":"array","items":{"type":"string"},"description":"When the speech mixes languages: the codes to choose between"}},"required":["files"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}},
 {"name":"read_draft","title":"Read a page of a subtitle draft","description":"Returns one page of a draft: its lines, the doubtful ones and the page's code.","inputSchema":{"type":"object","properties":{"draft":{"type":"string"},"page":{"type":"integer","minimum":1}},"required":["draft","page"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}},
 {"name":"finish_subtitles","title":"Correct a draft and write the files","description":"Step 2 of 2. Writes the subtitle files once you have read every page. Existing files are never overwritten.","inputSchema":{"type":"object","properties":{"draft":{"type":"string"},"codes":{"type":"array","items":{"type":"string"},"description":"The code at the end of every page"},"fixes":{"type":"array","items":{"type":"object","properties":{"line":{"type":"integer","minimum":1},"text":{"type":"string","description":"The whole corrected line; empty drops it"}},"required":["line","text"],"additionalProperties":false},"description":"Every line that has a mistake"},"keep":{"type":"array","items":{"type":"integer"},"description":"Doubtful lines you checked and that are right"}},"required":["draft","codes"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}},
-{"name":"list_languages","title":"List installed languages","description":"The speech models installed on this PC. Only these languages can be transcribed.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}
+{"name":"translate","title":"Translate text or subtitle files","description":"Translate text, or .srt/.vtt/.txt files, into another language on this PC. Subtitle timing is kept and a new file is written beside each one. Transcribe audio and video first. The result is a first draft: read it and correct it. Only downloaded languages work.","inputSchema":{"type":"object","properties":{"to":{"type":"string","description":"Language to translate into, e.g. en, fa, de, en-GB"},"from":{"type":"string","description":"Language of the source; say it for Latin letters that are not English"},"text":{"type":"string","description":"Text to translate; give this or files"},"files":{"type":"array","items":{"type":"string"},"description":"Absolute paths of .srt, .vtt or .txt files"},"dual":{"type":"boolean","description":"Subtitles keep the original line under the translation"},"tone":{"type":"string","enum":["formal","informal"]},"quality":{"type":"string","enum":["fast","balanced","best"],"description":"Default: best"},"names":{"type":"array","items":{"type":"string"},"description":"Names to keep exactly as written"},"out_dir":{"type":"string","description":"Absolute folder for the new files; default: beside each file"}},"required":["to"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}},
+{"name":"list_languages","title":"List installed languages","description":"The speech models installed on this PC (only these can be transcribed) and the languages that can be translated.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}
 ]"#;
 
 /// Switched off on Dictagram's AI agents page. Read on every request, so it applies at once to
@@ -122,7 +123,8 @@ fn handle(line: &str, lines: &Receiver<String>, waiting: &mut VecDeque<String>) 
                 "make_subtitles" => call.files(arguments, true),
                 "read_draft" => read_draft(arguments, line).map(|text| (text, true)),
                 "finish_subtitles" => finish(arguments, line).map(|text| (text, true)),
-                "list_languages" => listed(true).map(|text| (text, true)),
+                "translate" => call.translate(arguments, line),
+                "list_languages" => listed(true).map(|text| (with_translation(&text), true)),
                 _ => return Some(refuse(id, -32602, &format!("unknown tool: {name}"), "")),
             };
             if call.cancelled {
@@ -137,6 +139,17 @@ fn handle(line: &str, lines: &Receiver<String>, waiting: &mut VecDeque<String>) 
     }
 }
 
+fn progress(token: &str, percent: u32) {
+    write(&format!("{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{{\"progressToken\":{token},\"progress\":{percent},\"total\":100}}}}"));
+}
+
+/// The speech languages, with what translation has beside them.
+fn with_translation(speech: &str) -> String {
+    let (here, all) = tr::languages();
+    let codes = |c: &[&str]| c.iter().map(|c| quote(c)).collect::<Vec<_>>().join(",");
+    format!("{},\"translation\":{{\"installed\":[{}],\"available\":[{}]}}}}", speech.trim_end().trim_end_matches('}'), codes(&here), codes(&all))
+}
+
 /// A tool call while it runs.
 struct Call<'a> {
     id: &'a str,
@@ -147,6 +160,41 @@ struct Call<'a> {
 }
 
 impl Call<'_> {
+    fn translate(&mut self, arguments: Option<&Node>, line: &str) -> Result<(String, bool), Fail> {
+        let get = |key: &str| arguments.and_then(|a| a.get(key));
+        let text = |key: &str| get(key).and_then(Node::text).filter(|t| !t.is_empty()).map(String::from);
+        let list = |key: &str| -> Vec<String> {
+            let Some(node) = get(key) else { return Vec::new() };
+            match node.text() {
+                Some(one) => vec![one.to_string()],
+                None => node.items().iter().filter_map(Node::text).map(String::from).collect(),
+            }
+        };
+        let job = tr::Job {
+            files: list("files").iter().map(|f| local_path(f)).collect::<Result<Vec<_>, _>>()?,
+            text: text("text"),
+            from: text("from"),
+            to: text("to"),
+            quality: text("quality").unwrap_or_else(|| "best".into()),
+            tone: text("tone").unwrap_or_default(),
+            both: get("dual").is_some_and(|n| line.get(n.start..n.end) == Some("true")),
+            out: text("out_dir").map(|d| local_path(&d)).transpose()?,
+            names: list("names"),
+        };
+        let mut told = 0;
+        let done = tr::run(&job, &mut |part| {
+            self.listen();
+            let percent = (part * 100.0) as u32;
+            if let Some(token) = self.token.filter(|_| percent > told) {
+                told = percent;
+                progress(token, percent);
+            }
+            !self.cancelled
+        })?;
+        let ok = done.iter().any(|d| d.result.is_ok());
+        Ok((tr::json(&done, job.to.as_deref().unwrap_or_default()), ok))
+    }
+
     /// Reads what came in meanwhile: pings are answered, a cancel stops the work.
     fn listen(&mut self) {
         while let Ok(line) = self.lines.try_recv() {
@@ -180,7 +228,7 @@ impl Call<'_> {
                     let percent = ((n as f32 + part) * 100.0 / o.files.len() as f32) as u32;
                     if let Some(token) = self.token.filter(|_| percent > told) {
                         told = percent;
-                        write(&format!("{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{{\"progressToken\":{token},\"progress\":{percent},\"total\":100}}}}"));
+                        progress(token, percent);
                     }
                     !self.cancelled
                 })
@@ -320,7 +368,7 @@ mod tests {
         let found = result(&format!(r#"{{"jsonrpc":"2.0","id":"d","method":"server/discover","params":{{{meta}}}}}"#));
         assert_eq!(found.get("supportedVersions").unwrap().items()[0].text(), Some("2026-07-28"));
         let list = result(&format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{{meta}}}}}"#));
-        assert_eq!((list.get("tools").unwrap().items().len(), list.get("resultType").and_then(Node::text)), (5, Some("complete")));
+        assert_eq!((list.get("tools").unwrap().items().len(), list.get("resultType").and_then(Node::text)), (6, Some("complete")));
         assert!(ask(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         assert!(ask(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#).unwrap().contains("-32601"));
         assert!(ask("{").unwrap().contains("-32700"));

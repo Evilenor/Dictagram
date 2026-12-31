@@ -1,13 +1,13 @@
 ---
 name: dictagram
-description: Transcribe audio or video and make subtitles (SRT, VTT, TXT, LRC, JSON) on this Windows PC with Dictagram, fully offline. Use it to transcribe a recording, subtitle a video, or turn speech in a file into text.
+description: Transcribe audio or video, make subtitles (SRT, VTT, TXT, LRC, JSON) and translate text or subtitle files on this Windows PC with Dictagram, fully offline. Use it to transcribe a recording, subtitle a video, translate subtitles, or turn speech in a file into text.
 ---
 
 # Dictagram
 
-Speech to text that runs on this PC. Nothing is uploaded.
+Speech to text and translation that run on this PC. Nothing is uploaded.
 
-If you have the `dictagram` MCP tools (`transcribe`, `make_subtitles`, `read_draft`, `finish_subtitles`, `list_languages`), use them instead of the command line.
+If you have the `dictagram` MCP tools (`transcribe`, `make_subtitles`, `read_draft`, `finish_subtitles`, `translate`, `list_languages`), use them instead of the command line.
 
 ## Subtitles are a draft until you have read them
 
@@ -22,6 +22,17 @@ The recogniser mishears names, numbers and rare words. Your job is not done when
 
 Do not use `--no-review` unless the person asks for the raw, unread result. Do not copy codes without reading their pages.
 
+## Translating
+
+Subtitles in another language: finish the subtitles in the spoken language first, then `translate` that file. Translating after correcting is what makes it good.
+
+```
+& "{CLI}" translate "C:\Videos\talk.srt" --to fa
+& "{CLI}" translate --text "See you tomorrow" --to de
+```
+
+`talk.srt` becomes `talk.fa.srt` with the same timing; `--dual` keeps the original under each line. The translation is a first draft: open the new file, read it against the original and fix idioms, names and lines that read wrong before you call it done. If a language is not downloaded, ask the person, then `translate --get fa,en`.
+
 ## Command line
 
 Program: `{CLI}`
@@ -35,6 +46,7 @@ In PowerShell put `&` before the quoted path. Quote every file path.
 | `subtitles <files...>` | drafts subtitles and prints page 1 |
 | `review <draft> <page>` | prints another page |
 | `finish <draft>` | writes the files beside each file and prints their paths |
+| `translate <files...> --to en` | translates .srt, .vtt or .txt files, or `--text` |
 | `languages` | lists the installed languages |
 | `help` | all options |
 
@@ -75,6 +87,6 @@ A failed file has `"ok":false` and `"error"`. Exit code: 0 all done, 1 something
 - Only installed languages work. If `--lang` names another, ask the user to download it in Dictagram, **Languages**.
 - When the user says which language is spoken, pass `--lang`; it is more reliable than detection.
 - Existing files are never overwritten: a second run writes `talk.dictagram.srt`. Report the paths the command printed.
-- Subtitles are in the language spoken. Dictagram does not translate.
+- Transcripts and subtitles are in the language spoken; `translate` is a separate step.
 - WAV, MP3, M4A, FLAC, OGG and most MP4/MKV files are read directly. Opus voice notes and some video files need ffmpeg installed.
 - `transcribe` prints text without a review step: read it through and point out what looks doubtful before relying on it.

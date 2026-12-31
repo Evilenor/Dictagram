@@ -11,6 +11,7 @@ use dictagram::subs::{STYLES, Style};
 use dictagram::{data_dir, draft, export, models_dir, subs, transcribe_file, wav};
 
 mod mcp;
+mod tr;
 
 const SKILL: &str = include_str!("../../assets/skill/SKILL.md");
 const FORMATS: [&str; 5] = ["srt", "vtt", "txt", "lrc", "json"];
@@ -20,6 +21,7 @@ const HELP: &str = "Dictagram command line: offline transcription and subtitles.
   dictagram-cli subtitles <files...>    draft subtitles, to be read and corrected first
   dictagram-cli review <draft> <page>   show another page of a draft
   dictagram-cli finish <draft>          write the files once every page was read
+  dictagram-cli translate <files...>    translate .srt, .vtt or .txt files (or --text) with --to en
   dictagram-cli languages               list the installed languages
   dictagram-cli skill                   print the skill file for AI agents
   dictagram-cli mcp                     serve these as tools to an AI agent (MCP, stdio)
@@ -42,6 +44,15 @@ Options
   --keep 3,7                      finish: doubtful lines that are right
   --json                          one JSON object on stdout
 
+Translate
+  --to en  --from fa              into which language; from which (else told by the letters)
+  --text \"...\"                    translate this and print it
+  --quality fast|balanced|best    default best
+  --tone formal|informal          how people are addressed
+  --dual                          subtitles keep the original line under the translation
+  --languages                     which translation languages are here
+  --get fa,en                     download the files of these languages
+
 Exit code: 0 all done, 1 something failed, 2 wrong usage.
 ";
 
@@ -53,6 +64,7 @@ fn main() {
         Some("version" | "--version") => say(concat!(env!("CARGO_PKG_VERSION"), "\n")).map(|_| 0),
         // the file names this very program, so an agent can call it from anywhere
         Some("skill") => say(&SKILL.replace("{CLI}", &std::env::current_exe().map_or_else(|_| "dictagram-cli".into(), |p| p.display().to_string()))).map(|_| 0),
+        Some("translate") => translating(rest),
         Some("languages") => options(rest).and_then(|o| listed(o.json)).and_then(|text| say(&format!("{text}\n")).map(|_| 0)),
         Some("mcp") => Ok(mcp::serve()),
         Some("agents") => connections(rest),
@@ -364,6 +376,82 @@ fn listed(json: bool) -> Result<String, Fail> {
         }
     }).collect();
     Ok(if json { format!("{{\"languages\":[{}]}}", list.join(",")) } else { list.join("\n") })
+}
+
+fn translating(args: &[String]) -> Result<i32, Fail> {
+    let mut job = tr::Job::default();
+    let (mut json, mut list, mut get) = (false, false, Vec::new());
+    let mut args = args.iter().peekable();
+    while let Some(a) = args.next() {
+        let mut value = || args.next().cloned().ok_or_else(|| Fail::Usage(format!("{a} needs a value")));
+        match a.as_str() {
+            "--to" => job.to = Some(value()?),
+            "--from" => job.from = Some(value()?),
+            "--text" => job.text = Some(value()?),
+            "--quality" => job.quality = value()?,
+            "--tone" => job.tone = value()?,
+            "--dual" => job.both = true,
+            "--out-dir" => job.out = Some(value()?.into()),
+            "--names" => job.names.extend(value()?.split(',').map(String::from)),
+            "--json" => json = true,
+            "--languages" => list = true,
+            // PowerShell hands an unquoted `fa,en` over as two arguments: take them all back
+            "--get" => {
+                get.extend(value()?.split(',').map(String::from));
+                while let Some(more) = args.next_if(|n| (2..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_lowercase()) && !Path::new(n).is_file()) {
+                    get.push(more.clone());
+                }
+            }
+            flag if flag.starts_with('-') => return Err(Fail::Usage(format!("unknown option {flag}"))),
+            _ => job.files.push(a.into()),
+        }
+    }
+    if list {
+        let (here, all) = tr::languages();
+        if json {
+            let codes = |c: &[&str]| c.iter().map(|c| quote(c)).collect::<Vec<_>>().join(",");
+            say(&format!("{{\"installed\":[{}],\"available\":[{}]}}\n", codes(&here), codes(&all)))?;
+        } else {
+            for c in all {
+                say(&format!("{c}\t{}{}\n", asr::language_name(c), if here.contains(&c) { "\tinstalled" } else { "" }))?;
+            }
+        }
+        return Ok(0);
+    }
+    if !get.is_empty() {
+        let mut told = 0;
+        tr::get(&get, &mut |part| {
+            let percent = (part * 100.0) as u32;
+            if percent >= told + 5 {
+                told = percent;
+                eprintln!("{percent}%");
+            }
+        })?;
+        if job.files.is_empty() && job.text.is_none() {
+            say("downloaded\n")?;
+            return Ok(0);
+        }
+    }
+    let done = tr::run(&job, &mut |_| true)?;
+    if json {
+        say(&format!("{}\n", tr::json(&done, job.to.as_deref().unwrap_or_default())))?;
+    }
+    let mut code = 0;
+    for d in &done {
+        let name = d.file.as_ref().map(|f| format!("{}: ", f.display())).unwrap_or_default();
+        match &d.result {
+            Ok((_, Some(written))) if !json => say(&format!("{}\n", written.display()))?,
+            Ok((text, None)) if !json => say(&format!("{text}\n"))?,
+            Ok(_) => {}
+            Err(why) => {
+                code = 1;
+                if !json {
+                    eprintln!("error: {name}{why}");
+                }
+            }
+        }
+    }
+    Ok(code)
 }
 
 /// `agents`, `agents on <names>`, `agents off <names|all>`.

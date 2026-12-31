@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use dictagram::models_dir;
+use dictagram::{models_dir, translate};
 
 use crate::download::{self, News, Pack};
 
@@ -35,14 +35,69 @@ pub type Board = Arc<Mutex<HashMap<&'static str, Transfer>>>;
 
 /// Starts or resumes `pack`. `ended` gets a message worth telling: done, or why not.
 pub fn start(board: &Board, pack: Pack, notify: impl Fn() + Send + 'static, ended: impl FnOnce(Result<(), String>) + Send + 'static) {
+    let done = download::partial(&models_dir(), pack.0);
+    let files: Vec<Pack> = download::BASE.iter().copied().chain([pack]).collect();
+    begin(board, pack.0, pack.1 as u64, done, notify, ended, move |stop, report| {
+        files.iter().try_for_each(|&file| {
+            download::fetch(&models_dir(), file, stop, &|news| {
+                let done = match news {
+                    News::Have(done) => Ok(done),
+                    News::Waiting(left) => Err(left),
+                };
+                report(done, file.1 as u64, file.0 != pack.0);
+            })
+        })
+    });
+}
+
+/// The name a language's translation download goes by on the board.
+pub fn translation_key(code: &str) -> Option<&'static str> {
+    translate::parts(code).last().map(|p| p.0)
+}
+
+/// What a language still needs for translation, as one download with one bar.
+pub fn start_translation(board: &Board, code: &str, notify: impl Fn() + Send + 'static, ended: impl FnOnce(Result<(), String>) + Send + 'static) {
+    let Some(key) = translation_key(code) else { return };
+    let dir = translate::dir();
+    let files = translate::lacking(&dir, code);
+    let total = files.iter().map(|f| f.1 as u64).sum();
+    let done = files.iter().map(|f| download::partial(&dir, f.0)).sum();
+    begin(board, key, total, done, notify, ended, move |stop, report| {
+        let mut before = 0;
+        files.iter().try_for_each(|&file| {
+            let result = download::fetch_from(&download::TRANSLATE_SOURCES, &dir, file, stop, &|news| {
+                let done = match news {
+                    News::Have(done) => Ok(before + done),
+                    News::Waiting(left) => Err(left),
+                };
+                report(done, total, file.0 == translate::ENGINE);
+            });
+            before += file.1 as u64;
+            result
+        })
+    });
+}
+
+/// What a download says as it goes: bytes on disk, or seconds until the next try; the size of
+/// what is being fetched; and whether that is the part every language shares.
+type Report<'a> = dyn Fn(Result<u64, u64>, u64, bool) + 'a;
+
+fn begin(
+    board: &Board,
+    key: &'static str,
+    total: u64,
+    done: u64,
+    notify: impl Fn() + Send + 'static,
+    ended: impl FnOnce(Result<(), String>) + Send + 'static,
+    job: impl FnOnce(&AtomicBool, &Report) -> Result<(), String> + Send + 'static,
+) {
     let stop = Arc::new(AtomicBool::new(false));
     {
         let mut b = board.lock().unwrap();
-        if b.get(pack.0).is_some_and(|t| !matches!(t.phase, Phase::Failed(_))) {
+        if b.get(key).is_some_and(|t| !matches!(t.phase, Phase::Failed(_))) {
             return;
         }
-        let done = download::partial(&models_dir(), pack.0);
-        b.insert(pack.0, Transfer { done, total: pack.1 as u64, speed: 0.0, phase: Phase::Queued, core: false, stop: stop.clone(), drop: false });
+        b.insert(key, Transfer { done, total, speed: 0.0, phase: Phase::Queued, core: false, stop: stop.clone(), drop: false });
     }
     let board = board.clone();
     std::thread::spawn(move || {
@@ -57,50 +112,51 @@ pub fn start(board: &Board, pack: Pack, notify: impl Fn() + Send + 'static, ende
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
         };
-        let dir = models_dir();
         let result = if turn.is_none() {
             Err(download::STOPPED.to_string())
         } else {
-            download::BASE.iter().chain([&pack]).try_for_each(|&file| {
-                let core = file.0 != pack.0;
-                let sample = Cell::new((Instant::now(), download::partial(&dir, file.0)));
-                let shown = Cell::new(Instant::now() - Duration::from_secs(1));
-                download::fetch(&dir, file, &stop, &|news| {
-                    let mut b = board.lock().unwrap();
-                    let Some(t) = b.get_mut(pack.0) else { return };
-                    (t.core, t.total) = (core, file.1 as u64);
-                    match news {
-                        News::Have(done) => {
-                            let (since, had) = sample.get();
-                            let secs = since.elapsed().as_secs_f32();
-                            if secs >= 1.0 {
-                                let now = done.saturating_sub(had) as f32 / secs;
-                                t.speed = if t.speed > 0.0 { t.speed * 0.7 + now * 0.3 } else { now };
-                                sample.set((Instant::now(), done));
+            let sample = Cell::new(None::<(Instant, u64)>);
+            let shown = Cell::new(Instant::now() - Duration::from_secs(1));
+            job(&stop, &|news, total, core| {
+                let mut b = board.lock().unwrap();
+                let Some(t) = b.get_mut(key) else { return };
+                (t.core, t.total) = (core, total);
+                match news {
+                    Ok(done) => {
+                        match sample.get() {
+                            // a new file starts its own count
+                            Some((since, had)) if done >= had => {
+                                let secs = since.elapsed().as_secs_f32();
+                                if secs >= 1.0 {
+                                    let now = (done - had) as f32 / secs;
+                                    t.speed = if t.speed > 0.0 { t.speed * 0.7 + now * 0.3 } else { now };
+                                    sample.set(Some((Instant::now(), done)));
+                                }
                             }
-                            (t.done, t.phase) = (done, Phase::Active);
+                            _ => sample.set(Some((Instant::now(), done))),
                         }
-                        News::Waiting(left) => (t.speed, t.phase) = (0.0, Phase::Waiting(left)),
+                        (t.done, t.phase) = (done, Phase::Active);
                     }
-                    drop(b);
-                    if shown.get().elapsed() >= Duration::from_millis(200) || matches!(news, News::Waiting(_)) {
-                        shown.set(Instant::now());
-                        notify();
-                    }
-                })
+                    Err(left) => (t.speed, t.phase) = (0.0, Phase::Waiting(left)),
+                }
+                drop(b);
+                if shown.get().elapsed() >= Duration::from_millis(200) || news.is_err() {
+                    shown.set(Instant::now());
+                    notify();
+                }
             })
         };
         {
             let mut b = board.lock().unwrap();
             match &result {
                 Err(e) if e != download::STOPPED => {
-                    if let Some(t) = b.get_mut(pack.0) {
+                    if let Some(t) = b.get_mut(key) {
                         (t.speed, t.phase) = (0.0, Phase::Failed(e.clone()));
                     }
                 }
                 _ => {
-                    if b.remove(pack.0).is_some_and(|t| t.drop) {
-                        download::discard(&dir, pack.0);
+                    if b.remove(key).is_some_and(|t| t.drop) {
+                        discard(key);
                     }
                 }
             }
@@ -109,6 +165,17 @@ pub fn start(board: &Board, pack: Pack, notify: impl Fn() + Send + 'static, ende
         ended(result);
         notify();
     });
+}
+
+/// Deletes what has arrived of a download.
+fn discard(key: &str) {
+    match key.strip_suffix("_out.ttpack") {
+        Some(code) => {
+            let dir = translate::dir();
+            translate::lacking(&dir, code).iter().for_each(|f| download::discard(&dir, f.0));
+        }
+        None => download::discard(&models_dir(), key),
+    }
 }
 
 /// Stops and keeps what has arrived.
@@ -128,7 +195,7 @@ pub fn cancel(board: &Board, name: &str) {
         }
         _ => {
             b.remove(name);
-            download::discard(&models_dir(), name);
+            discard(name);
         }
     }
 }

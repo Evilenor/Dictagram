@@ -134,6 +134,42 @@ fn unmarked(text: &str) -> String {
     text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
 }
 
+/// The language a text is in, as far as its letters tell. Latin letters without a telling one
+/// are taken for English.
+pub fn guess(text: &str) -> &'static str {
+    const SCRIPTS: [(u32, u32, &str); 27] = [
+        (0x0041, 0x024F, "en"), (0x0370, 0x03FF, "el"), (0x0400, 0x04FF, "ru"), (0x0530, 0x058F, "hy"), (0x0590, 0x05FF, "he"),
+        (0x0600, 0x06FF, "ar"), (0x0900, 0x097F, "hi"), (0x0980, 0x09FF, "bn"), (0x0A00, 0x0A7F, "pa"), (0x0A80, 0x0AFF, "gu"),
+        (0x0B00, 0x0B7F, "or"), (0x0B80, 0x0BFF, "ta"), (0x0C00, 0x0C7F, "te"), (0x0C80, 0x0CFF, "kn"), (0x0D00, 0x0D7F, "ml"),
+        (0x0D80, 0x0DFF, "si"), (0x0E00, 0x0E7F, "th"), (0x0E80, 0x0EFF, "lo"), (0x1000, 0x109F, "my"), (0x10A0, 0x10FF, "ka"),
+        (0x1200, 0x137F, "am"), (0x1780, 0x17FF, "km"), (0x3040, 0x30FF, "ja"), (0x3400, 0x9FFF, "zh"), (0xAC00, 0xD7AF, "ko"),
+        (0x0259, 0x0259, "az"), (0x018F, 0x018F, "az"),
+    ];
+    let mut count = [0usize; SCRIPTS.len()];
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        if let Some(i) = SCRIPTS.iter().position(|s| (s.0..=s.1).contains(&(c as u32))) {
+            count[i] += 1;
+        }
+    }
+    let most = (0..SCRIPTS.len()).rev().max_by_key(|&i| count[i]).filter(|&i| count[i] > 0).map_or("en", |i| SCRIPTS[i].2);
+    let has = |letters: &str| text.chars().any(|c| letters.contains(c));
+    match most {
+        // kana beside Chinese characters is Japanese
+        "zh" if text.chars().any(|c| ('\u{3040}'..='\u{30FF}').contains(&c)) => "ja",
+        "en" | "az" if has("əƏ") => "az",
+        "en" if has("ğĞışŞİ") => "tr",
+        "ar" if has("ٹڈڑںھہے") => "ur",
+        "ar" if has("ښټډړڼ") => "ps",
+        // Persian writes its own ye and kaf, and four letters Arabic has not
+        "ar" if has("پچژگیک") => "fa",
+        "ru" if has("іїєґІЇЄҐ") => "uk",
+        "ru" if has("ўЎ") => "be",
+        "ru" if has("ҷӣӯҶӢӮ") => "tg",
+        "ru" if has("әғқңөұүһ") => "kk",
+        other => other,
+    }
+}
+
 /// Where the translation files live: beside the speech models.
 pub fn dir() -> PathBuf {
     crate::models_dir().join("translate")
@@ -489,6 +525,13 @@ mod tests {
         assert!(shared_out("one", &[1, 1]).is_none());
         assert_eq!(wrapped("short").len(), 1);
         assert_eq!(wrapped("a line that is far too long to be read in one go by anyone at all").len(), 2);
+    }
+
+    #[test]
+    fn the_letters_tell_the_language() {
+        for (text, code) in [("سلام، چطوری؟", "fa"), ("مرحبا كيف حالك", "ar"), ("یہ اچھا ہے", "ur"), ("Hello there", "en"), ("Yarın görüşürüz", "tr"), ("Sabah görüşərik", "az"), ("Привет", "ru"), ("Привіт", "uk"), ("今天天气很好", "zh"), ("今日はいい天気", "ja"), ("안녕", "ko"), ("שלום", "he"), ("123", "en")] {
+            assert_eq!(guess(text), code, "{text}");
+        }
     }
 
     #[test]

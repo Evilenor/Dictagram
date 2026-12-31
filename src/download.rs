@@ -23,6 +23,9 @@ const SOURCES: [(&str, &str); 2] = [
     ("huggingface.co", "/TelegramMessenger/TinyASR/resolve/main/models/"),
 ];
 
+/// The translation files, at the commit the translator itself was taken from.
+pub const TRANSLATE_SOURCES: [(&str, &str); 1] = [("raw.githubusercontent.com", "/dkaraush/tinytranslate/7a5531ca12c0712394664dd7dc9f94d888c9a6c5/models/")];
+
 /// (file, size of the .gz, git blob id of the .gz)
 pub type Pack = (&'static str, u32, &'static str);
 
@@ -218,9 +221,14 @@ fn place(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
     })
 }
 
+/// A speech model, from either of its two official places.
+pub fn fetch(dir: &Path, pack: Pack, stop: &AtomicBool, report: &dyn Fn(News)) -> Result<(), String> {
+    fetch_from(&SOURCES, dir, pack, stop, report)
+}
+
 /// Fetches one file, carrying on where an earlier try stopped. Gives up only after about four
 /// minutes in which nothing at all arrives.
-pub fn fetch(dir: &Path, pack: Pack, stop: &AtomicBool, report: &dyn Fn(News)) -> Result<(), String> {
+pub fn fetch_from(sources: &[(&str, &str)], dir: &Path, pack: Pack, stop: &AtomicBool, report: &dyn Fn(News)) -> Result<(), String> {
     let (name, size, id) = pack;
     // an empty file is not a model: fetch it again
     if std::fs::metadata(dir.join(name)).is_ok_and(|m| m.len() > 0) {
@@ -235,7 +243,7 @@ pub fn fetch(dir: &Path, pack: Pack, stop: &AtomicBool, report: &dyn Fn(News)) -
     let (mut failures, mut source) = (0u32, 0usize);
     while length() < size as u64 {
         let before = length();
-        let result = pull(SOURCES[source], name, &part, size as u64 + (1 << 20), stop, report);
+        let result = pull(sources[source], name, &part, size as u64 + (1 << 20), stop, report);
         if stop.load(Relaxed) {
             return Err(STOPPED.into());
         }
@@ -243,7 +251,7 @@ pub fn fetch(dir: &Path, pack: Pack, stop: &AtomicBool, report: &dyn Fn(News)) -
             failures = 0;
         } else {
             failures += 1;
-            source = (source + 1) % SOURCES.len();
+            source = (source + 1) % sources.len();
         }
         if length() >= size as u64 {
             break;
@@ -280,6 +288,14 @@ pub fn import(dir: &Path, path: &Path) -> Result<&'static str, String> {
     let mut known = BASE.iter().chain(PACKS.iter());
     if data.starts_with(&[0x1f, 0x8b]) {
         let id = blob_id(&data);
+        // a translation file is known by the same kind of id and lives in a folder of its own
+        if let Some(pack) = crate::translate::PACKS.iter().find(|p| p.2 == id) {
+            let dir = dir.join("translate");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            place(&dir, pack.0, &gunzip(&data)?)?;
+            discard(&dir, pack.0);
+            return Ok(pack.0);
+        }
         let pack = known.find(|p| p.2 == id).ok_or(UNKNOWN)?;
         place(dir, pack.0, &gunzip(&data)?)?;
         discard(dir, pack.0);
