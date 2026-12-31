@@ -5,6 +5,8 @@ import java.util.Locale
 enum class Act {
     TEXT, SHIFT, DELETE, ENTER, SPACE, SYMBOLS, PAGE, EMOJI, LANGUAGE, MIC, SETTINGS, PASTE, TRANSLATE,
     LEFT, UP, DOWN, RIGHT, SELECT_WORDS, DELETE_SELECTED,
+    /** one-handed typing: the keys move aside, or back to full width */
+    HAND,
     /** an offered word, the way back to the toolbar, and an empty place among the words */
     SUGGEST, TOOLS, NONE,
     /** the text just copied, offered above the keys */

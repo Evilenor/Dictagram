@@ -199,6 +199,8 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
             ui.option(page, "keyboard", "Arrow keys", "A row under the space bar to move the cursor", "arrows", true)
             ui.pick(page, "keyboard", "Key height", "", "keyHeight", "normal",
                 listOf("small" to "Small", "normal" to "Normal", "tall" to "Tall"))
+            ui.pick(page, "keyboard", "One-handed", "The keys move to one side, within your thumb's reach", "oneHand", "off",
+                listOf("off" to "Off", "left" to "Left", "right" to "Right"))
         }
         2 -> {
             ui.option(page, "text", "Key pop-ups", "The letter shows above your finger", "popups", true)

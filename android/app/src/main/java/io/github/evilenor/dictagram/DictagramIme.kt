@@ -80,7 +80,9 @@ class DictagramIme : InputMethodService() {
 
     /** settings changed while the keyboard is up are shown at once */
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key != null && key in LOOK) {
+        // moving the keys aside must not reset the page of symbols or the offered words, as a reload would
+        if (key == "oneHand") keys?.dock()
+        else if (key != null && key in LOOK) {
             keys?.reload()
             style()
         }

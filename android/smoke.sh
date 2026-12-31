@@ -123,6 +123,23 @@ adb shell input swipe 324 $(row 1) 612 $(row 1) 400
 sleep 3; adb exec-out screencap -p > shots/swiped.png
 has 'text="[Tt]o "' || { echo "the swiped word did not reach the field"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
 adb logcat -d | grep 'swipe:' || true
+# one-handed typing, end to end: the toolbar's first key moves the keys to the right and they type there; the two
+# buttons beside them then move them to the left and back to the full width
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+adb shell input tap 60 $((top + 21 * 175 / 100))
+sleep 1; adb exec-out screencap -p > shots/onehand-right.png
+adb shell input tap 159 $(row 1)   # q, where the ten keys now take the right 590 of 720 px
+sleep 2
+has 'text="[Qq]"' || { echo "a key did not type where it was moved to"; exit 1; }
+# in the free strip, 130 px wide: the other side at a third of the keys' height, full width at two thirds
+adb shell input tap 65 $((top + 126 * 175 / 100))
+sleep 1; adb exec-out screencap -p > shots/onehand-left.png
+adb shell input tap 655 $((top + 210 * 175 / 100))
+sleep 1
+adb shell input tap 36 $(row 1)
+sleep 2; adb exec-out screencap -p > shots/onehand-off.png
+has 'text="[Qq]q"' || { echo "the keys did not come back to the full width"; exit 1; }
 # file transcription, end to end: the speech models and a clip go where the app keeps its own files, then the
 # clip is shared to the app like any recording would be, and Start is pressed
 src=https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models

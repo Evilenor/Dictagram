@@ -52,7 +52,8 @@ private fun plain(text: String) =
  * A frame is drawn only when something changes, and animations end by themselves (docs/android/06).
  */
 class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : View(context) {
-    private enum class Zone { BAR, KEYS, ARROWS }
+    /** SIDE is the free strip beside the keys when they are moved aside for one hand. */
+    private enum class Zone { BAR, KEYS, ARROWS, SIDE }
 
     /** A key on the screen. Its texts are made once, not in every frame. */
     private class Cell(val key: Key, val zone: Zone, locale: Locale) {
@@ -92,6 +93,10 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private val live = ArrayList<Cell>(8)
     private var theme = Theme(context)
     private var rows = emptyList<Pair<Zone, List<Cell>>>()
+    /** one-handed: -1 the keys are on the left, 1 on the right, 0 they fill the width */
+    private var side = 0
+    /** the two buttons beside the keys: to the other side, and back to full width */
+    private var hands = emptyList<Cell>()
     /** the languages chosen in settings, and the one being typed */
     private var boards = chosen()
     private var board = current()
@@ -169,6 +174,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         autoCaps = prefs.getBoolean("autoCaps", true)
         high = when (prefs.getString("keyHeight", "normal")) { "small" -> 0.88f; "tall" -> 1.13f; else -> 1f }
         hold = prefs.getString("longPress", null)?.toLongOrNull() ?: HOLD
+        side = sideOf(prefs.getString("oneHand", null))
         boards = chosen()
         board = current()
         motion = Motion.on(context)
@@ -179,6 +185,26 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         offered = emptyList()
         tools = false
         build()
+    }
+
+    private fun sideOf(name: String?) = when (name) { "left" -> -1; "right" -> 1; else -> 0 }
+
+    /** Moves the keys to the side chosen in settings; nothing else about the keyboard changes. */
+    fun dock() {
+        val to = sideOf(Models.prefs(context).getString("oneHand", null))
+        if (to == side) return
+        val was = side
+        side = to
+        build()
+        slide((was - side) * width * 0.1f, 0f) // the keys travel to where they now are
+    }
+
+    private fun hand(to: String) {
+        val edit = Models.prefs(context).edit().putString("oneHand", to)
+        // the side the keys were on is where the toolbar's button puts them next time
+        if (side != 0) edit.putString("oneHandSide", if (side < 0) "left" else "right")
+        edit.apply()
+        dock()
     }
 
     private fun chosen() = Layouts.chosen(Models.prefs(context).getString("boards", "en,fa") ?: "en,fa")
@@ -210,7 +236,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             val line = copied.trim().take(60).replace('\n', ' ')
             return listOf(Key("right", Act.TOOLS, 0.8f), Key(line, Act.CLIP, 6.9f), Key("logo", Act.MIC))
         }
-        if (offered.isEmpty() || tools) return listOf(Key("emoji", Act.EMOJI), Key("clipboard", Act.PASTE),
+        // emoji has its key in the bottom row, so its place here goes to one-handed typing
+        if (offered.isEmpty() || tools) return listOf(Key("onehand", Act.HAND), Key("clipboard", Act.PASTE),
             Key("translate", Act.TRANSLATE), Key("logo", Act.MIC), Key("globe", Act.LANGUAGE), Key("gear", Act.SETTINGS))
         fun word(i: Int) = offered.getOrNull(i).let { if (it == null) Key("", Act.NONE, 2.3f) else Key(it, Act.SUGGEST, 2.3f) }
         // the likeliest word sits in the middle, the others beside it in reading order
@@ -246,6 +273,10 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 listOf(Key("up", Act.UP), Key("down", Act.DOWN)) + if (board.rtl) sides.reversed() else sides))
         }
         rows = list
+        hands = if (side == 0) emptyList() else {
+            val other = if (side < 0) "right" else "left"
+            listOf(Key(other, Act.HAND), Key("expand", Act.HAND, out = "off")).map { Cell(it, Zone.SIDE, board.locale) }
+        }
         live.clear()
         swiping = null
         way = 0
@@ -259,6 +290,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         Zone.BAR -> toolbarDp(context)
         Zone.KEYS -> (if (landscape()) 40f else 52f) * high
         Zone.ARROWS -> if (landscape()) 32f else 44f
+        Zone.SIDE -> 0f // beside the rows, not under them
     }
     private fun total(): Int = rows.sumOf { tall(it.first).toInt() }
 
@@ -272,17 +304,26 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     }
 
     private fun place() {
+        // one-handed, the keys take less than the width: never wider than a thumb can cross
+        val span = if (side == 0) width.toFloat() else minOf(width * ONE_HAND, ONE_HAND_MAX * dp)
+        val from = if (side > 0) width - span else 0f
         var y = 0f
         for ((zone, row) in rows) {
             val h = tall(zone)
             val sum = row.sumOf { it.key.weight.toDouble() }.toFloat()
-            val unit = width / if (zone == Zone.KEYS) maxOf(sum, 10f) else sum
-            var x = (width - sum * unit) / 2
+            val unit = span / if (zone == Zone.KEYS) maxOf(sum, 10f) else sum
+            var x = from + (span - sum * unit) / 2
             for (cell in row) {
                 cell.box.set(x, y, x + cell.key.weight * unit, y + h)
                 x += cell.key.weight * unit
             }
             y += h
+        }
+        val middle = if (side > 0) from / 2 else (span + width) / 2
+        val top = tall(Zone.BAR)
+        hands.forEachIndexed { i, cell ->
+            val at = top + (y - top) * (i + 1) / 3
+            cell.box.set(middle - 24 * dp, at - 24 * dp, middle + 24 * dp, at + 24 * dp)
         }
     }
 
@@ -360,6 +401,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             for (cell in row) draw(canvas, cell, if (zone == Zone.KEYS) ink else 1f)
             if (moving) canvas.restore()
         }
+        for (cell in hands) draw(canvas, cell, 1f)
         trail(canvas)
         var i = 0
         while (i < live.size) {
@@ -413,6 +455,11 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         val x = cell.box.centerX()
         val y = cell.box.centerY()
         val heat = heat(cell)
+        if (cell.zone == Zone.SIDE) {
+            paint.color = Motion.mix(theme.special, theme.pressed, heat)
+            c.drawCircle(x, y, (22 - 2 * heat) * dp, paint)
+            return icons.draw(c, key.label, x, y, 22 * dp, theme.text)
+        }
         if (cell.zone == Zone.ARROWS) {
             return icons.draw(c, key.label, x, y, (22 - 3 * heat) * dp, Motion.mix(theme.text, theme.accent, heat))
         }
@@ -427,7 +474,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 box.set(x - r, y - r, x + r, y + r)
                 paint.color = -1
                 c.drawBitmap(logo, null, box, paint)
-            } else icons.draw(c, key.label, x, y, 23 * dp, theme.text)
+            } else icons.draw(c, key.label, x, y, 23 * dp,
+                if (key.act == Act.HAND && side != 0) theme.accent else theme.text)
             return
         }
         box.set(cell.box)
@@ -630,6 +678,11 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             Act.SYMBOLS -> { symbols = !symbols; page = 0; build(); slide(0f, 14 * dp) }
             Act.PAGE -> { page = 1 - page; build(); slide(0f, 14 * dp) }
             Act.LANGUAGE -> switchLanguage(1)
+            Act.HAND -> hand(when {
+                key.label != "onehand" -> key.out
+                side != 0 -> "off"
+                else -> Models.prefs(context).getString("oneHandSide", null) ?: "right"
+            })
             Act.TEXT -> type(key.out)
             Act.SUGGEST -> send(Act.SUGGEST, key.out)
             Act.TOOLS -> { tools = true; rebar() }
@@ -640,6 +693,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     }
 
     private fun at(x: Float, y: Float): Cell? {
+        for (cell in hands) if (cell.box.contains(x, y)) return cell
         for ((_, row) in rows) for (cell in row) if (cell.box.contains(x, y)) return cell
         return null
     }
@@ -852,6 +906,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         /** how long a released key glows, ms */
         const val FADE = 150f
         const val FADED = 0.15f
+        /** one-handed: the share of the width the keys keep, and their widest, dp */
+        const val ONE_HAND = 0.82f
+        const val ONE_HAND_MAX = 360f
         /** how long the swipe's line stays behind the finger, ms */
         const val TRAIL = 320L
         const val PARTS = 4
