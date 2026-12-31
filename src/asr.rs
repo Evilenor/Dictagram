@@ -963,8 +963,149 @@ impl Dictation {
     }
 }
 
+/// What a spoken command does.
+#[derive(Clone, Copy)]
+enum Said {
+    Mark(&'static str),
+    Open(&'static str),
+    Break(&'static str),
+    DropWord,
+    DropSentence,
+    DropLine,
+}
+
+/// Punctuation and small edits said aloud, written the way `plain` reads them.
+const SPOKEN: &[(&str, Said)] = {
+    use Said::*;
+    &[
+        ("period", Mark(".")), ("full stop", Mark(".")), ("comma", Mark(",")), ("question mark", Mark("?")),
+        ("exclamation mark", Mark("!")), ("exclamation point", Mark("!")), ("colon", Mark(":")), ("semicolon", Mark(";")),
+        ("new line", Break("\n")), ("newline", Break("\n")), ("new paragraph", Break("\n\n")),
+        ("open parenthesis", Open("(")), ("close parenthesis", Mark(")")), ("open quote", Open("“")), ("close quote", Mark("”")),
+        ("delete word", DropWord), ("delete sentence", DropSentence), ("delete line", DropLine),
+        ("نقطه", Mark(".")), ("ویرگول", Mark("،")), ("نقطه ویرگول", Mark("؛")), ("دو نقطه", Mark(":")),
+        ("علامت سوال", Mark("؟")), ("علامت سؤال", Mark("؟")), ("علامت تعجب", Mark("!")),
+        ("خط بعد", Break("\n")), ("سطر بعد", Break("\n")), ("خط جدید", Break("\n")), ("پاراگراف جدید", Break("\n\n")),
+        ("پرانتز باز", Open("(")), ("پرانتز بسته", Mark(")")), ("گیومه باز", Open("«")), ("گیومه بسته", Mark("»")),
+        ("کلمه رو پاک کن", DropWord), ("کلمه را پاک کن", DropWord), ("پاک کردن کلمه", DropWord),
+        ("جمله رو پاک کن", DropSentence), ("جمله را پاک کن", DropSentence), ("پاک کردن جمله", DropSentence),
+        ("خط رو پاک کن", DropLine), ("خط را پاک کن", DropLine),
+        ("nokta", Mark(".")), ("virgül", Mark(",")), ("soru işareti", Mark("?")), ("ünlem işareti", Mark("!")),
+        ("yeni satır", Break("\n")), ("yeni paragraf", Break("\n\n")),
+        ("nöqtə", Mark(".")), ("vergül", Mark(",")), ("sual işarəsi", Mark("?")), ("nida işarəsi", Mark("!")), ("yeni sətir", Break("\n")),
+    ]
+};
+
+const STOPS: [char; 9] = ['.', ',', ';', ':', '!', '?', '\u{60C}', '\u{61B}', '\u{61F}'];
+
+/// Turns spoken commands into what they ask for, within this one dictation.
+fn spoken(text: &str) -> String {
+    let mut tokens = Vec::new();
+    for (n, line) in text.split('\n').enumerate() {
+        if n > 0 {
+            tokens.push("\n");
+        }
+        tokens.extend(line.split(' ').filter(|t| !t.is_empty()));
+    }
+    let keys: Vec<String> = tokens.iter().map(|t| plain(t)).collect();
+    // glue: the next word follows without a space; cap: it starts a sentence you ended aloud
+    let (mut out, mut i, mut glue, mut cap) = (String::new(), 0, true, false);
+    while i < tokens.len() {
+        let hit = SPOKEN
+            .iter()
+            .filter_map(|(phrase, said)| {
+                let n = phrase.split(' ').count();
+                keys.get(i..i + n).is_some_and(|k| k.iter().map(String::as_str).eq(phrase.split(' '))).then_some((n, *said))
+            })
+            .max_by_key(|h| h.0);
+        let Some((n, said)) = hit else {
+            let token = tokens[i];
+            if !glue && token != "\n" {
+                out.push(' ');
+            }
+            match token.chars().next() {
+                Some(c) if cap && c.is_ascii_lowercase() => {
+                    out.push(c.to_ascii_uppercase());
+                    out.push_str(&token[1..]);
+                }
+                _ => out.push_str(token),
+            }
+            (glue, cap) = (token == "\n", false);
+            i += 1;
+            continue;
+        };
+        i += n;
+        match said {
+            Said::Mark(m) => {
+                // the recognizer's own mark gives way to the one you named
+                if m.starts_with(STOPS) {
+                    out.truncate(out.trim_end_matches(STOPS).len());
+                }
+                out.push_str(m);
+                (glue, cap) = (false, matches!(m, "." | "?" | "!" | "\u{61F}"));
+                continue;
+            }
+            Said::Open(m) => {
+                if !glue {
+                    out.push(' ');
+                }
+                out.push_str(m);
+                glue = true;
+                continue;
+            }
+            Said::Break(b) => {
+                out.truncate(out.trim_end_matches(' ').len());
+                out.push_str(b);
+                (glue, cap) = (true, true);
+                continue;
+            }
+            Said::DropWord => {
+                let kept = out.trim_end();
+                let at = kept.rfind([' ', '\n']).map_or(0, |p| if kept[p..].starts_with('\n') { p + 1 } else { p });
+                out.truncate(at);
+            }
+            Said::DropSentence => {
+                let kept = out.trim_end().trim_end_matches(STOPS);
+                // a full stop counts only before a space, so 3.5 stays one number
+                let at = kept
+                    .char_indices()
+                    .rev()
+                    .find(|&(p, c)| c == '\n' || (matches!(c, '.' | '!' | '?' | '\u{61F}') && kept[p + c.len_utf8()..].starts_with([' ', '\n'])))
+                    .map_or(0, |(p, c)| p + c.len_utf8());
+                out.truncate(at);
+            }
+            Said::DropLine => {
+                let at = out.trim_end().rfind('\n').map_or(0, |p| p + 1);
+                out.truncate(at);
+            }
+        }
+        glue = out.is_empty() || out.ends_with(['\n', '(', '«', '“']);
+    }
+    out
+}
+
+/// No space before a mark that stands alone, none after an opening one.
+fn snug(text: &str) -> String {
+    const CLOSING: [&str; 12] = [",", ".", ";", ":", "!", "?", "\u{60C}", "\u{61B}", "\u{61F}", ")", "»", "”"];
+    let mut out = String::with_capacity(text.len());
+    for (n, line) in text.split('\n').enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        let mut open = true;
+        for token in line.split(' ') {
+            if !open && !CLOSING.contains(&token) {
+                out.push(' ');
+            }
+            out.push_str(token);
+            open = matches!(token, "(" | "«" | "“");
+        }
+    }
+    out
+}
+
 /// What is pasted, after the choices in Settings: without the last full stop, with 0-9 for numbers.
-pub fn tidy(text: &str, no_period: bool, latin_digits: bool) -> String {
+pub fn tidy(text: &str, no_period: bool, latin_digits: bool, commands: bool) -> String {
     let mut out: String = if latin_digits {
         text.chars()
             .map(|c| match c {
@@ -985,7 +1126,10 @@ pub fn tidy(text: &str, no_period: bool, latin_digits: bool) -> String {
             out.truncate(keep);
         }
     }
-    out
+    if commands {
+        out = spoken(&out);
+    }
+    snug(&out)
 }
 
 #[cfg(test)]
@@ -998,10 +1142,31 @@ mod tests {
 
     #[test]
     fn tidy_follows_the_choices() {
-        assert_eq!(tidy("\u{633}\u{627}\u{644} \u{6F1}\u{6F9}\u{6F6}\u{6F7}.", true, true), "\u{633}\u{627}\u{644} 1967");
-        assert_eq!(tidy("Wait...", true, false), "Wait...");
-        assert_eq!(tidy("Why?", true, false), "Why?");
-        assert_eq!(tidy("Done.", false, false), "Done.");
+        assert_eq!(tidy("\u{633}\u{627}\u{644} \u{6F1}\u{6F9}\u{6F6}\u{6F7}.", true, true, false), "\u{633}\u{627}\u{644} 1967");
+        assert_eq!(tidy("Wait...", true, false, false), "Wait...");
+        assert_eq!(tidy("Why?", true, false, false), "Why?");
+        assert_eq!(tidy("Done.", false, false, false), "Done.");
+    }
+
+    #[test]
+    fn spoken_punctuation_and_edits() {
+        let say = |t: &str| tidy(t, false, false, true);
+        assert_eq!(say("Hello, comma world period"), "Hello, world.");
+        assert_eq!(say("سلام ویرگول خوبی علامت سوال"), "سلام، خوبی؟");
+        assert_eq!(say("first line new line second"), "first line\nSecond");
+        assert_eq!(say("one two delete word three"), "one three");
+        assert_eq!(say("Keep this. Drop all that delete sentence"), "Keep this.");
+        assert_eq!(say("version 3.5 is out delete sentence"), "");
+        assert_eq!(say("پرانتز باز مثلا پرانتز بسته"), "(مثلا)");
+        assert_eq!(say("one\n\ntwo"), "one\n\ntwo");
+        assert_eq!(tidy("the trial period", false, false, false), "the trial period");
+    }
+
+    #[test]
+    fn a_mark_on_its_own_sits_against_its_word() {
+        let t = |t: &str| tidy(t, false, false, false);
+        assert_eq!(t("سلام ، خوبی"), "سلام، خوبی");
+        assert_eq!(t("open the .env file ( now )"), "open the .env file (now)");
     }
 
     #[test]

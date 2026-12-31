@@ -4,9 +4,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use dictagram::agents::{self, Roots, State};
 use dictagram::asr::{self, Engine, RATE, join};
+use dictagram::json::quote;
 use dictagram::subs::{STYLES, Style};
 use dictagram::{export, models_dir, transcribe_file, wav};
+
+mod mcp;
 
 const SKILL: &str = include_str!("../../assets/skill/SKILL.md");
 const FORMATS: [&str; 5] = ["srt", "vtt", "txt", "lrc", "json"];
@@ -16,6 +20,10 @@ const HELP: &str = "Dictagram command line: offline transcription and subtitles.
   dictagram-cli subtitles <files...>    write subtitle files beside each video or audio file
   dictagram-cli languages               list the installed languages
   dictagram-cli skill                   print the skill file for AI agents
+  dictagram-cli mcp                     serve these as tools to an AI agent (MCP, stdio)
+  dictagram-cli agents                  list AI agents and whether Dictagram is added
+  dictagram-cli agents on <names...>    add the MCP server and skill to them
+  dictagram-cli agents off <names|all>  take them out again
   dictagram-cli version
 
 Options
@@ -37,7 +45,9 @@ fn main() {
         Some("version" | "--version") => say(concat!(env!("CARGO_PKG_VERSION"), "\n")).map(|_| 0),
         // the file names this very program, so an agent can call it from anywhere
         Some("skill") => say(&SKILL.replace("{CLI}", &std::env::current_exe().map_or_else(|_| "dictagram-cli".into(), |p| p.display().to_string()))).map(|_| 0),
-        Some("languages") => options(rest).and_then(|o| languages(o.json)),
+        Some("languages") => options(rest).and_then(|o| listed(o.json)).and_then(|text| say(&format!("{text}\n")).map(|_| 0)),
+        Some("mcp") => Ok(mcp::serve()),
+        Some("agents") => connections(rest),
         Some(cmd @ ("transcribe" | "subtitles")) => options(rest).and_then(|o| run(&o, cmd == "subtitles")),
         // the test scripts' way of calling it: files and flags, one tab-separated row each
         Some(a) if a.starts_with("--") || Path::new(a).is_file() => rows(&args).map(|_| 0),
@@ -189,11 +199,11 @@ struct Done {
     written: Vec<PathBuf>,
 }
 
-fn one(e: &mut Engine, o: &Options, file: &Path, subtitles: bool) -> Result<Done, String> {
+fn one(e: &mut Engine, o: &Options, file: &Path, subtitles: bool, step: &mut dyn FnMut(f32) -> bool) -> Result<Done, String> {
     if !file.is_file() {
         return Err("there is no such file".into());
     }
-    let (language, words) = transcribe_file(e, file, o.forced.as_deref(), &mut |_, _| true)?;
+    let (language, words) = transcribe_file(e, file, o.forced.as_deref(), &mut |part, _| step(part))?;
     let written = if subtitles {
         let target = match &o.out {
             Some(dir) => {
@@ -217,7 +227,7 @@ fn run(o: &Options, subtitles: bool) -> Result<i32, Fail> {
     let (mut json, mut code) = (Vec::new(), 0);
     for file in &o.files {
         // a crash in the recognizer costs this file only
-        let result = catch_unwind(AssertUnwindSafe(|| one(&mut e, o, file, subtitles))).unwrap_or_else(|_| Err("the recognizer stopped unexpectedly".into()));
+        let result = catch_unwind(AssertUnwindSafe(|| one(&mut e, o, file, subtitles, &mut |_| true))).unwrap_or_else(|_| Err("the recognizer stopped unexpectedly".into()));
         let name = quote(&file.display().to_string());
         match result {
             Ok(done) if o.json => {
@@ -245,7 +255,7 @@ fn run(o: &Options, subtitles: bool) -> Result<i32, Fail> {
     Ok(code)
 }
 
-fn languages(json: bool) -> Result<i32, Fail> {
+fn listed(json: bool) -> Result<String, Fail> {
     let (e, installed) = open()?;
     let settings = app_file("settings.txt");
     let list: Vec<String> = installed.iter().map(|code| {
@@ -258,27 +268,56 @@ fn languages(json: bool) -> Result<i32, Fail> {
             format!("{code}\t{name}\t{model}{}", if active { "" } else { "\tarchived" })
         }
     }).collect();
-    if json {
-        say(&format!("{{\"languages\":[{}]}}\n", list.join(",")))?;
-    } else {
-        say(&format!("{}\n", list.join("\n")))?;
-    }
-    Ok(0)
+    Ok(if json { format!("{{\"languages\":[{}]}}", list.join(",")) } else { list.join("\n") })
 }
 
-/// A JSON string in plain ASCII, so no console code page can garble Persian or Chinese.
-fn quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            ' '..='~' => out.push(c),
-            _ => c.encode_utf16(&mut [0; 2]).iter().for_each(|u| out.push_str(&format!("\\u{u:04x}"))),
+/// `agents`, `agents on <names>`, `agents off <names|all>`.
+fn connections(args: &[String]) -> Result<i32, Fail> {
+    let roots = Roots::here();
+    // the entry has to start the program the person installed: this one
+    let cli = std::env::current_exe().map_err(|e| Fail::Run(e.to_string()))?;
+    let names: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+    let on = match args.first().map(String::as_str) {
+        None => {
+            for (id, name) in agents::AGENTS {
+                let state = match agents::state(id, &roots, &cli) {
+                    State::Missing => "not found",
+                    State::Ready => "off",
+                    State::Connected => "on",
+                    State::Moved => "on, another copy",
+                };
+                say(&format!("{id}\t{name}\t{state}\n"))?;
+            }
+            return Ok(0);
+        }
+        Some("on") => true,
+        Some("off") => false,
+        Some(other) => return Err(Fail::Usage(format!("unknown action '{other}', use: agents [on|off] <names>"))),
+    };
+    let every = !on && names == ["all"];
+    let chosen: Vec<&str> = if every { agents::AGENTS.iter().map(|a| a.0).collect() } else { names };
+    if let Some(bad) = chosen.iter().find(|n| !agents::AGENTS.iter().any(|a| a.0 == **n)) {
+        return Err(Fail::Usage(format!("unknown agent '{bad}', see: dictagram-cli agents")));
+    }
+    if chosen.is_empty() {
+        return Err(Fail::Usage("name at least one agent".into()));
+    }
+    let mut code = 0;
+    for id in chosen {
+        // `off all` leaves alone what never had us
+        if every && !matches!(agents::state(id, &roots, &cli), State::Connected | State::Moved) {
+            continue;
+        }
+        let done = if on { agents::connect(id, &roots, &cli) } else { agents::disconnect(id, &roots) };
+        match done {
+            Ok(()) => say(&format!("{id}\t{}\n", if on { "on" } else { "off" }))?,
+            Err(why) => {
+                code = 1;
+                eprintln!("error: {id}: {why}");
+            }
         }
     }
-    out.push('"');
-    out
+    Ok(code)
 }
 
 #[cfg(test)]

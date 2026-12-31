@@ -3,6 +3,7 @@
 //! Dictagram: hold the key, speak, and the text lands where you were typing.
 mod audio;
 mod canvas;
+mod appicon;
 mod download;
 mod edit;
 mod downloads;
@@ -211,6 +212,8 @@ struct App {
     full: f32,
     /// The Languages page's last reading of the disk.
     listed: std::cell::RefCell<Option<(Instant, page::Listing)>>,
+    /// Which AI agents are here and connected, read when their page is opened.
+    agents: Vec<(u8, dictagram::agents::State)>,
     /// "Other key" is waiting for one.
     capturing_talk: bool,
     capturing_cancel: bool,
@@ -753,7 +756,7 @@ impl App {
 
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
     fn deliver(&mut self, id: u64, target: HWND, text: &str, audio: &str) -> bool {
-        let tidied = dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits);
+        let tidied = dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits, self.cfg.voice_commands);
         let text = tidied.as_str();
         if self.cfg.history && (!text.is_empty() || !audio.is_empty()) {
             history::add(&mut self.history, text, audio, self.cfg.keep_audio as usize);
@@ -1225,7 +1228,7 @@ impl App {
             }
             Hit::Copy => {
                 let heard = jobs::plain(&self.shared.lock().unwrap().words);
-                let text = dictagram::asr::tidy(&heard, self.cfg.no_period, self.cfg.latin_digits);
+                let text = dictagram::asr::tidy(&heard, self.cfg.no_period, self.cfg.latin_digits, self.cfg.voice_commands);
                 if sys::deliver(self.main, &text, false, false) {
                     self.copied = Some(Instant::now());
                 }
@@ -1250,6 +1253,9 @@ impl App {
 
     fn show_page(&mut self) {
         self.entered = Instant::now();
+        if self.tab == Tab::Agents {
+            self.look_agents();
+        }
         unsafe {
             if IsWindowVisible(self.page) == 0 {
                 self.render_page(); // the first frame is ready before the window appears
@@ -1700,7 +1706,7 @@ fn main() {
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, capturing_again: false, last: String::new(), page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
-            onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
+            onboard: None, listed: Default::default(), agents: Vec::new(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();
         mute::heal();

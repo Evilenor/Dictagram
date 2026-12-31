@@ -3,9 +3,13 @@ name: dictagram
 description: Transcribe audio or video and make subtitles (SRT, VTT, TXT, LRC, JSON) on this Windows PC with Dictagram, fully offline. Use it to transcribe a recording, subtitle a video, or turn speech in a file into text.
 ---
 
-# Dictagram command line
+# Dictagram
 
 Speech to text that runs on this PC. Nothing is uploaded.
+
+If you have the `dictagram` MCP tools (`transcribe`, `make_subtitles`, `list_languages`), use them and skip the command line below.
+
+## Command line
 
 Program: `{CLI}`
 In PowerShell put `&` before the quoted path. Quote every file path.

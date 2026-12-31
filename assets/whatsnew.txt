@@ -1,4 +1,4 @@
-0.1.6
-Paste last again|Right Ctrl + ←, or your own keys
-Redo a file|Transcribe it again with new options
-For AI agents|A command line and a skill file
+0.1.7
+AI agents|One click adds Dictagram to Claude, Codex, Cursor and more
+Spoken punctuation|Say “comma”, “new line” or “delete word”
+Better update notices|Sooner, and retried on a weak connection

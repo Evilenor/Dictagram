@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::time::{Duration, SystemTime};
 
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
@@ -39,7 +40,10 @@ pub static STATE: Mutex<State> = Mutex::new(State::Unknown);
 /// Look for new versions without being asked, and fetch them.
 pub static AUTO: AtomicBool = AtomicBool::new(true);
 static BUSY: AtomicBool = AtomicBool::new(false);
-static TOLD: AtomicBool = AtomicBool::new(false);
+/// The version a notice was last given for, and whether it was downloaded by then.
+static TOLD: Mutex<Option<(String, bool)>> = Mutex::new(None);
+/// Looks or downloads that failed in a row.
+static MISSES: AtomicU32 = AtomicU32::new(0);
 
 fn numbers(v: &str) -> Option<[u32; 3]> {
     let mut out = [0; 3];
@@ -187,8 +191,12 @@ fn set(state: State, news: &dyn Fn()) {
     news();
 }
 
-/// Looks for a newer version in the background; `download` also fetches it.
+/// Looks for a newer version in the background because you asked; `download` also fetches it.
 pub fn check(download: bool, news: impl Fn() + Send + 'static) {
+    run(download, false, news)
+}
+
+fn run(download: bool, quiet: bool, news: impl Fn() + Send + 'static) {
     // a test never goes to the network
     #[cfg(feature = "uitest")]
     if true {
@@ -198,16 +206,33 @@ pub fn check(download: bool, news: impl Fn() + Send + 'static) {
         return;
     }
     std::thread::spawn(move || {
-        set(State::Checking, &news);
-        let result = look().and_then(|state| match state {
-            State::Found(r) if download => {
+        let before = STATE.lock().unwrap().clone();
+        if !quiet {
+            set(State::Checking, &news);
+        }
+        let mut missed = false;
+        let state = match look() {
+            Ok(State::Found(r)) if download => {
                 set(State::Downloading(r.clone()), &news);
-                fetch(&r).map(|_| State::Ready(r))
+                match fetch(&r) {
+                    Ok(()) => State::Ready(r),
+                    // unasked: say that it is out anyway, and fetch it on a later round
+                    Err(e) => {
+                        missed = true;
+                        if quiet { State::Found(r) } else { State::Failed(e) }
+                    }
+                }
             }
-            other => Ok(other),
-        });
+            Ok(state) => state,
+            // a round nobody asked for keeps what is already known
+            Err(e) => {
+                missed = true;
+                if quiet { before } else { State::Failed(e) }
+            }
+        };
+        MISSES.store(if missed { MISSES.load(SeqCst) + 1 } else { 0 }, SeqCst);
         // the result is in place before another look may start and overwrite it
-        set(result.unwrap_or_else(State::Failed), &news);
+        set(state, &news);
         BUSY.store(false, SeqCst);
     });
 }
@@ -254,22 +279,45 @@ pub fn waiting() -> Option<(String, bool)> {
     }
 }
 
-/// What to say, once, when a new version is waiting.
+/// What to say, once for each step, when a new version is waiting.
 pub fn announce() -> Option<String> {
-    let State::Ready(r) = &*STATE.lock().unwrap() else { return None };
-    (!TOLD.swap(true, SeqCst)).then(|| format!("Dictagram {} is ready. Click here to see it and update.", r.version))
+    let news = waiting()?;
+    let mut told = TOLD.lock().unwrap();
+    if told.as_ref() == Some(&news) {
+        return None;
+    }
+    *told = Some(news.clone());
+    let (version, ready) = news;
+    Some(if ready {
+        format!("Dictagram {version} is ready. Click here to update.")
+    } else {
+        format!("Dictagram {version} is out. Click here to update.")
+    })
 }
 
-/// While automatic updates are on: a look shortly after start, then four times a day.
+/// How long until the next unasked look: sooner while the last ones failed.
+fn gap(misses: u32) -> Duration {
+    Duration::from_secs(match misses {
+        0 => 3 * 3600,
+        1 => 120,
+        2 => 600,
+        _ => 3600,
+    })
+}
+
+/// While automatic updates are on: a look shortly after start, then every few hours.
 pub fn watch(news: impl Fn() + Clone + Send + 'static) {
     std::thread::spawn(move || {
-        let mut wait = 30;
+        std::thread::sleep(Duration::from_secs(30));
+        let mut last: Option<SystemTime> = None;
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(wait));
-            wait = 6 * 3600;
-            if AUTO.load(SeqCst) && !matches!(*STATE.lock().unwrap(), State::Ready(_)) {
-                check(true, news.clone());
+            // by the wall clock: time a laptop spends asleep does not count toward a thread's sleep
+            let due = last.is_none_or(|t| t.elapsed().map_or(true, |d| d >= gap(MISSES.load(SeqCst))));
+            if due && AUTO.load(SeqCst) && !matches!(*STATE.lock().unwrap(), State::Ready(_)) {
+                last = Some(SystemTime::now());
+                run(true, true, news.clone());
             }
+            std::thread::sleep(Duration::from_secs(60));
         }
     });
 }
@@ -296,6 +344,23 @@ mod tests {
         // no checksum, or an address outside the project: nothing is offered
         assert!(parse(&json.replace(&format!("\"sha256:{good}\""), "null"), "0.1.0").is_err());
         assert!(parse(&json.replace("Evilenor/Dictagram/releases", "someone/else/releases"), "0.1.0").is_err());
+    }
+
+    #[test]
+    fn a_failed_look_is_tried_again_soon() {
+        assert!(gap(1) < gap(2) && gap(2) < gap(3) && gap(3) < gap(0));
+    }
+
+    /// What an installed copy does after a release: find it, fetch it, check it.
+    #[test]
+    #[ignore = "needs the network"]
+    fn our_latest_release_is_found_and_fetched() {
+        let (status, body) = get(LATEST).unwrap();
+        assert_eq!(status, 200);
+        let r = parse(&String::from_utf8_lossy(&body), "0.0.1").unwrap().unwrap();
+        let (status, file) = get(&r.url).unwrap();
+        assert_eq!((status, sha256(&file)), (200, r.sha256.clone()));
+        println!("latest release {} fetched and checked, {} bytes", r.version, file.len());
     }
 
     /// A real GitHub release, redirect and checksum included.

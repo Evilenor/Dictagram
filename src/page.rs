@@ -172,6 +172,8 @@ impl App {
             panel: self.cfg.panel.clone(),
             sounds: self.cfg.sounds,
             no_period: self.cfg.no_period,
+            voice_commands: self.cfg.voice_commands,
+            agents: self.agents.clone(),
             latin_digits: self.cfg.latin_digits,
             keep_ready: self.cfg.keep_ready,
             out_dir: self.cfg.out_dir.clone(),
@@ -283,6 +285,47 @@ impl App {
         self.refresh();
     }
 
+    /// Reads each agent's settings when the page is opened or changed, never while drawing.
+    pub(crate) fn look_agents(&mut self) {
+        use dictagram::agents::{AGENTS, Roots, state};
+        let (roots, cli) = (Roots::here(), cli_path());
+        self.agents = AGENTS.iter().enumerate().map(|(i, (id, _))| (i as u8, state(id, &roots, &cli))).collect();
+    }
+
+    /// One agent's button connects or removes it; "Connect all" only ever connects.
+    fn set_agents(&mut self, which: Option<u8>) {
+        use dictagram::agents::{AGENTS, Roots, State, connect, disconnect};
+        // a test never touches the settings of the agents on this PC
+        #[cfg(feature = "uitest")]
+        if true {
+            return sys::probe("agent.txt", &format!("{which:?}"));
+        }
+        let (roots, cli) = (Roots::here(), cli_path());
+        if !cli.is_file() {
+            self.status = "dictagram-cli.exe is missing. Install Dictagram again.".into();
+            return;
+        }
+        let (mut done, mut failed, mut removed) = (Vec::new(), None, false);
+        for (i, state) in self.agents.clone() {
+            let picked = which.map_or(matches!(state, State::Ready | State::Moved), |w| w == i);
+            if !picked {
+                continue;
+            }
+            let (id, name) = AGENTS[i as usize];
+            removed = which.is_some() && state == State::Connected;
+            match if removed { disconnect(id, &roots) } else { connect(id, &roots, &cli) } {
+                Ok(()) => done.push(name),
+                Err(e) => failed = Some(format!("{name}: {e}")),
+            }
+        }
+        self.status = failed.unwrap_or_else(|| match done.as_slice() {
+            [name] if removed => format!("Removed from {name}."),
+            [name] => format!("Connected. Restart {name} to load Dictagram."),
+            _ => format!("Connected {} agents. Restart them to load Dictagram.", done.len()),
+        });
+        self.look_agents();
+    }
+
     fn toggle(&mut self, item: Item) {
         match item {
             Item::Mixed => self.cfg.mixed = !self.cfg.mixed,
@@ -302,6 +345,7 @@ impl App {
             }
             Item::NoPeriod => self.cfg.no_period = !self.cfg.no_period,
             Item::Digits => self.cfg.latin_digits = !self.cfg.latin_digits,
+            Item::Commands => self.cfg.voice_commands = !self.cfg.voice_commands,
             Item::Autostart => {
                 self.cfg.autostart = !(self.cfg.autostart && !sys::autostart_blocked());
                 sys::set_autostart(self.cfg.autostart);
@@ -372,7 +416,7 @@ impl App {
                     self.menu_from = Some(item);
                 }
             }
-            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard => self.toggle(item),
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Commands | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard => self.toggle(item),
             Item::PickBox(big) => self.cfg.largest_box = big,
             Item::TalkKey(name) => {
                 self.cfg.talk_key = name.into();
@@ -506,7 +550,16 @@ impl App {
             Item::Tab(t) => {
                 (self.tab, self.scroll, self.entered) = (t, 0.0, Instant::now());
                 self.query.clear();
+                if t == Tab::Agents {
+                    self.look_agents();
+                }
                 self.animate();
+            }
+            Item::Agent(i) => self.set_agents(Some(i)),
+            Item::AgentAll => self.set_agents(None),
+            Item::AgentCopy => {
+                let text = dictagram::agents::manual(&cli_path());
+                self.status = if sys::deliver(self.main, &text, false, false) { "Copied the setup.".into() } else { "The clipboard is busy, try again.".into() };
             }
             Item::Onboard(n) => self.first_run(n),
             Item::Pick(i) => {
@@ -778,6 +831,11 @@ impl App {
         sys::capture_talk_key(null_mut());
         self.refresh();
     }
+}
+
+/// The command line the agents start, beside this program.
+fn cli_path() -> std::path::PathBuf {
+    std::env::current_exe().unwrap_or_default().with_file_name("dictagram-cli.exe")
 }
 
 fn open(path: &std::path::Path) {

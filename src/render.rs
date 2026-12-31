@@ -104,7 +104,7 @@ pub fn render(dir: &Path) {
     let mut model = settings::Model {
         onboard: None,
         tab: Tab::Dictation, job: None, queue: Vec::new(), staged: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
-        talk: "rctrl".into(), talk_mode: "tap-hold".into(), capturing_talk: false, panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
+        talk: "rctrl".into(), talk_mode: "tap-hold".into(), capturing_talk: false, panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, voice_commands: true, agents: Vec::new(), keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
             lang("ar", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }, false, true), lang("de", State::Missing, false, false), lang("zh", State::Missing, false, false),
@@ -206,16 +206,24 @@ pub fn render(dir: &Path) {
     model.update = crate::update::State::Ready(crate::update::Release { version: "0.2.0".into(), url: String::new(), sha256: String::new() });
     page("about_ready.png", &model, &mut p, 420.0);
 
+    {
+        use dictagram::agents::{AGENTS, State};
+        (model.tab, model.entered, model.hover) = (Tab::Agents, 2.4, None);
+        model.agents = (0..AGENTS.len() as u8).map(|i| (i, match i { 0 => State::Connected, 1 | 4 | 9 => State::Ready, 8 => State::Moved, _ => State::Missing })).collect();
+        page("agents.png", &model, &mut p, 0.0);
+        let _ = settings::draw(&mut p, &model, 885, 1600, 1.5, 0.0, false).0.save_png(dir.join("agents_tall.png"));
+    }
+
     // what one frame of the settings window costs, at the size and scale of a 125% screen
     let mut times = String::new();
-    for tab in [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::About] {
+    for tab in [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::About, Tab::Agents] {
         (model.tab, model.hover) = (tab, None);
         let start = std::time::Instant::now();
         for i in 0..40 {
             model.entered = i as f32 * 0.04;
             std::hint::black_box(settings::draw(&mut p, &model, 737, 700, 1.25, 0.0, false));
         }
-        times += &format!("{:?}: {:.1} ms\n", ["Dictation", "Files", "Languages", "", "History", "About"][tab as usize], start.elapsed().as_secs_f32() * 1000.0 / 40.0);
+        times += &format!("{:?}: {:.1} ms\n", ["Dictation", "Files", "Languages", "", "History", "About", "Agents"][tab as usize], start.elapsed().as_secs_f32() * 1000.0 / 40.0);
     }
     let _ = std::fs::write(dir.join("timing.txt"), times);
 }

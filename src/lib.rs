@@ -1,4 +1,6 @@
+pub mod agents;
 pub mod asr;
+pub mod json;
 pub mod subs;
 pub mod wav;
 
