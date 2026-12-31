@@ -8,7 +8,7 @@ use dictagram::agents::{self, Roots, State};
 use dictagram::asr::{self, Engine, RATE, join};
 use dictagram::json::quote;
 use dictagram::subs::{STYLES, Style};
-use dictagram::{export, models_dir, transcribe_file, wav};
+use dictagram::{data_dir, draft, export, models_dir, subs, transcribe_file, wav};
 
 mod mcp;
 
@@ -17,7 +17,9 @@ const FORMATS: [&str; 5] = ["srt", "vtt", "txt", "lrc", "json"];
 const HELP: &str = "Dictagram command line: offline transcription and subtitles.
 
   dictagram-cli transcribe <files...>   print what is said
-  dictagram-cli subtitles <files...>    write subtitle files beside each video or audio file
+  dictagram-cli subtitles <files...>    draft subtitles, to be read and corrected first
+  dictagram-cli review <draft> <page>   show another page of a draft
+  dictagram-cli finish <draft>          write the files once every page was read
   dictagram-cli languages               list the installed languages
   dictagram-cli skill                   print the skill file for AI agents
   dictagram-cli mcp                     serve these as tools to an AI agent (MCP, stdio)
@@ -32,6 +34,12 @@ Options
   --format srt,vtt,txt,lrc,json   subtitle files to write (default srt)
   --style standard|short|words    how lines are cut (default standard)
   --out-dir <folder>              write the files there
+  --names \"Sara,Kyiv\"             spellings to hold the draft against
+  --no-review                     subtitles: write the files at once, unread
+  --codes <p..,p..>               finish: the code of every page
+  --fix \"12=the right text\"       finish: replace line 12 (empty text drops it)
+  --fixes <file>                  finish: the same from a UTF-8 file, one per line
+  --keep 3,7                      finish: doubtful lines that are right
   --json                          one JSON object on stdout
 
 Exit code: 0 all done, 1 something failed, 2 wrong usage.
@@ -48,6 +56,8 @@ fn main() {
         Some("languages") => options(rest).and_then(|o| listed(o.json)).and_then(|text| say(&format!("{text}\n")).map(|_| 0)),
         Some("mcp") => Ok(mcp::serve()),
         Some("agents") => connections(rest),
+        Some("review") => review(rest),
+        Some("finish") => finish(rest),
         Some(cmd @ ("transcribe" | "subtitles")) => options(rest).and_then(|o| run(&o, cmd == "subtitles")),
         // the test scripts' way of calling it: files and flags, one tab-separated row each
         Some(a) if a.starts_with("--") || Path::new(a).is_file() => rows(&args).map(|_| 0),
@@ -89,10 +99,13 @@ struct Options {
     style: Style,
     out: Option<PathBuf>,
     json: bool,
+    /// Subtitles wait as a draft until they have been read.
+    review: bool,
+    names: Vec<String>,
 }
 
 fn options(args: &[String]) -> Result<Options, Fail> {
-    let mut o = Options { files: Vec::new(), forced: None, only: Vec::new(), formats: "srt".into(), style: Style::Standard, out: None, json: false };
+    let mut o = Options { files: Vec::new(), forced: None, only: Vec::new(), formats: "srt".into(), style: Style::Standard, out: None, json: false, review: true, names: Vec::new() };
     let mut args = args.iter().peekable();
     while let Some(a) = args.next() {
         let mut value = || args.next().cloned().ok_or_else(|| Fail::Usage(format!("{a} needs a value")));
@@ -120,6 +133,8 @@ fn options(args: &[String]) -> Result<Options, Fail> {
             }
             "--out-dir" => o.out = Some(value()?.into()),
             "--json" => o.json = true,
+            "--no-review" => o.review = false,
+            "--names" => o.names.extend(value()?.split(',').map(String::from)),
             flag if flag.starts_with('-') => return Err(Fail::Usage(format!("unknown option {flag}"))),
             _ => o.files.push(a.into()),
         }
@@ -196,6 +211,19 @@ struct Done {
     language: String,
     text: String,
     written: Vec<PathBuf>,
+    /// The first page of the draft, when the files wait to be read.
+    draft: Option<String>,
+}
+
+fn drafts() -> PathBuf {
+    data_dir().join("drafts")
+}
+
+/// The person's own words are spellings every draft is held against.
+fn known(names: &[String]) -> Vec<String> {
+    let words = app_file("words.txt");
+    let lines = words.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    lines.map(|l| l.split_once('=').map_or(l, |(_, written)| written).to_string()).chain(names.iter().cloned()).collect()
 }
 
 fn one(e: &mut Engine, o: &Options, file: &Path, subtitles: bool, step: &mut dyn FnMut(f32) -> bool) -> Result<Done, String> {
@@ -203,6 +231,7 @@ fn one(e: &mut Engine, o: &Options, file: &Path, subtitles: bool, step: &mut dyn
         return Err("there is no such file".into());
     }
     let (language, words) = transcribe_file(e, file, o.forced.as_deref(), &mut |part, _| step(part))?;
+    let mut pending = None;
     let written = if subtitles {
         let target = match &o.out {
             Some(dir) => {
@@ -211,11 +240,17 @@ fn one(e: &mut Engine, o: &Options, file: &Path, subtitles: bool, step: &mut dyn
             }
             None => file.to_path_buf(),
         };
-        export(&target, &words, o.style, &o.formats)?
+        if o.review {
+            let made = draft::create(&drafts(), &target, &o.formats, subs::cues(&words, o.style), known(&o.names))?;
+            pending = Some(made.page(1)?);
+            Vec::new()
+        } else {
+            export(&target, &words, o.style, &o.formats)?
+        }
     } else {
         Vec::new()
     };
-    Ok(Done { language, text: join(&words), written })
+    Ok(Done { language, text: join(&words), written, draft: pending })
 }
 
 fn run(o: &Options, subtitles: bool) -> Result<i32, Fail> {
@@ -229,6 +264,10 @@ fn run(o: &Options, subtitles: bool) -> Result<i32, Fail> {
         let result = catch_unwind(AssertUnwindSafe(|| one(&mut e, o, file, subtitles, &mut |_| true))).unwrap_or_else(|_| Err("the recognizer stopped unexpectedly".into()));
         let name = quote(&file.display().to_string());
         match result {
+            Ok(Done { draft: Some(page), language, .. }) if o.json => {
+                json.push(format!("{{\"file\":{name},\"ok\":true,\"language\":{},\"written\":[],\"draft\":{}}}", quote(&language), quote(&page)));
+            }
+            Ok(Done { draft: Some(page), .. }) => say(&format!("{}\n{page}Nothing is written yet: see `dictagram-cli help`, finish.\n", file.display()))?,
             Ok(done) if o.json => {
                 let written: Vec<String> = done.written.iter().map(|p| quote(&p.display().to_string())).collect();
                 json.push(format!("{{\"file\":{name},\"ok\":true,\"language\":{},\"text\":{},\"written\":[{}]}}", quote(&done.language), quote(&done.text), written.join(",")));
@@ -252,6 +291,63 @@ fn run(o: &Options, subtitles: bool) -> Result<i32, Fail> {
         say(&format!("{{\"files\":[{}]}}\n", json.join(",")))?;
     }
     Ok(code)
+}
+
+fn review(args: &[String]) -> Result<i32, Fail> {
+    let [id, page] = args else { return Err(Fail::Usage("usage: review <draft> <page>".into())) };
+    let page = page.parse().map_err(|_| Fail::Usage(format!("'{page}' is not a page number")))?;
+    say(&draft::load(&drafts(), id)?.page(page)?)?;
+    Ok(0)
+}
+
+/// `12=text`: the line and what it should say.
+fn fix(entry: &str) -> Result<(usize, String), Fail> {
+    let (line, text) = entry.split_once('=').ok_or_else(|| Fail::Usage(format!("'{entry}' is not <line>=<text>")))?;
+    let line = line.trim().parse().map_err(|_| Fail::Usage(format!("'{line}' is not a line number")))?;
+    Ok((line, text.to_string()))
+}
+
+fn finish(args: &[String]) -> Result<i32, Fail> {
+    let (mut id, mut codes, mut fixes, mut keep) = (None, Vec::new(), Vec::new(), Vec::new());
+    let mut args = args.iter().peekable();
+    while let Some(a) = args.next() {
+        let mut value = || args.next().cloned().ok_or_else(|| Fail::Usage(format!("{a} needs a value")));
+        match a.as_str() {
+            // PowerShell splits an unquoted list: take the rest of it too
+            "--codes" => {
+                codes.extend(value()?.split([',', ' ']).map(String::from));
+                while let Some(more) = args.next_if(|n| n.len() == 7 && n.starts_with('p')) {
+                    codes.push(more.clone());
+                }
+            }
+            "--keep" => {
+                let mut list = vec![value()?];
+                while let Some(more) = args.next_if(|n| n.parse::<usize>().is_ok()) {
+                    list.push(more.clone());
+                }
+                for n in list.iter().flat_map(|l| l.split([',', ' '])).filter(|n| !n.is_empty()) {
+                    keep.push(n.parse().map_err(|_| Fail::Usage(format!("'{n}' is not a line number")))?);
+                }
+            }
+            "--fix" => fixes.push(fix(&value()?)?),
+            "--fixes" => {
+                let path = value()?;
+                let text = std::fs::read_to_string(&path).map_err(|e| Fail::Run(format!("{path}: {e}")))?;
+                for entry in text.trim_start_matches('\u{feff}').lines().filter(|l| !l.trim().is_empty()) {
+                    fixes.push(fix(entry)?);
+                }
+            }
+            other if id.is_none() && !other.starts_with('-') => id = Some(other.to_string()),
+            other => return Err(Fail::Usage(format!("unknown option {other}"))),
+        }
+    }
+    let id = id.ok_or_else(|| Fail::Usage("usage: finish <draft> --codes <codes> [--fix 12=text] [--keep 3,7]".into()))?;
+    let done = draft::load(&drafts(), &id)?.finish(&drafts(), &codes, &fixes, &keep)?;
+    for f in &done.files {
+        say(&format!("{}\n", f.display()))?;
+    }
+    say(&format!("{} lines corrected\n", done.changed))?;
+    Ok(0)
 }
 
 fn listed(json: bool) -> Result<String, Fail> {

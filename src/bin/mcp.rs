@@ -7,17 +7,20 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 use dictagram::json::{self, Node, quote};
+use dictagram::draft;
 use dictagram::subs::{STYLES, Style};
 
-use super::{FORMATS, Fail, Options, engine, listed, one};
+use super::{FORMATS, Fail, Options, drafts, engine, listed, one};
 
 const MODERN: &str = "2026-07-28";
 const OLDER: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const ABOUT: &str = "Speech to text that runs on this Windows PC; audio never leaves it. Pass absolute file paths. Pass `language` when you know what is spoken. Text and subtitles are in the spoken language: nothing is translated.";
+const ABOUT: &str = "Speech to text that runs on this Windows PC; audio never leaves it. Pass absolute file paths. Pass `language` when you know what is spoken. Text and subtitles are in the spoken language: nothing is translated. Subtitles come as a draft: read every page, correct misheard words and names, then call finish_subtitles. No file exists before that, so never tell the person it does.";
 
 const TOOLS: &str = r#"[
 {"name":"transcribe","title":"Transcribe audio or video","description":"Turn the speech in audio or video files on this PC into text.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Absolute paths of the files"},"language":{"type":"string","description":"The one language spoken, e.g. fa, en, tr. Leave out to detect it."},"languages":{"type":"array","items":{"type":"string"},"description":"When the speech mixes languages: the codes to choose between"}},"required":["files"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}},
-{"name":"make_subtitles","title":"Make subtitle files","description":"Write subtitle or transcript files beside each audio or video file and return their paths. Existing files are never overwritten.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Absolute paths of the files"},"formats":{"type":"array","items":{"type":"string","enum":["srt","vtt","txt","lrc","json"]},"description":"Default: srt"},"style":{"type":"string","enum":["standard","short","words"],"description":"standard: one line per subtitle; short: shorter lines; words: one word each"},"out_dir":{"type":"string","description":"Absolute folder for the new files; default: beside each file"},"language":{"type":"string","description":"The one language spoken, e.g. fa, en, tr. Leave out to detect it."},"languages":{"type":"array","items":{"type":"string"},"description":"When the speech mixes languages: the codes to choose between"}},"required":["files"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}},
+{"name":"make_subtitles","title":"Draft subtitles","description":"Step 1 of 2. Transcribes each audio or video file into a draft and returns page 1 of its numbered lines. No file is written yet: read every page (read_draft), then call finish_subtitles.","inputSchema":{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Absolute paths of the files"},"formats":{"type":"array","items":{"type":"string","enum":["srt","vtt","txt","lrc","json"]},"description":"Default: srt"},"style":{"type":"string","enum":["standard","short","words"],"description":"standard: one line per subtitle; short: shorter lines; words: one word each"},"out_dir":{"type":"string","description":"Absolute folder for the new files; default: beside each file"},"names":{"type":"array","items":{"type":"string"},"description":"Names and terms you expect, spelled right: near misses are pointed out"},"language":{"type":"string","description":"The one language spoken, e.g. fa, en, tr. Leave out to detect it."},"languages":{"type":"array","items":{"type":"string"},"description":"When the speech mixes languages: the codes to choose between"}},"required":["files"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}},
+{"name":"read_draft","title":"Read a page of a subtitle draft","description":"Returns one page of a draft: its lines, the doubtful ones and the page's code.","inputSchema":{"type":"object","properties":{"draft":{"type":"string"},"page":{"type":"integer","minimum":1}},"required":["draft","page"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}},
+{"name":"finish_subtitles","title":"Correct a draft and write the files","description":"Step 2 of 2. Writes the subtitle files once you have read every page. Existing files are never overwritten.","inputSchema":{"type":"object","properties":{"draft":{"type":"string"},"codes":{"type":"array","items":{"type":"string"},"description":"The code at the end of every page"},"fixes":{"type":"array","items":{"type":"object","properties":{"line":{"type":"integer","minimum":1},"text":{"type":"string","description":"The whole corrected line; empty drops it"}},"required":["line","text"],"additionalProperties":false},"description":"Every line that has a mistake"},"keep":{"type":"array","items":{"type":"integer"},"description":"Doubtful lines you checked and that are right"}},"required":["draft","codes"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}},
 {"name":"list_languages","title":"List installed languages","description":"The speech models installed on this PC. Only these languages can be transcribed.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}
 ]"#;
 
@@ -117,6 +120,8 @@ fn handle(line: &str, lines: &Receiver<String>, waiting: &mut VecDeque<String>) 
             let answer = match name {
                 "transcribe" => call.files(arguments, false),
                 "make_subtitles" => call.files(arguments, true),
+                "read_draft" => read_draft(arguments, line).map(|text| (text, true)),
+                "finish_subtitles" => finish(arguments, line).map(|text| (text, true)),
                 "list_languages" => listed(true).map(|text| (text, true)),
                 _ => return Some(refuse(id, -32602, &format!("unknown tool: {name}"), "")),
             };
@@ -189,6 +194,10 @@ impl Call<'_> {
             match result {
                 Ok(done) => {
                     worked = true;
+                    if let Some(page) = &done.draft {
+                        rows.push(format!("{{\"file\":{name},\"ok\":true,\"language\":{},\"draft\":{}}}", quote(&done.language), quote(page)));
+                        continue;
+                    }
                     let body = if subtitles {
                         let written: Vec<String> = done.written.iter().map(|p| quote(&p.display().to_string())).collect();
                         format!("\"written\":[{}]", written.join(","))
@@ -203,8 +212,41 @@ impl Call<'_> {
                 }
             }
         }
+        // one draft reads better as plain lines than as a JSON string
+        if subtitles && o.files.len() == 1 && worked {
+            let page = json::parse(&rows[0]).ok().and_then(|r| r.get("draft").and_then(Node::text).map(String::from));
+            if let Some(page) = page {
+                return Ok((page, true));
+            }
+        }
         Ok((format!("{{\"files\":[{}]}}", rows.join(",")), worked))
     }
+}
+
+fn text_of(arguments: Option<&Node>, key: &str) -> Result<String, Fail> {
+    arguments.and_then(|a| a.get(key)).and_then(Node::text).map(String::from).ok_or_else(|| Fail::Usage(format!("`{key}` is missing")))
+}
+
+/// The number as it was written in `line`, bare or in quotes.
+fn number(node: Option<&Node>, line: &str) -> Option<usize> {
+    let node = node?;
+    node.text().or_else(|| line.get(node.start..node.end))?.trim().parse().ok()
+}
+
+fn read_draft(arguments: Option<&Node>, line: &str) -> Result<String, Fail> {
+    let page = number(arguments.and_then(|a| a.get("page")), line).ok_or_else(|| Fail::Usage("`page` is missing".into()))?;
+    Ok(draft::load(&drafts(), &text_of(arguments, "draft")?)?.page(page)?)
+}
+
+fn finish(arguments: Option<&Node>, line: &str) -> Result<String, Fail> {
+    let items = |key: &str| arguments.and_then(|a| a.get(key)).map(Node::items).unwrap_or_default();
+    let number = |node: Option<&Node>| number(node, line).ok_or_else(|| Fail::Usage("a line number is missing".into()));
+    let codes: Vec<String> = items("codes").iter().filter_map(Node::text).map(String::from).collect();
+    let fixes = items("fixes").iter().map(|f| Ok((number(f.get("line"))?, f.get("text").and_then(Node::text).ok_or_else(|| Fail::Usage("a fix has no `text`".into()))?.to_string()))).collect::<Result<Vec<_>, Fail>>()?;
+    let keep = items("keep").iter().map(|n| number(Some(n))).collect::<Result<Vec<_>, _>>()?;
+    let done = draft::load(&drafts(), &text_of(arguments, "draft")?)?.finish(&drafts(), &codes, &fixes, &keep)?;
+    let written: Vec<String> = done.files.iter().map(|p| quote(&p.display().to_string())).collect();
+    Ok(format!("{{\"written\":[{}],\"lines_corrected\":{}}}", written.join(","), done.changed))
 }
 
 /// Only files on this PC: a network path would make Windows sign in to whoever it names.
@@ -250,7 +292,7 @@ fn options(arguments: Option<&Node>, subtitles: bool) -> Result<Options, Fail> {
     if forced.is_none() && only.len() == 1 {
         forced = only.pop();
     }
-    Ok(Options { files, forced, only, formats: formats.join(","), style, out, json: false })
+    Ok(Options { files, forced, only, formats: formats.join(","), style, out, json: false, review: true, names: list("names") })
 }
 
 #[cfg(test)]
@@ -278,7 +320,7 @@ mod tests {
         let found = result(&format!(r#"{{"jsonrpc":"2.0","id":"d","method":"server/discover","params":{{{meta}}}}}"#));
         assert_eq!(found.get("supportedVersions").unwrap().items()[0].text(), Some("2026-07-28"));
         let list = result(&format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{{meta}}}}}"#));
-        assert_eq!((list.get("tools").unwrap().items().len(), list.get("resultType").and_then(Node::text)), (3, Some("complete")));
+        assert_eq!((list.get("tools").unwrap().items().len(), list.get("resultType").and_then(Node::text)), (5, Some("complete")));
         assert!(ask(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         assert!(ask(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#).unwrap().contains("-32601"));
         assert!(ask("{").unwrap().contains("-32700"));

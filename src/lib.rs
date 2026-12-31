@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod asr;
+pub mod draft;
 pub mod json;
 pub mod lexicon;
 pub mod subs;
@@ -111,6 +112,11 @@ pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style, formats:
     if cues.is_empty() {
         return Err("No speech was found in this file".into());
     }
+    write_new(path, &cues, formats, Some(&asr::join(words)))
+}
+
+/// The files of these lines, named after `path`. `plain` is the text for a .txt, else the lines'.
+pub fn write_new(path: &Path, cues: &[subs::Cue], formats: &str, plain: Option<&str>) -> Result<Vec<PathBuf>, String> {
     let mut files: Vec<_> = ["srt", "vtt", "txt", "lrc", "json"].into_iter().filter(|k| formats.split(',').any(|x| x == *k)).collect();
     if files.is_empty() {
         files.push("srt");
@@ -124,7 +130,7 @@ pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style, formats:
             out = path.with_extension(if n == 1 { format!("dictagram.{ext}") } else { format!("dictagram{n}.{ext}") });
             n += 1;
         }
-        let text = if ext == "txt" { asr::join(words) } else { dressed(ext, &cues) };
+        let text = match plain { Some(t) if ext == "txt" => t.to_string(), _ => dressed(ext, cues) };
         std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
         written.push(out);
     }

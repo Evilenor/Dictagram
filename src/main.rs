@@ -1718,6 +1718,7 @@ fn main() {
             dictagram::agents::skill_beside(home);
         }
         sys::heal_autostart();
+        dictagram::agents::refresh_skills(&dictagram::agents::Roots::here());
         let instance = GetModuleHandleW(null());
         let icon = LoadIconW(instance, 1 as *const u16);
         for (name, proc) in [(&class, main_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (&page_class, page::page_proc), (&popup_class, popup_proc)] {

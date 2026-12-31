@@ -459,6 +459,21 @@ pub fn disconnect(id: &str, r: &Roots) -> Result<(), String> {
     Ok(())
 }
 
+/// After an update the agents that have us get the new skill, for the program their settings name.
+pub fn refresh_skills(r: &Roots) {
+    for (id, _) in AGENTS {
+        let Some(s) = spot(id, r) else { continue };
+        let Some(file) = s.skills.as_ref().map(|d| d.join(NAME).join("SKILL.md")) else { continue };
+        let Some(cli) = read(&s.config).ok().flatten().and_then(|t| command_in(&s.store, &t)) else { continue };
+        let Ok(old) = std::fs::read_to_string(&file) else { continue };
+        let new = SKILL.replace("{CLI}", &cli);
+        // only the file we wrote, and only for a program that is there
+        if (old.starts_with("---\nname: dictagram") || old.starts_with("---\r\nname: dictagram")) && old != new && Path::new(&cli).is_file() {
+            let _ = std::fs::write(file, new);
+        }
+    }
+}
+
 /// A portable copy keeps its skill file beside itself, with the way to it as it is today.
 pub fn skill_beside(home: &Path) {
     let text = SKILL.replace("{CLI}", &home.join("dictagram-cli.exe").to_string_lossy());
