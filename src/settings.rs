@@ -994,6 +994,19 @@ impl Page<'_> {
         let here: Vec<(u8, Link)> = m.agents.iter().copied().filter(|a| a.1 != Link::Missing).collect();
         self.wiring(&here);
 
+        if here.is_empty() {
+            const MAIN: [(u8, &str); 5] = [(0, "Anthropic's chat app"), (1, "Anthropic's agent in the terminal"), (2, "OpenAI's coding agent"), (3, "An editor built around AI"), (4, "A code editor with an agent mode")];
+            for (i, about) in MAIN {
+                let (id, name) = AGENTS[i as usize];
+                let y = self.y;
+                self.card([x, y, w, 62.0 * s], 14.0);
+                self.agent_mark(id, name, x + 14.0 * s, y + 13.0 * s, 36.0, 1.0);
+                self.text(name, x + 62.0 * s, y + 10.0 * s, w - 76.0 * s, 14.0, WHITE, true, None);
+                self.text(about, x + 62.0 * s, y + 33.0 * s, w - 76.0 * s, 12.0, GREY, false, None);
+                self.y += 72.0 * s;
+            }
+        }
+
         // compact enough that five agents and the last tile are all in view without scrolling
         let (gap, th, y0) = (10.0 * s, 68.0 * s, self.y);
         let tw = (w - gap) / 2.0;
@@ -1047,23 +1060,6 @@ impl Page<'_> {
         self.text("Copy the MCP setup", tx + 62.0 * s, ty + 36.0 * s, ow - 72.0 * s, 12.0, GREY, false, None);
         self.hits.push(([tx, ty, ow, th], Item::AgentCopy));
         self.y = ty + th + 18.0 * s;
-
-        let absent: Vec<&str> = m.agents.iter().filter(|a| a.1 == Link::Missing).map(|a| AGENTS[a.0 as usize].1).collect();
-        if !absent.is_empty() {
-            self.title("Also works with");
-            self.heading();
-            let (mut cx, mut cy) = (x, self.y);
-            for name in absent {
-                let cw = (name.len() as f32 * 7.0 + 24.0) * s;
-                if cx + cw > x + w {
-                    (cx, cy) = (x, cy + 34.0 * s);
-                }
-                crate::overlay::slab(&mut self.pix, [cx, cy, cw, 28.0 * s], 14.0 * s, [20, 20, 24], false, s);
-                self.text(name, cx, cy + 5.0 * s, cw, 12.0, GREY, false, Some(Align::Center));
-                cx += cw + 8.0 * s;
-            }
-            self.y = cy + 44.0 * s;
-        }
     }
 
     /// The piece on top: how many are connected, and each one's line into Dictagram. A line is
@@ -1072,7 +1068,11 @@ impl Page<'_> {
         use dictagram::agents::{AGENTS, State as Link};
         thread_local!(static HUB: std::cell::RefCell<Option<Pixmap>> = Default::default());
         let (s, x, w, y, entered) = (self.s, self.x, self.w, self.y, self.entered);
-        let shown = &here[..here.len().min(7)];
+        // the connected ones first; past eight, the rest are counted
+        let mut shown = here.to_vec();
+        shown.sort_by_key(|a| a.1 != Link::Connected);
+        shown.truncate(if here.len() > 8 { 7 } else { 8 });
+        let more = here.len() - shown.len();
         let on = here.iter().filter(|a| a.1 == Link::Connected).count();
         let all = !here.is_empty() && on == here.len();
         let tall = if shown.is_empty() { 84.0 * s } else { 196.0 * s };
@@ -1085,7 +1085,8 @@ impl Page<'_> {
             _ => format!("{on} of {} agents connected", here.len()),
         };
         self.text(&head, x + 20.0 * s, y + 16.0 * s, w - 164.0 * s, 18.0, WHITE, true, None);
-        self.text("Audio and video into text, all on this PC", x + 20.0 * s, y + 44.0 * s, w - 164.0 * s, 12.0, GREY, false, None);
+        let under = if here.is_empty() { "Install one of these, then connect it here" } else { "Audio and video into text, all on this PC" };
+        self.text(under, x + 20.0 * s, y + 44.0 * s, w - 164.0 * s, 12.0, GREY, false, None);
         if !here.is_empty() && !all {
             self.action([x + w - 132.0 * s, y + 22.0 * s, 114.0 * s, 32.0 * s], "Connect all", true, Item::AgentAll);
         }
@@ -1095,8 +1096,14 @@ impl Page<'_> {
         }
 
         let (hx, hy) = (x + w / 2.0, y + 166.0 * s);
-        let step = (68.0 * s).min((w - 64.0 * s) / shown.len() as f32);
-        let first = hx - step * (shown.len() as f32 - 1.0) / 2.0;
+        let slots = shown.len() + (more > 0) as usize;
+        let step = (68.0 * s).min((w - 64.0 * s) / slots as f32);
+        let first = hx - step * (slots as f32 - 1.0) / 2.0;
+        if more > 0 {
+            let cx = first + shown.len() as f32 * step;
+            disc(&mut self.pix, cx, y + 92.0 * s, 17.0 * s, [255, 255, 255, 24]);
+            self.text(&format!("+{more}"), cx - 20.0 * s, y + 84.0 * s, 40.0 * s, 12.0, WHITE, true, Some(Align::Center));
+        }
         for (n, &(i, state)) in shown.iter().enumerate() {
             let cx = first + n as f32 * step;
             let live = state == Link::Connected;
@@ -1181,8 +1188,9 @@ impl Page<'_> {
         let side = (size * s).round();
         let fade = |alpha: f32| (alpha * opacity) as u8;
         // Claude Code lives in a terminal: Claude's own icon, marked with a prompt
-        let from = if id == "claude-code" { "claude" } else { id };
-        if let Some(icon) = crate::appicon::of(from, side as u32) {
+        let borrowed = (id == "claude-code").then(|| crate::appicon::of("claude", side as u32)).flatten();
+        let prompt = borrowed.is_some();
+        if let Some(icon) = borrowed.or_else(|| crate::appicon::of(id, side as u32)) {
             let paint = tiny_skia::PixmapPaint { opacity, ..Default::default() };
             self.pix.draw_pixmap(x.round() as i32, y.round() as i32, icon.as_ref().as_ref(), &paint, tiny_skia::Transform::identity(), None);
         } else {
@@ -1191,7 +1199,7 @@ impl Page<'_> {
             let letters: String = name.split(' ').filter_map(|w| w.chars().next()).take(2).collect();
             self.text(&letters, x, y + side / 2.0 - size * 0.25 * s, side, size * 0.38, [255, 255, 255, fade(255.0)], true, Some(Align::Center));
         }
-        if id == "claude-code" {
+        if prompt {
             let (bx, by, r) = (x + side - 5.0 * s, y + side - 5.0 * s, side * 0.22);
             disc(&mut self.pix, bx, by, r + 1.5 * s, [12, 12, 15, fade(255.0)]);
             disc(&mut self.pix, bx, by, r, [52, 56, 72, fade(255.0)]);

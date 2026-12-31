@@ -14,9 +14,75 @@ use crate::sys::wide;
 
 thread_local!(static SEEN: RefCell<HashMap<(String, u32), Option<Rc<Pixmap>>>> = RefCell::default());
 
-/// The agent's icon at `side` pixels, if its program is on this PC.
+/// The agent's icon at `side` pixels, from what is installed on this PC: the program's own, its
+/// Store package's or its editor extension's.
 pub fn of(id: &str, side: u32) -> Option<Rc<Pixmap>> {
-    SEEN.with_borrow_mut(|seen| seen.entry((id.to_string(), side)).or_insert_with(|| program(id).and_then(|p| read(&p, side)).map(Rc::new)).clone())
+    SEEN.with_borrow_mut(|seen| {
+        let found = seen.entry((id.to_string(), side));
+        found.or_insert_with(|| program(id).and_then(|p| read(&p, side)).or_else(|| picture(&art(id)?, side)).map(Rc::new)).clone()
+    })
+}
+
+/// A picture of the agent, for the ones whose program carries none.
+fn art(id: &str) -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    let packaged = |start: &str, file: &str| store(start).map(|d| d.join(file)).filter(|p| p.is_file());
+    let extended = |start: &str| declared(&dictagram::agents::extension(&home, start)?);
+    match id {
+        "codex" => packaged("OpenAI.Codex_", "assets/icon.png").or_else(|| extended("openai.chatgpt-")),
+        "hermes" => packaged("NousResearch.HermesBundled_", "assets/Square44x44Logo.scale-200.png"),
+        "claude-code" => extended("anthropic.claude-code-"),
+        "cline" => extended("saoudrizwan.claude-dev-"),
+        "kilo" => extended("kilocode.kilo-code-"),
+        "gemini" => extended("google.geminicodeassist-"),
+        _ => None,
+    }
+}
+
+/// The icon an extension says is its own.
+fn declared(dir: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let root = dictagram::json::parse(text.trim_start_matches('\u{feff}')).ok()?;
+    let file = dir.join(root.get("icon")?.text()?);
+    file.is_file().then_some(file)
+}
+
+fn scaled(art: &Pixmap, w: u32, h: u32) -> Option<Pixmap> {
+    let mut out = Pixmap::new(w, h)?;
+    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+    let to = tiny_skia::Transform::from_scale(w as f32 / art.width() as f32, h as f32 / art.height() as f32);
+    out.draw_pixmap(0, 0, art.as_ref(), &paint, to, None);
+    Some(out)
+}
+
+fn picture(path: &Path, side: u32) -> Option<Pixmap> {
+    if path.metadata().ok()?.len() > 4 << 20 {
+        return None;
+    }
+    let mut art = Pixmap::decode_png(&std::fs::read(path).ok()?).ok()?;
+    // halved first: one long step down would skip pixels
+    while art.width() >= side * 2 && art.height() >= side * 2 {
+        art = scaled(&art, art.width() / 2, art.height() / 2)?;
+    }
+    let art = scaled(&art, side, side)?;
+    // black line art would vanish on the dark page: it gets a light tile of its own
+    let (mut light, mut solid) = (0u64, 0u64);
+    for p in art.pixels().iter().filter(|p| p.alpha() > 128) {
+        let c = p.demultiply();
+        light += (c.red() as u64 + c.green() as u64 + c.blue() as u64) / 3;
+        solid += 1;
+    }
+    if solid == 0 || solid * 10 >= (side * side) as u64 * 7 || light / solid > 70 {
+        return Some(art);
+    }
+    let mut tile = Pixmap::new(side, side)?;
+    let s = side as f32;
+    crate::canvas::fill(&mut tile, [0.0, 0.0, s, s], s * 0.24, [236, 237, 242, 255]);
+    let inner = (s * 0.72) as u32;
+    let small = scaled(&art, inner, inner)?;
+    let at = ((side - inner) / 2) as i32;
+    tile.draw_pixmap(at, at, small.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
+    Some(tile)
 }
 
 fn program(id: &str) -> Option<PathBuf> {
@@ -30,6 +96,8 @@ fn program(id: &str) -> Option<PathBuf> {
         "windsurf" => &[(&local, "Programs/Windsurf/Windsurf.exe")],
         "opencode" => &[(&local, "Programs/@opencode-aidesktop/opencode-desktop.exe")],
         "zed" => &[(&local, "Programs/Zed/Zed.exe"), (&files, "Zed/Zed.exe")],
+        // the command line carries no icon of its own; the desktop app of the same maker does
+        "grok" => &[(&local, "Programs/Grok Bot/Grok Bot.exe")],
         "lmstudio" => &[(&local, "Programs/LM Studio/LM Studio.exe"), (&files, "LM Studio/LM Studio.exe")],
         _ => &[],
     };

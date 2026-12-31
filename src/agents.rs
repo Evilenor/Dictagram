@@ -36,6 +36,8 @@ pub struct Roots {
     pub roaming: PathBuf,
     pub local: PathBuf,
     pub hermes: Option<PathBuf>,
+    /// Program Files.
+    pub files: PathBuf,
     /// The folders commands are looked up in.
     pub path: Vec<PathBuf>,
 }
@@ -48,12 +50,14 @@ impl Roots {
             roaming: dir("APPDATA"),
             local: dir("LOCALAPPDATA"),
             hermes: std::env::var_os("HERMES_HOME").map(PathBuf::from),
+            files: dir("ProgramFiles"),
             path: std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default(),
         }
     }
 
     fn command(&self, name: &str) -> bool {
-        self.path.iter().any(|d| ["exe", "cmd", "bat", "ps1"].iter().any(|x| d.join(format!("{name}.{x}")).is_file()))
+        // the editor's stand-in for Copilot is not Copilot CLI being installed
+        self.path.iter().filter(|d| !d.to_string_lossy().contains("copilot-shim")).any(|d| ["exe", "cmd", "bat", "ps1"].iter().any(|x| d.join(format!("{name}.{x}")).is_file()))
     }
 }
 
@@ -97,7 +101,19 @@ fn first(paths: &[PathBuf]) -> PathBuf {
     paths.iter().find(|p| p.exists()).unwrap_or(&paths[0]).clone()
 }
 
+/// The newest installed copy of an editor extension.
+pub fn extension(home: &Path, prefix: &str) -> Option<PathBuf> {
+    [".vscode", ".vscode-insiders", ".cursor", ".windsurf", ".antigravity"].iter().find_map(|editor| {
+        let all = std::fs::read_dir(home.join(editor).join("extensions")).ok()?.flatten();
+        all.filter(|e| e.file_name().to_string_lossy().starts_with(prefix)).map(|e| e.path()).max()
+    })
+}
+
+/// Where an agent keeps its list. `found` means the program itself is here: settings that an
+/// uninstalled program left behind do not count.
 fn spot(id: &str, r: &Roots) -> Option<Spot> {
+    let has = |prefix: &str| extension(&r.home, prefix).is_some();
+    let app = |exe: &str| [r.local.join("Programs"), r.files.clone()].iter().any(|d| d.join(exe).is_file());
     let home = |p: &str| p.split('/').fold(r.home.clone(), |d, s| d.join(s));
     let roaming = |p: &str| p.split('/').fold(r.roaming.clone(), |d, s| d.join(s));
     let local = |p: &str| p.split('/').fold(r.local.clone(), |d, s| d.join(s));
@@ -108,15 +124,15 @@ fn spot(id: &str, r: &Roots) -> Option<Spot> {
             // the Store build keeps its own copy of AppData, which wins when it is there
             let packaged = local("Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/claude_desktop_config.json");
             let config = if packaged.is_file() { packaged } else { roaming("Claude/claude_desktop_config.json") };
-            spot(roaming("Claude").is_dir() || local("Packages/Claude_pzs8sxrjxfjjc").is_dir(), config, json("mcpServers", Shape::Plain), None)
+            spot(r.local.join("AnthropicClaude/claude.exe").is_file() || local("Packages/Claude_pzs8sxrjxfjjc").is_dir(), config, json("mcpServers", Shape::Plain), None)
         }
-        "claude-code" => spot(r.command("claude") || home(".claude").is_dir(), home(".claude.json"), json("mcpServers", Shape::Stdio), Some(home(".claude/skills"))),
-        "codex" => spot(r.command("codex") || home(".codex").is_dir(), home(".codex/config.toml"), Store::Toml(true), Some(home(".codex/skills"))),
-        "cursor" => spot(r.command("cursor") || home(".cursor").is_dir(), home(".cursor/mcp.json"), json("mcpServers", Shape::Plain), Some(home(".cursor/skills"))),
-        "vscode" => spot(r.command("code") || roaming("Code/User").is_dir(), roaming("Code/User/mcp.json"), json("servers", Shape::Stdio), Some(home(".copilot/skills"))),
-        "gemini" => spot(r.command("gemini") || home(".gemini/settings.json").is_file(), home(".gemini/settings.json"), json("mcpServers", Shape::Plain), Some(home(".gemini/skills"))),
-        "antigravity" => spot(local("Programs/antigravity").is_dir() || home(".gemini/antigravity").is_dir(), home(".gemini/config/mcp_config.json"), json("mcpServers", Shape::Plain), Some(home(".gemini/antigravity/skills"))),
-        "windsurf" => spot(home(".codeium/windsurf").is_dir(), home(".codeium/windsurf/mcp_config.json"), json("mcpServers", Shape::Plain), Some(home(".codeium/windsurf/skills"))),
+        "claude-code" => spot(r.command("claude") || home(".local/bin/claude.exe").is_file() || has("anthropic.claude-code-"), home(".claude.json"), json("mcpServers", Shape::Stdio), Some(home(".claude/skills"))),
+        "codex" => spot(r.command("codex") || local("Packages/OpenAI.Codex_2p2nqsd0c76g0").is_dir() || has("openai.chatgpt-"), home(".codex/config.toml"), Store::Toml(true), Some(home(".codex/skills"))),
+        "cursor" => spot(r.command("cursor") || app("cursor/Cursor.exe"), home(".cursor/mcp.json"), json("mcpServers", Shape::Plain), Some(home(".cursor/skills"))),
+        "vscode" => spot(r.command("code") || app("Microsoft VS Code/Code.exe"), roaming("Code/User/mcp.json"), json("servers", Shape::Stdio), Some(home(".copilot/skills"))),
+        "gemini" => spot(r.command("gemini"), home(".gemini/settings.json"), json("mcpServers", Shape::Plain), Some(home(".gemini/skills"))),
+        "antigravity" => spot(r.command("antigravity") || app("antigravity/Antigravity.exe"), home(".gemini/config/mcp_config.json"), json("mcpServers", Shape::Plain), Some(home(".gemini/antigravity/skills"))),
+        "windsurf" => spot(r.command("windsurf") || app("Windsurf/Windsurf.exe"), home(".codeium/windsurf/mcp_config.json"), json("mcpServers", Shape::Plain), Some(home(".codeium/windsurf/skills"))),
         "opencode" => {
             let config = first(&[home(".config/opencode/opencode.json"), home(".config/opencode/opencode.jsonc")]);
             // newer versions group the list under "servers": follow what the file already does
@@ -124,31 +140,31 @@ fn spot(id: &str, r: &Roots) -> Option<Spot> {
                 json::parse(t.trim_start_matches('\u{feff}')).is_ok_and(|n| n.get("mcp").and_then(|m| m.get("servers")).is_some())
             });
             let key = if grouped { vec!["mcp", "servers"] } else { vec!["mcp"] };
-            spot(r.command("opencode") || home(".config/opencode").is_dir(), config, Store::Json(key, Shape::Local), Some(home(".config/opencode/skills")))
+            spot(r.command("opencode") || app("@opencode-aidesktop/opencode-desktop.exe"), config, Store::Json(key, Shape::Local), Some(home(".config/opencode/skills")))
         }
         "hermes" => {
             let dir = r.hermes.clone().unwrap_or_else(|| first(&[local("hermes"), home(".hermes")]));
-            spot(r.command("hermes") || dir.join("config.yaml").is_file(), dir.join("config.yaml"), Store::Yaml, Some(dir.join("skills")))
+            spot(r.command("hermes") || local("Packages/NousResearch.HermesBundled_e60prshbsznhj").is_dir(), dir.join("config.yaml"), Store::Yaml, Some(dir.join("skills")))
         }
-        "grok" => spot(r.command("grok") || home(".grok").is_dir(), home(".grok/config.toml"), Store::Toml(false), Some(home(".grok/skills"))),
-        "zed" => spot(r.command("zed") || roaming("Zed").is_dir(), roaming("Zed/settings.json"), json("context_servers", Shape::Plain), Some(home(".agents/skills"))),
+        "grok" => spot(r.command("grok") || home(".grok/bin/grok.exe").is_file(), home(".grok/config.toml"), Store::Toml(false), Some(home(".grok/skills"))),
+        "zed" => spot(r.command("zed") || app("Zed/Zed.exe"), roaming("Zed/settings.json"), json("context_servers", Shape::Plain), Some(home(".agents/skills"))),
         "cline" => {
             let code = roaming("Code/User/globalStorage/saoudrizwan.claude-dev");
             let config = if code.is_dir() { code.join("settings").join("cline_mcp_settings.json") } else { home(".cline/data/settings/cline_mcp_settings.json") };
-            spot(code.is_dir() || home(".cline").is_dir(), config, json("mcpServers", Shape::Plain), Some(home(".cline/skills")))
+            spot(r.command("cline") || has("saoudrizwan.claude-dev-"), config, json("mcpServers", Shape::Plain), Some(home(".cline/skills")))
         }
         "kilo" => spot(
-            home(".config/kilo").is_dir(),
+            r.command("kilo") || r.command("kilocode") || has("kilocode.kilo-code-"),
             first(&[home(".config/kilo/kilo.jsonc"), home(".config/kilo/kilo.json")]),
             json("mcp", Shape::Local),
             Some(home(".kilocode/skills")),
         ),
-        "qwen" => spot(r.command("qwen") || home(".qwen").is_dir(), home(".qwen/settings.json"), json("mcpServers", Shape::Plain), Some(home(".qwen/skills"))),
-        "copilot" => spot(r.command("copilot") || home(".copilot/config.json").is_file(), home(".copilot/mcp-config.json"), json("mcpServers", Shape::Copilot), Some(home(".copilot/skills"))),
-        "lmstudio" => spot(home(".lmstudio").is_dir(), home(".lmstudio/mcp.json"), json("mcpServers", Shape::Plain), None),
+        "qwen" => spot(r.command("qwen"), home(".qwen/settings.json"), json("mcpServers", Shape::Plain), Some(home(".qwen/skills"))),
+        "copilot" => spot(r.command("copilot"), home(".copilot/mcp-config.json"), json("mcpServers", Shape::Copilot), Some(home(".copilot/skills"))),
+        "lmstudio" => spot(r.command("lms") || app("LM Studio/LM Studio.exe"), home(".lmstudio/mcp.json"), json("mcpServers", Shape::Plain), None),
         "crush" => {
             let config = first(&[home(".config/crush/crush.json"), local("crush/crush.json")]);
-            spot(r.command("crush") || config.is_file(), config, json("mcp", Shape::Stdio), Some(home(".config/crush/skills")))
+            spot(r.command("crush"), config, json("mcp", Shape::Stdio), Some(home(".config/crush/skills")))
         }
         _ => None,
     }
@@ -455,7 +471,7 @@ mod tests {
     fn sandbox(tag: &str) -> Roots {
         let top = std::env::temp_dir().join(format!("dictagram-agents-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&top);
-        Roots { home: top.join("home"), roaming: top.join("roaming"), local: top.join("local"), hermes: None, path: Vec::new() }
+        Roots { home: top.join("home"), roaming: top.join("roaming"), local: top.join("local"), hermes: None, files: top.join("files"), path: Vec::new() }
     }
 
     fn write(path: PathBuf, text: &str) {
@@ -480,18 +496,28 @@ mod tests {
     }
 
     #[test]
-    fn every_agent_connects_and_leaves_no_trace_behind() {
-        let r = sandbox("all");
-        let cli = r.local.join("O'Neil کتاب").join("dictagram-cli.exe");
-        // folders that make each of them count as installed
-        for dir in ["roaming/Claude", "home/.claude", "home/.codex", "home/.cursor", "roaming/Code/User", "home/.gemini/antigravity", "home/.codeium/windsurf",
-            "home/.config/opencode", "home/.grok", "roaming/Zed", "home/.cline", "home/.config/kilo", "home/.qwen", "home/.lmstudio"] {
-            std::fs::create_dir_all(r.home.parent().unwrap().join(dir)).unwrap();
+    fn settings_left_behind_do_not_count_as_installed() {
+        let r = sandbox("left");
+        for dir in [".claude", ".codex", ".cursor", ".gemini/antigravity", ".codeium/windsurf", ".qwen", ".lmstudio", ".cline", ".grok", ".config/opencode"] {
+            std::fs::create_dir_all(r.home.join(dir)).unwrap();
         }
-        write(r.home.join(".gemini").join("settings.json"), "{}");
-        write(r.home.join(".copilot").join("config.json"), "{}");
-        write(r.local.join("hermes").join("config.yaml"), "");
-        write(r.home.join(".config").join("crush").join("crush.json"), "{}");
+        for (id, _) in AGENTS {
+            assert_eq!(state(id, &r, Path::new("x.exe")), State::Missing, "{id}");
+        }
+        let _ = std::fs::remove_dir_all(r.home.parent().unwrap());
+    }
+
+    #[test]
+    fn every_agent_connects_and_leaves_no_trace_behind() {
+        let mut r = sandbox("all");
+        let cli = r.local.join("O'Neil کتاب").join("dictagram-cli.exe");
+        // each program on the PATH, and the Claude app's package
+        let bin = r.local.join("bin");
+        for name in ["claude", "codex", "cursor", "code", "gemini", "antigravity", "windsurf", "opencode", "hermes", "grok", "zed", "cline", "kilo", "qwen", "copilot", "lms", "crush"] {
+            write(bin.join(format!("{name}.cmd")), "");
+        }
+        r.path = vec![bin];
+        std::fs::create_dir_all(r.local.join("Packages/Claude_pzs8sxrjxfjjc")).unwrap();
         for (id, _) in AGENTS {
             let (file, before) = seed(&r, id);
             assert_eq!(state(id, &r, &cli), State::Ready, "{id}");
@@ -519,7 +545,10 @@ mod tests {
 
     #[test]
     fn a_shared_skill_stays_while_one_of_them_is_connected() {
-        let r = sandbox("shared");
+        let mut r = sandbox("shared");
+        r.path = vec![r.local.join("bin")];
+        write(r.local.join("bin").join("code.cmd"), "");
+        write(r.local.join("bin").join("copilot.cmd"), "");
         let cli = PathBuf::from("C:\\d\\dictagram-cli.exe");
         std::fs::create_dir_all(r.roaming.join("Code").join("User")).unwrap();
         write(r.home.join(".copilot").join("config.json"), "{}");
@@ -535,7 +564,10 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_read_is_left_alone() {
-        let r = sandbox("broken");
+        let mut r = sandbox("broken");
+        // the program is here, so the refusal below is about its file
+        r.path = vec![r.local.join("bin")];
+        write(r.local.join("bin").join("cursor.cmd"), "");
         std::fs::create_dir_all(r.home.join(".cursor")).unwrap();
         write(r.home.join(".cursor").join("mcp.json"), "{ \"mcpServers\": { ");
         assert!(connect("cursor", &r, Path::new("d.exe")).is_err());
