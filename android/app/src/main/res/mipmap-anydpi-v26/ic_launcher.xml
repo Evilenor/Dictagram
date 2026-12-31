@@ -1,4 +1,6 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@android:color/black" />
-    <foreground><inset android:drawable="@drawable/icon" android:inset="16.7%" /></foreground>
+    <!-- full bleed: the launcher cuts its own shape, so no ring is left around a disc -->
+    <background android:drawable="@drawable/ic_back" />
+    <foreground android:drawable="@drawable/ic_front" />
+    <monochrome android:drawable="@drawable/ic_mono" />
 </adaptive-icon>

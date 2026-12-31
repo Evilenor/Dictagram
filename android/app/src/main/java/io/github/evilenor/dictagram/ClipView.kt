@@ -2,26 +2,33 @@ package io.github.evilenor.dictagram
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.drawable.Drawable
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
+import android.util.LruCache
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.ListView
 import android.widget.TextView
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
- * The clipboard history, in the keys' place: a tap pastes, the pin keeps a copy, a swipe to the side
- * removes it and can be taken back.
+ * The clipboard history, in the keys' place: two tiles to a row. A tap pastes, the pin keeps a copy, a swipe
+ * to the side removes it and can be taken back.
  */
 class ClipView(
     context: Context,
@@ -32,8 +39,12 @@ class ClipView(
     private val dp = resources.displayMetrics.density
     private val icons = Icons()
     private var theme = Theme(context)
-    private val list = LinearLayout(context).apply { orientation = VERTICAL }
-    private val scroll = ScrollView(context)
+    private var clips: List<Clip> = emptyList()
+    private val rows = Rows()
+    /** only the rows on the screen are made, however many copies are pinned */
+    private val list = ListView(context)
+    private val body = FrameLayout(context)
+    private val empty = TextView(context)
     private val undo = TextView(context)
     private var removed: Clip? = null
     private val forget = Runnable {
@@ -43,20 +54,28 @@ class ClipView(
 
     init {
         orientation = VERTICAL
-        scroll.addView(list)
+        list.adapter = rows
+        list.divider = null
+        list.setSelector(ColorDrawable(0))
+        list.cacheColorHint = 0
+        list.setPadding(0, px(1), 0, px(1))
+        body.addView(list, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        body.addView(empty, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, px(140)))
     }
 
-    /** the pin at the end of a row, filled and blue when the copy is kept */
-    private inner class Pin(private val on: Boolean) : View(context) {
-        override fun onDraw(canvas: Canvas) = icons.draw(canvas, "pin", width / 2f, height / 2f, 20 * dp,
-            if (on) theme.accent else theme.faint, on)
+    /** the pin of a tile, filled when the copy is kept */
+    private inner class Pin(private val on: Boolean, private val idle: Int) : View(context) {
+        override fun onDraw(canvas: Canvas) = icons.draw(canvas, "pin", width / 2f, height / 2f, 18 * dp,
+            if (on) theme.accent else idle, on)
     }
 
     private fun px(value: Int) = (value * dp).toInt()
 
-    private fun round(color: Int): Drawable = GradientDrawable().apply {
+    /** a pinned tile is told apart by its rim as well as by its pin */
+    private fun face(color: Int, pinned: Boolean) = GradientDrawable().apply {
         setColor(color)
-        cornerRadius = 10 * dp
+        cornerRadius = 12 * dp
+        if (pinned) setStroke(max(1, px(1)), theme.accent)
     }
 
     private fun word(text: String, color: Int, act: (() -> Unit)?) = TextView(context).apply {
@@ -74,15 +93,28 @@ class ClipView(
         removeAllViews()
         val head = LinearLayout(context)
         head.setBackgroundColor(theme.bar)
-        head.addView(word("ABC", theme.text) { back() }, LayoutParams(px(64), LayoutParams.MATCH_PARENT))
-        head.addView(word("Clipboard", theme.faint, null), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        val leave = word("\u2039", theme.text) { back() }
+        leave.textSize = 28f
+        leave.includeFontPadding = false
+        leave.contentDescription = "Back to the keys"
+        head.addView(leave, LayoutParams(px(52), LayoutParams.MATCH_PARENT))
+        val title = word("Clipboard", theme.text, null)
+        title.textSize = 17f
+        title.typeface = Typeface.DEFAULT_BOLD
+        title.gravity = Gravity.CENTER_VERTICAL
+        head.addView(title, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         head.addView(word("Clear", theme.accent) {
             Clips.clear(context)
             forget.run()
             fill()
         }, LayoutParams(px(64), LayoutParams.MATCH_PARENT))
         addView(head, LayoutParams.MATCH_PARENT, px(42))
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        empty.text = "Text and pictures you copy show up here.\nPin a copy to keep it, swipe it aside to remove it."
+        empty.textSize = 15f
+        empty.gravity = Gravity.CENTER
+        empty.setPadding(px(24), 0, px(24), 0)
+        empty.setTextColor(theme.faint)
+        addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         undo.apply {
             text = "Deleted. Tap to undo."
             textSize = 14f
@@ -100,79 +132,112 @@ class ClipView(
         forget.run()
         fill()
         Clips.tidy(context)
-        scroll.scrollTo(0, 0)
+        list.setSelection(0)
     }
 
     fun refresh() = fill()
 
     private fun fill() {
-        list.removeAllViews()
-        list.setPadding(px(6), px(3), px(6), px(3))
-        val clips = Clips.all(context)
-        if (clips.isEmpty()) {
-            val empty = word("Text and pictures you copy show up here.\nPin a copy to keep it.", theme.faint, null)
-            list.addView(empty, LayoutParams.MATCH_PARENT, px(120))
-        }
-        for (clip in clips) {
-            val at = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-            at.setMargins(0, px(3), 0, px(3))
-            list.addView(row(clip), at)
+        clips = Clips.all(context)
+        empty.visibility = if (clips.isEmpty()) View.VISIBLE else View.GONE
+        rows.notifyDataSetChanged()
+    }
+
+    private inner class Rows : BaseAdapter() {
+        override fun getCount() = (clips.size + 1) / 2
+        override fun getItem(position: Int): Any = clips[position * 2]
+        override fun getItemId(position: Int) = position.toLong()
+        // the tiles take their own touches: a row is nothing to press
+        override fun areAllItemsEnabled() = false
+        override fun isEnabled(position: Int) = false
+
+        override fun getView(position: Int, old: View?, parent: ViewGroup): View {
+            val row = old as? LinearLayout ?: LinearLayout(context).apply { setPadding(px(5), px(4), px(5), px(4)) }
+            row.removeAllViews()
+            // a large font gets a taller tile, so that its three lines still fit
+            val high = (px(TILE) * max(1f, resources.configuration.fontScale)).toInt()
+            for (side in 0..1) {
+                val at = LinearLayout.LayoutParams(0, high, 1f)
+                at.setMargins(if (side == 0) 0 else px(4), 0, if (side == 0) px(4) else 0, 0)
+                val clip = clips.getOrNull(position * 2 + side)
+                // an empty place keeps the last tile of an odd count at its own width
+                row.addView(if (clip == null) View(context) else tile(clip), at)
+            }
+            return row
         }
     }
 
-    private fun row(clip: Clip): View {
-        val row = LinearLayout(context)
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), round(theme.pressed))
-            addState(intArrayOf(), round(theme.key))
-        }
-        val text = TextView(context).apply {
-            // a row shows two lines: there is no need to lay out a whole long copy
-            text = clip.text.trim().take(200)
-            textSize = 15f
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            setTextColor(theme.text)
-            // Persian starts from the right, English from the left
-            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-            textAlignment = View.TEXT_ALIGNMENT_TEXT_START
-            minHeight = px(48)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(px(12), px(6), px(4), px(6))
-        }
-        row.addView(if (clip.pic) picture(clip) else text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        val pin = Pin(clip.pinned)
+    private fun tile(clip: Clip): View {
+        val pin = Pin(clip.pinned, if (clip.pic) -1 else theme.faint)
         pin.contentDescription = if (clip.pinned) "Unpin" else "Pin"
         pin.setOnClickListener {
             Clips.pin(context, clip)
             fill()
         }
-        row.addView(pin, px(46), px(48))
-        row.setOnClickListener { paste(clip) }
-        swipe(row, clip)
-        return row
+        val tile: ViewGroup = if (clip.pic) {
+            // the picture fills its tile, the pin lies on it in a dark drop so that it shows on any picture
+            pin.background = GradientDrawable().apply {
+                setColor(0x99000000.toInt())
+                cornerRadius = 15 * dp
+            }
+            FrameLayout(context).apply {
+                addView(picture(clip),
+                    FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                addView(pin, FrameLayout.LayoutParams(px(42), px(30), Gravity.BOTTOM or Gravity.RIGHT))
+            }
+        } else LinearLayout(context).apply {
+            orientation = VERTICAL
+            val words = TextView(context)
+            // a tile shows three lines: there is no need to lay out a whole long copy
+            words.text = clip.text.trim().take(160)
+            words.textSize = 14.5f
+            words.maxLines = 3
+            words.ellipsize = TextUtils.TruncateAt.END
+            words.setTextColor(theme.text)
+            // Persian starts from the right, English from the left
+            words.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            words.textAlignment = View.TEXT_ALIGNMENT_TEXT_START
+            words.setPadding(px(11), px(8), px(11), 0)
+            addView(words, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+            val at = LinearLayout.LayoutParams(px(42), px(30))
+            at.gravity = Gravity.RIGHT
+            addView(pin, at)
+        }
+        tile.background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), face(theme.pressed, clip.pinned))
+            addState(intArrayOf(), face(theme.key, clip.pinned))
+        }
+        // a picture keeps the tile's round corners
+        tile.clipToOutline = true
+        tile.setOnClickListener { paste(clip) }
+        swipe(tile, clip)
+        return tile
     }
 
-    /** a small copy of the picture, read off the main thread so the list opens at once */
+    /** a small copy of the picture, read off the main thread so the panel opens at once */
     private fun picture(clip: Clip) = ImageView(context).apply {
         contentDescription = "Picture"
-        scaleType = ImageView.ScaleType.FIT_START
-        minimumHeight = px(84)
-        maxHeight = px(84)
-        adjustViewBounds = true
-        setPadding(px(12), px(6), px(4), px(6))
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        val kept = thumbs.get(clip.text)
+        if (kept != null) {
+            setImageBitmap(kept)
+            return@apply
+        }
         val file = Pics.file(context, clip.text) ?: return@apply
-        val side = px(96)
+        val side = px(196)
         // one at a time: many pinned pictures must not all be decoded at once on a weak phone
         loader.execute {
-            val small = Pics.thumb(file, side)
+            val small = Pics.thumb(file, side) ?: return@execute
+            thumbs.put(clip.text, small)
             post { setImageBitmap(small) }
         }
     }
 
     private companion object {
+        /** a tile's height, dp */
+        const val TILE = 116
         val loader = Executors.newSingleThreadExecutor()
+        val thumbs = LruCache<String, Bitmap>(8)
     }
 
     private fun remove(clip: Clip) {
@@ -192,15 +257,15 @@ class ClipView(
         }
     }
 
-    /** A tap clicks; a finger going sideways takes the row with it, and far enough removes it. */
+    /** A tap clicks; a finger going sideways takes the tile with it, and far enough removes it. */
     @SuppressLint("ClickableViewAccessibility")
-    private fun swipe(row: View, clip: Clip) {
+    private fun swipe(tile: View, clip: Clip) {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var x = 0f
         var y = 0f
         var swiping = false
         var moved = false
-        row.setOnTouchListener { view, e ->
+        tile.setOnTouchListener { view, e ->
             val across = e.rawX - x
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {

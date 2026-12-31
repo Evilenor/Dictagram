@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.text.format.DateFormat
+import android.text.format.DateUtils
 import android.view.View
 import android.widget.LinearLayout
 import java.io.File
@@ -337,12 +338,20 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
     fun fill() {
         list.removeAllViews()
         val found = History.all(this).filter { it.text.contains(query, ignoreCase = true) }
+        var day = ""
         for (entry in found.take(limit)) {
             val at = Date(entry.time)
-            val day = DateFormat.getMediumDateFormat(this).format(at)
+            // the dictations stand under their day, as on Windows
+            val of = if (DateUtils.isToday(entry.time)) "Today"
+            else if (DateUtils.isToday(entry.time + DateUtils.DAY_IN_MILLIS)) "Yesterday"
+            else DateFormat.getMediumDateFormat(this).format(at)
+            if (of != day) {
+                day = of
+                ui.title(list, day)
+            }
             val time = DateFormat.getTimeFormat(this).format(at)
             val language = if (entry.language.isEmpty()) "" else "  \u00b7  ${Models.name(entry.language)}"
-            val card = ui.card(list, null, "$day, $time$language", if (entry.star) "Starred" else "")
+            val card = ui.card(list, null, "$time$language", if (entry.star) "Starred" else "")
             card.title.textSize = 12.5f
             card.title.setTextColor(Palette.GREY)
             val words = ui.label(entry.text, 15f).apply {

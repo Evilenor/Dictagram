@@ -202,11 +202,11 @@ sleep 2; adb exec-out screencap -p > shots/clip-offered-pasted.png
 has "$field" || { echo "the offered copy did not reach the field"; exit 1; }
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
-# the second key of the toolbar's six, then the first copy under the panel's 42 dp head, then its pin
+# the second key of the toolbar's six, then the pin of the first tile under the panel's 42 dp head, then the tile
 adb shell input tap 180 $bar
 shot clips
-adb shell input tap 672 $((top + 78 * 175 / 100)); shot clips-pinned
-adb shell input tap 250 $((top + 78 * 175 / 100))
+adb shell input tap 317 $((top + 148 * 175 / 100)); shot clips-pinned
+adb shell input tap 180 $((top + 80 * 175 / 100))
 sleep 2; adb exec-out screencap -p > shots/clips-pasted.png
 has "$field" || { echo "the copy from the history did not reach the field"; exit 1; }
 adb logcat -d > shots/logcat-clips.txt

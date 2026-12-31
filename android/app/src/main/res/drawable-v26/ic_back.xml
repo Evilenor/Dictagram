@@ -1,0 +1,4 @@
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- the middle 72 of 108 dp show: the disc's blues run exactly across them -->
+    <gradient android:angle="270" android:startColor="#419CFF" android:centerColor="#3170E2" android:endColor="#203FC4" />
+</shape>
