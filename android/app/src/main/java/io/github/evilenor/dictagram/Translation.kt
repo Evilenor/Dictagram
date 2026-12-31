@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.util.Locale
@@ -105,12 +106,18 @@ class Translator(private val context: Context) {
 
     private fun job(from: String, to: String, text: String, done: (String?) -> Unit) = Runnable {
         val out = try {
-            if (pair != "$from-$to") {
+            val before = SystemClock.uptimeMillis()
+            val loading = pair != "$from-$to"
+            if (loading) {
                 close()
                 handle = Native.translatorOpen(Translation.dir(context).path, from, to, (cores / 2).coerceIn(1, 4))
                 pair = "$from-$to"
             }
-            Native.translate(handle, text, if (weak) 1 else 2)
+            Native.translate(handle, text, if (weak) 1 else 2).also {
+                // numbers only, never the words: how fast this phone is
+                val took = SystemClock.uptimeMillis() - before
+                Log.i("Dictagram", "translate $from-$to: ${text.length} chars, $took ms, loaded now: $loading")
+            }
         } catch (e: RuntimeException) {
             Log.w("Dictagram", "translate $from-$to: ${e.message}")
             null

@@ -39,6 +39,8 @@ class Voice(
     @Volatile var spoken = ""
         private set
     @Volatile private var turn = 0
+    private var samples = 0 // speech thread only
+    private var work = 0L // speech thread only: ms spent recognizing
     var born = 0L
         private set
 
@@ -65,6 +67,8 @@ class Voice(
         born = SystemClock.uptimeMillis()
         engine.removeCallbacks(unload)
         run(id) {
+            samples = 0
+            work = 0L
             if (speech == 0L) speech = Native.open(Models.dir(context).path)
             Native.start(speech, Models.prefs(context).getString("speech", "") ?: "", Locale.getDefault().language)
         }
@@ -127,7 +131,10 @@ class Voice(
                 for (i in 0 until n) { val x = pcm[i] / 32768f; sum += x * x }
                 level = minOf(1f, sqrt(sum / n) * 8f)
                 run(id) {
+                    val before = SystemClock.uptimeMillis()
                     val next = Native.feed(speech, pcm, n)
+                    work += SystemClock.uptimeMillis() - before
+                    samples += n
                     if (next != state) {
                         state = next
                         spoken = Native.spoken(speech)
@@ -143,7 +150,11 @@ class Voice(
             level = 0f
         }
         if (finishing) run(id) {
+            val before = SystemClock.uptimeMillis()
             val done = Native.finish(speech)
+            // numbers only, never the words: how fast this phone is
+            val last = SystemClock.uptimeMillis() - before
+            Log.i("Dictagram", "speech: ${samples / 16} ms of audio, $work ms recognizing, $last ms to finish")
             engine.postDelayed(unload, 120_000)
             main.post { if (id == turn) typed(done.substringAfter('\u001f'), done.substringBefore('\u001f')) }
         }
