@@ -11,8 +11,12 @@ object Native {
     external fun start(speech: Long, forced: String, first: String)
     external fun language(speech: Long, forced: String)
     external fun feed(speech: Long, pcm: ShortArray, n: Int): String
+    external fun spoken(speech: Long): String
     external fun finish(speech: Long): String
     external fun cancel(speech: Long)
+    external fun translatorOpen(dir: String, from: String, to: String, threads: Int): Long
+    external fun translate(translator: Long, text: String, beam: Int): String
+    external fun translatorClose(translator: Long)
     external fun panelNew(): Long
     external fun panelDraw(panel: Long, state: String, message: String, level: Float, age: Float, paused: Boolean, finishing: Boolean, scale: Float, bitmap: Bitmap)
     external fun panelHit(panel: Long, x: Float, y: Float): Int

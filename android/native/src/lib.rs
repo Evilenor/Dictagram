@@ -17,6 +17,7 @@ use dictagram::asr::{self, Dictation, Engine, Kind};
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JShortArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
+use tinytranslate::{TranslateOptions, Translator};
 
 struct Speech {
     live: Option<Dictation>,
@@ -133,14 +134,24 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_language<'a>(mut
     })
 }
 
-/// The text to type.
+/// The code of the language being spoken ("" while it is still unsure).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_spoken(mut env: JNIEnv, _: JClass, h: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let s: &mut Speech = at(h)?;
+        let code = s.live.as_ref().filter(|l| l.sure()).map_or("", |l| l.lang.as_str());
+        give(env, code)
+    })
+}
+
+/// The language's code, a unit separator, and the text to type.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_finish<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
         let s: &mut Speech = at(h)?;
         let live = s.live.take().ok_or("no dictation is running")?;
-        let (_, words) = live.finish(&mut s.engine)?;
-        give(env, &asr::tidy(&asr::join(&words), false, false))
+        let (lang, words) = live.finish(&mut s.engine)?;
+        give(env, &format!("{lang}\u{1f}{}", asr::tidy(&asr::join(&words), false, false)))
     })
 }
 
@@ -148,6 +159,41 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_finish<'a>(mut e
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_cancel(_: JNIEnv, _: JClass, h: jlong) {
     if let Ok(s) = at::<Speech>(h) {
         s.live = None;
+    }
+}
+
+/// One direction, loaded from the packs in `dir`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_translatorOpen<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, dir: JString<'a>, from: JString<'a>, to: JString<'a>, threads: jint,
+) -> jlong {
+    guard(&mut env, 0, |env| {
+        let (dir, from, to) = (read(env, &dir)?, read(env, &from)?, read(env, &to)?);
+        let pack = |name: String| std::path::Path::new(&dir).join(format!("{name}.ttpack"));
+        let mut t = Translator::load_files(
+            pack("core".into()), pack(from.clone()), pack(format!("{from}_in")), pack(to.clone()), pack(format!("{to}_out")),
+        )?;
+        t.set_threads(threads.max(1) as usize);
+        Ok(Box::into_raw(Box::new(t)) as jlong)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_translate<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, text: JString<'a>, beam: jint,
+) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let text = read(env, &text)?;
+        let t: &mut Translator = at(h)?;
+        let options = TranslateOptions { beam: beam.clamp(1, 4) as usize, ..Default::default() };
+        give(env, &t.translate_with_options(&text, options))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_translatorClose(_: JNIEnv, _: JClass, h: jlong) {
+    if h != 0 {
+        drop(unsafe { Box::from_raw(h as *mut Translator) });
     }
 }
 

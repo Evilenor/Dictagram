@@ -15,10 +15,15 @@ adb shell am start -W -n $P/.SettingsActivity
 sleep 10
 # the page opens at the top: the dictation panel drawn by the Rust code is there
 adb exec-out screencap -p > shots/settings.png
+# the first window after the screen size changes can miss injected touches (seen on Android 6): open it afresh
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity; sleep 5
 adb shell input swipe 360 1300 360 500 300; sleep 2
 adb exec-out screencap -p > shots/settings-cards.png
 for _ in $(seq 8); do adb shell input swipe 360 1300 360 250 100; sleep 1; done
 adb exec-out screencap -p > shots/updates.png
+# is this on the screen now?
+has() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -q "$1"; }
+has "Update automatically" || { echo "the settings page did not scroll to its end"; exit 1; }
 adb shell dumpsys jobscheduler | grep UpdateJob > /dev/null
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
@@ -35,6 +40,24 @@ adb shell input swipe 360 $(row 4) 360 $(row 4) 1500 &
 sleep 1; adb exec-out screencap -p > shots/trackpad.png; wait
 adb shell input tap 36 $(row 4); shot symbols
 adb shell input tap 36 $(row 4); adb shell input tap 108 $(row 4); shot emoji
+# translation, end to end: the packs go where a download would put them, then the toolbar key translates
+packs=https://raw.githubusercontent.com/dkaraush/tinytranslate/7a5531ca12c0712394664dd7dc9f94d888c9a6c5/models
+adb root; adb wait-for-device; sleep 3
+for n in core en en_in fa fa_out; do
+  curl -fsSL --retry 3 $packs/$n.ttpack.gz | gunzip > $n.ttpack
+  adb push $n.ttpack /data/local/tmp/ > /dev/null
+done
+to=/data/data/$P/files/models/translate
+owner=$(adb shell stat -c %u:%g /data/data/$P | tr -d '\r')
+adb shell "mkdir -p $to && cp /data/local/tmp/*.ttpack $to/ && chown -R $owner /data/data/$P/files && restorecon -R /data/data/$P/files"
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+adb shell input text hello%smy%sfriend
+sleep 2
+# the third key of the toolbar's six
+adb shell input tap 300 $((top + 21 * 175 / 100))
+sleep 30; adb exec-out screencap -p > shots/translated.png
+has "سلام" || { echo "the typed text was not translated"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
 adb logcat -d > shots/logcat.txt
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
 if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat.txt; then exit 1; fi

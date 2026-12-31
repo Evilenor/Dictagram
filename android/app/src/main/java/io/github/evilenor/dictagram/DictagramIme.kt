@@ -28,6 +28,11 @@ class DictagramIme : InputMethodService() {
     }
 
     private lateinit var voice: Voice
+    private lateinit var translator: Translator
+    private var bar: TranslateBar? = null
+    private var lastPreview = 0L
+    /** counts every return to the keys: a translation that arrives late is dropped */
+    private var turn = 0
     private var keys: KeyboardView? = null
     private var panel: PanelView? = null
     private var emoji: EmojiView? = null
@@ -52,24 +57,25 @@ class DictagramIme : InputMethodService() {
         super.onCreate()
         Models.prefs(this).registerOnSharedPreferenceChangeListener(changed)
         Updater.schedule(this)
-        voice = Voice(this) { text ->
-            if (text.isNotBlank()) currentInputConnection?.commitText("$text ", 1)
-            showKeys()
-        }
+        voice = Voice(this, ::preview, ::dictated)
+        translator = Translator(this)
     }
 
     override fun onCreateInputView(): View {
         val keyboard = KeyboardView(this, ::key)
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
         val faces = EmojiView(this, ::key, ::showKeys) { !incognito }.apply { visibility = View.GONE }
+        val translation = TranslateBar(this, ::nextTarget).apply { visibility = View.GONE }
         keys = keyboard
         panel = dictation
         emoji = faces
+        bar = translation
         return LinearLayout(this).apply {
             root = this
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme(context).back)
             addView(dictation, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            addView(translation, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(keyboard, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(faces, LayoutParams.MATCH_PARENT, 0)
             // Android 15 draws the keyboard behind the navigation bar
@@ -114,11 +120,13 @@ class DictagramIme : InputMethodService() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (panel?.visibility != View.VISIBLE) voice.drop()
+        translator.drop()
     }
 
     override fun onDestroy() {
         Models.prefs(this).unregisterOnSharedPreferenceChangeListener(changed)
         voice.release()
+        translator.release()
         super.onDestroy()
     }
 
@@ -149,7 +157,9 @@ class DictagramIme : InputMethodService() {
 
     private fun showKeys() {
         val away = keys?.visibility != View.VISIBLE
+        turn++
         panel?.visibility = View.GONE
+        bar?.visibility = View.GONE
         emoji?.visibility = View.GONE
         keys?.visibility = View.VISIBLE
         panel?.keepScreenOn = false
@@ -176,6 +186,7 @@ class DictagramIme : InputMethodService() {
             Act.PASTE -> paste()
             Act.MIC -> dictate()
             Act.SETTINGS -> settings()
+            Act.TRANSLATE -> translateTyped()
             else -> {}
         }
     }
@@ -258,8 +269,101 @@ class DictagramIme : InputMethodService() {
         panel?.visibility = View.VISIBLE
         panel?.keepScreenOn = true
         rise(panel, 48)
+        bar?.reset(targetName())
+        bar?.visibility = View.VISIBLE
+        rise(bar, 48)
+        lastPreview = 0L
         voice.start()
         panel?.invalidate()
+    }
+
+    private fun targetName() = Translation.target(this).let { if (it.isEmpty()) "" else Models.name(it) }
+
+    /** The bar's chip: off, then each language whose packs are on the phone. */
+    private fun nextTarget() {
+        val all = listOf("") + Translation.installed(this)
+        if (all.size == 1) {
+            voice.cancel()
+            showKeys()
+            tell("Choose a language to translate to")
+            return settings()
+        }
+        Translation.choose(this, all[(all.indexOf(Translation.target(this)) + 1) % all.size])
+        bar?.reset(targetName())
+        lastPreview = 0L
+        preview()
+    }
+
+    /** While the words are still coming, a strong phone already shows them translated. */
+    private fun preview() {
+        val from = voice.spoken
+        val to = Translation.target(this)
+        val now = SystemClock.uptimeMillis()
+        if (translator.weak || voice.finishing || now - lastPreview < 900) return
+        if (!Models.prefs(this).getBoolean("livePreview", true) || !Translation.ready(this, from, to)) return
+        val text = voice.text()
+        if (text.isBlank()) return
+        lastPreview = now
+        val at = turn
+        translator.preview(from, to, text.takeLast(400)) { out ->
+            if (at == turn && out != null && to == Translation.target(this)) bar?.show(out)
+        }
+    }
+
+    /** The speaking is over: type it, translated if that was asked for. */
+    private fun dictated(text: String, language: String) {
+        val to = Translation.target(this)
+        val from = language.ifEmpty { Languages.guess(text) }
+        fun type(value: String) {
+            currentInputConnection?.commitText("$value ", 1)
+            showKeys()
+        }
+        if (text.isBlank()) return showKeys()
+        if (to.isEmpty() || to == from) return type(text)
+        if (!Translation.ready(this, from, to)) {
+            tell("Translation from ${Models.name(from)} is not downloaded yet")
+            return type(text)
+        }
+        bar?.show("Translating\u2026")
+        val at = turn
+        translator.translate(from, to, text) { out ->
+            if (at != turn) return@translate
+            if (out.isNullOrBlank()) tell("Could not translate")
+            type(when {
+                out.isNullOrBlank() -> text
+                Models.prefs(this).getBoolean("keepOriginal", false) -> "$text\n$out"
+                else -> out
+            })
+        }
+    }
+
+    /** The toolbar's translate key: the selected text, or what is before the cursor, is replaced. */
+    private fun translateTyped() {
+        if (passwordField()) return tell("Translation is off in password fields")
+        val input = currentInputConnection ?: return
+        val selected = input.getSelectedText(0)?.toString().orEmpty()
+        val text = selected.ifEmpty { input.getTextBeforeCursor(2000, 0)?.toString().orEmpty() }
+        if (text.isBlank()) return tell("Type or select something to translate")
+        val from = Languages.guess(text, Models.prefs(this).getString("speech", "") ?: "")
+        val to = Languages.other(from, Translation.target(this))
+        if (!Translation.ready(this, from, to)) {
+            tell("Download the translation in settings first")
+            return settings()
+        }
+        tell("Translating\u2026")
+        val at = turn
+        translator.translate(from, to, text.trim()) { out ->
+            val now = currentInputConnection
+            if (at != turn || now == null) return@translate
+            if (out.isNullOrBlank()) return@translate tell("Could not translate")
+            // the person may have gone on typing: then nothing is replaced
+            val there = if (selected.isNotEmpty()) now.getSelectedText(0) else now.getTextBeforeCursor(text.length, 0)
+            if (there?.toString() != text) return@translate tell("The text changed, nothing was replaced")
+            now.beginBatchEdit()
+            if (selected.isEmpty()) now.deleteSurroundingText(text.length, 0)
+            now.commitText(out, 1)
+            now.endBatchEdit()
+        }
     }
 
     /** The panel's buttons, in the order of overlay::Hit. */

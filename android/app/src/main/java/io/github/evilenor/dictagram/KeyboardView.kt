@@ -149,7 +149,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             persian -> Layouts.persian()
             else -> Layouts.english()
         }
-        val bar = listOf(Key("emoji", Act.EMOJI), Key("clipboard", Act.PASTE), Key("logo", Act.MIC),
+        val bar = listOf(Key("emoji", Act.EMOJI), Key("clipboard", Act.PASTE), Key("translate", Act.TRANSLATE), Key("logo", Act.MIC),
             Key("globe", Act.LANGUAGE), Key("gear", Act.SETTINGS))
         val list = mutableListOf(cells(Zone.BAR, bar))
         if (numbers && !symbols) list.add(cells(Zone.KEYS, Layouts.digits(persian)))

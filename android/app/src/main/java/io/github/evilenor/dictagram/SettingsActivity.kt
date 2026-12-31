@@ -2,6 +2,7 @@ package io.github.evilenor.dictagram
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -51,6 +52,10 @@ class SettingsActivity : Activity() {
     private lateinit var speech: TextView
     private lateinit var news: TextView
     private lateinit var updateButton: TextView
+    private lateinit var translateTo: TextView
+    private lateinit var translatePacks: View
+    private lateinit var translateNote: TextView
+    private lateinit var translateGet: TextView
     private val tick = object : Runnable {
         override fun run() {
             refresh()
@@ -239,12 +244,29 @@ class SettingsActivity : Activity() {
             packRows.add(pack to action)
         }
 
+        val translate = card("Translation")
+        val into = row(translate)
+        words(into, "Translate dictation to", "On this phone, nothing is sent")
+        translateTo = pill("") { pickTarget() }
+        into.addView(translateTo)
+        val files = row(translate)
+        translatePacks = files
+        translateNote = label("", 13f, FAINT)
+        files.addView(translateNote, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        translateGet = pill("") {
+            Translation.download(this, Translation.target(this))
+            refresh()
+        }
+        files.addView(translateGet)
+        toggle(translate, "Type the original too", "keepOriginal", false)
+        toggle(translate, "Translate while I speak", "livePreview", true, "Small phones translate when you finish")
+
         val privacy = card("Privacy")
         for (line in listOf(
-            "Speech is recognized on this phone. Audio is never saved or sent.",
+            "Speech is recognized and translated on this phone. Audio is never saved or sent.",
             "No accounts, no ads, no analytics.",
-            "The internet is used only to download language models and updates.",
-            "In password fields there is no dictation and no key pop-up.",
+            "The internet is used only to download models and updates.",
+            "In password fields there is no dictation, translation or key pop-up.",
             "The app's data is left out of backups and phone-to-phone copies.",
         )) {
             words(row(privacy), line)
@@ -273,9 +295,11 @@ class SettingsActivity : Activity() {
         window.navigationBarColor = BACK
         val trying = intent.getBooleanExtra("try", false)
         if (trying) field.requestFocus()
+        // resize, not pan: panning slides the page's title under the status bar
         window.setSoftInputMode(
-            if (trying) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-            else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                if (trying) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
         )
         Updater.schedule(this)
         if (saved == null && Updater.auto(this)) {
@@ -314,6 +338,40 @@ class SettingsActivity : Activity() {
         for ((id, pill) in themes) pill.background = touchable(if (id == chosen) ACCENT else RAISED, 22)
     }
 
+    private fun pickTarget() {
+        val codes = listOf("") + Translation.languages
+        val names = codes.map { if (it.isEmpty()) "Off" else Models.name(it) }
+        AlertDialog.Builder(this)
+            .setTitle("Translate to")
+            .setItems(names.toTypedArray()) { _, i ->
+                Translation.choose(this, codes[i])
+                refresh()
+            }
+            .show()
+    }
+
+    /** Only a real change is set: the page is redrawn twice a second while open. */
+    private fun TextView.show(value: String) {
+        if (text.toString() != value) text = value
+    }
+
+    private fun refreshTranslation() {
+        val target = Translation.target(this)
+        translateTo.show(if (target.isEmpty()) "Off" else Models.name(target))
+        translatePacks.visibility = if (target.isEmpty()) View.GONE else View.VISIBLE
+        if (target.isEmpty()) return
+        val percent = Translation.progress
+        val missing = if (percent >= 0) emptyList() else Translation.missing(this, target)
+        translateNote.show(when {
+            percent >= 0 -> "Downloading $percent%"
+            percent == Translation.FAILED -> "The download stopped"
+            missing.isEmpty() -> "Ready"
+            else -> "${(missing.sumOf { it.size } + 999_999) / 1_000_000} MB to download"
+        })
+        translateGet.visibility = if (percent < 0 && missing.isNotEmpty()) View.VISIBLE else View.GONE
+        translateGet.show(if (percent == Translation.FAILED) "Retry" else "Download")
+    }
+
     private fun refresh() {
         for (step in steps) {
             val done = step.done()
@@ -322,10 +380,11 @@ class SettingsActivity : Activity() {
             step.badge.text = if (done) "✓" else "${step.number}"
             step.badge.background = shape(if (done) ACCENT else RAISED, 15)
         }
-        status.text = if (Models.ready(this)) "Ready to dictate" else "Download a language to start dictating"
-        speech.text = Models.name(Models.prefs(this).getString("speech", "") ?: "")
-        news.text = Updater.status
-        updateButton.text = Updater.found?.let { "Install ${it.version}" } ?: "Check now"
+        status.show(if (Models.ready(this)) "Ready to dictate" else "Download a language to start dictating")
+        speech.show(Models.name(Models.prefs(this).getString("speech", "") ?: ""))
+        news.show(Updater.status)
+        updateButton.show(Updater.found?.let { "Install ${it.version}" } ?: "Check now")
+        refreshTranslation()
         for ((pack, action) in packRows) {
             val percent = Models.progress[pack.name]
             val label = when {

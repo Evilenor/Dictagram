@@ -14,6 +14,8 @@ cosmic-text = { version = "0.19", default-features = false, features = ["std", "
 dictagram = { path = "../.." }
 jni = "0.21"
 tiny-skia = "0.12"
+# on-device translation (Apache-2.0, no dependencies of its own); the packs come from the same commit
+tinytranslate = { git = "https://github.com/dkaraush/tinytranslate", rev = "7a5531ca12c0712394664dd7dc9f94d888c9a6c5" }
 
 [workspace]
 

@@ -14,7 +14,13 @@ import java.util.Locale
 import kotlin.math.sqrt
 
 /** One dictation at a time: the microphone on one thread, the recognizer on another. Audio is never stored. */
-class Voice(private val context: Context, private val typed: (String) -> Unit) {
+class Voice(
+    private val context: Context,
+    /** the words on the panel changed */
+    private val heard: () -> Unit,
+    /** the dictation is over: the text, and the code of its language */
+    private val typed: (String, String) -> Unit,
+) {
     private val worker = HandlerThread("speech").apply { start() }
     private val engine = Handler(worker.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -29,6 +35,9 @@ class Voice(private val context: Context, private val typed: (String) -> Unit) {
     @Volatile var finishing = false
         private set
     @Volatile var paused = false
+    /** the code of the language being spoken, "" while unsure */
+    @Volatile var spoken = ""
+        private set
     @Volatile private var turn = 0
     var born = 0L
         private set
@@ -52,7 +61,7 @@ class Voice(private val context: Context, private val typed: (String) -> Unit) {
 
     fun start() {
         val id = ++turn
-        state = ""; message = ""; level = 0f; paused = false; finishing = false
+        state = ""; message = ""; level = 0f; paused = false; finishing = false; spoken = ""
         born = SystemClock.uptimeMillis()
         engine.removeCallbacks(unload)
         run(id) {
@@ -117,7 +126,14 @@ class Voice(private val context: Context, private val typed: (String) -> Unit) {
                 var sum = 0f
                 for (i in 0 until n) { val x = pcm[i] / 32768f; sum += x * x }
                 level = minOf(1f, sqrt(sum / n) * 8f)
-                run(id) { state = Native.feed(speech, pcm, n) }
+                run(id) {
+                    val next = Native.feed(speech, pcm, n)
+                    if (next != state) {
+                        state = next
+                        spoken = Native.spoken(speech)
+                        main.post { if (id == turn) heard() }
+                    }
+                }
             }
         } catch (e: Exception) {
             Log.w("Dictagram", e)
@@ -127,9 +143,9 @@ class Voice(private val context: Context, private val typed: (String) -> Unit) {
             level = 0f
         }
         if (finishing) run(id) {
-            val text = Native.finish(speech)
+            val done = Native.finish(speech)
             engine.postDelayed(unload, 120_000)
-            main.post { if (id == turn) typed(text) }
+            main.post { if (id == turn) typed(done.substringAfter('\u001f'), done.substringBefore('\u001f')) }
         }
     }
 }

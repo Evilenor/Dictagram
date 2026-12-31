@@ -36,10 +36,12 @@ object Models {
     fun name(code: String): String =
         if (code.isEmpty()) "Detect automatically" else Locale(code).getDisplayLanguage(Locale.ENGLISH)
     fun label(p: Pack) = codes(p).joinToString(", ") { name(it) }
+    /** the languages whose speech packs are on the phone */
+    fun installed(c: Context) = languagePacks.filter { has(c, it) }.flatMap { codes(it) }.distinct()
 
     /** Moves the speech language on: automatic, then each installed one. */
     fun nextLanguage(c: Context): String {
-        val all = listOf("") + languagePacks.filter { has(c, it) }.flatMap { codes(it) }.distinct()
+        val all = listOf("") + installed(c)
         val next = all[(all.indexOf(prefs(c).getString("speech", "") ?: "") + 1) % all.size]
         prefs(c).edit().putString("speech", next).apply()
         return next
@@ -61,10 +63,10 @@ object Models {
         }.start()
     }
 
-    private fun fetch(dir: File, p: Pack, report: (Int) -> Unit) {
+    fun fetch(dir: File, p: Pack, sources: List<String> = SOURCES, report: (Int) -> Unit) {
         val part = File(dir, p.name + ".gz.part")
         var failure: Exception = IOException("no source")
-        for (source in SOURCES) {
+        for (source in sources) {
             try {
                 if (part.length() > p.size) part.delete()
                 pull(URL(source + p.name + ".gz"), part, p.size, report)
