@@ -14,6 +14,7 @@ impl Page<'_> {
         self.tiles(&[
             ("TinyASR models", "Speech recognition by Telegram", Item::Web("https://huggingface.co/TelegramMessenger/TinyASR")),
             ("tinyasr engine", "Rust, by dkaraush, Apache-2.0", Item::Web("https://github.com/dkaraush/tinyasr")),
+            ("TinyTranslate", "Offline translation by dkaraush, Apache-2.0", Item::Web("https://github.com/dkaraush/tinytranslate")),
             ("Telegram for Android", "Icons and type, GPL-2.0+", Item::Web("https://github.com/DrKLO/Telegram")),
             ("Silero VAD", "Speech detection, MIT", Item::Web("https://github.com/snakers4/silero-vad")),
         ]);

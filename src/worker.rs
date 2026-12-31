@@ -32,8 +32,9 @@ pub struct Shared {
     pub lang: String,
     /// The language has been recognised, not just assumed.
     pub sure: bool,
-    /// Finished dictations waiting to be delivered, each with its recording ("" when none).
-    pub results: Vec<(u64, String, String)>,
+    /// Finished dictations waiting to be delivered, each with its recording ("" when none) and,
+    /// when it was translated, the words as they were said.
+    pub results: Vec<(u64, String, String, String)>,
     /// A recording written out again from History: its file, and the words or what went wrong.
     pub again: Option<(String, Result<String, String>)>,
     pub error: String,
@@ -201,23 +202,34 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                             audio = crate::history::keep_recording(&samples).unwrap_or_default();
                         }
                         if let Some(err) = failed {
-                            shared.lock().unwrap().results.push((id, String::new(), audio));
+                            shared.lock().unwrap().results.push((id, String::new(), audio, String::new()));
                             return Err(err);
                         }
                     }
                     // translated here, off the window's thread; the model is let go right after
                     let cfg = crate::sys::Config::load();
+                    let mut said = String::new();
                     if !cfg.translate_to.is_empty() && !text.trim().is_empty() {
                         use dictagram::translate as tr;
                         // spoken commands are words of the language spoken, so they are applied first
                         let commands = cfg.voice_commands.then(|| dictagram::asr::Spoken::new(&cfg.command_langs()));
                         text = dictagram::asr::tidy(&text, cfg.no_period, cfg.latin_digits, commands.as_ref());
-                        match tr::Engine::new(tr::dir()).translate(tr::guess(&text), &cfg.translate_to, &text, &tr::How { beam: tr::beam("best"), tone: tr::tone(&cfg.translate_tone), keep: Vec::new() }) {
-                            Ok(out) => text = out,
+                        // the recognizer knows the language spoken; its letters decide only when it does not say
+                        let spoken = if last.contains('-') { None } else { tr::known(&last) };
+                        let from = spoken.unwrap_or_else(|| tr::guess(&text));
+                        // a long one takes seconds at full effort, and the person is waiting
+                        let effort = if text.chars().count() > 300 { "balanced" } else { "best" };
+                        match tr::Engine::new(tr::dir()).translate(from, &cfg.translate_to, &text, &tr::How { beam: tr::beam(effort), tone: tr::tone(&cfg.translate_tone), keep: Vec::new() }) {
+                            Ok(out) if out != text => {
+                                // the model writes its own full stops and digits
+                                let out = if cfg.no_period || cfg.latin_digits { dictagram::asr::tidy(&out, cfg.no_period, cfg.latin_digits, None) } else { out };
+                                said = std::mem::replace(&mut text, out);
+                            }
+                            Ok(_) => {}
                             Err(e) => shared.lock().unwrap().notice = Some(format!("Not translated: {e}")),
                         }
                     }
-                    shared.lock().unwrap().results.push((id, text, audio));
+                    shared.lock().unwrap().results.push((id, text, audio, said));
                 }
                 Cmd::Flush => {
                     if let (Some(d), Some(e)) = (dictation.as_mut(), engine.as_mut()) {

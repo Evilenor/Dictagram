@@ -32,7 +32,7 @@ pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, 
     Tab(Tab), Subs(Style), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
-    Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
+    Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), CopySaid(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     News, Release(u8), Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, AgainKey(u32), AgainCapture, Redo, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
@@ -230,8 +230,8 @@ pub struct Model {
     pub keep_audio: u32,
     pub update: crate::update::State,
     pub auto_update: bool,
-    /// (when, text, seconds of the kept recording), newest first.
-    pub history: Vec<(String, String, Option<u32>, bool, String)>,
+    /// (when, text, seconds of the kept recording, starred, key, what was said before translation), newest first.
+    pub history: Vec<(String, String, Option<u32>, bool, String, String)>,
     pub languages: Vec<Lang>,
     pub query: String,
     pub words: crate::words::Sheet,
@@ -776,8 +776,8 @@ impl Page<'_> {
         let wanted = m.query.to_lowercase();
         let today = crate::history::today();
         let (mut day, mut found) = ("", false);
-        for (i, (when, text, secs, star, key)) in m.history.iter().enumerate() {
-            if !(wanted.is_empty() || text.to_lowercase().contains(&wanted) || when.contains(&wanted)) {
+        for (i, (when, text, secs, star, key, said)) in m.history.iter().enumerate() {
+            if !(wanted.is_empty() || text.to_lowercase().contains(&wanted) || said.to_lowercase().contains(&wanted) || when.contains(&wanted)) {
                 continue;
             }
             found = true;
@@ -787,7 +787,7 @@ impl Page<'_> {
                 self.title(&day_name(date, &today));
                 self.heading();
             }
-            self.entry(i, key, time, text, secs.map(|n| n as u64), *star);
+            self.entry(i, key, time, text, said, secs.map(|n| n as u64), *star);
         }
         if !found {
             self.title("Nothing matches");
@@ -897,7 +897,7 @@ impl Page<'_> {
         (out, tall)
     }
 
-    fn entry(&mut self, i: usize, key: &str, time: &str, text: &str, secs: Option<u64>, star: bool) {
+    fn entry(&mut self, i: usize, key: &str, time: &str, text: &str, said: &str, secs: Option<u64>, star: bool) {
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         let room = w - 56.0 * s;
         let words = if text.is_empty() { "Not written yet. Open and choose Write again." } else { text };
@@ -906,9 +906,11 @@ impl Page<'_> {
         self.p.words = true;
         let (short, tall) = self.two_lines(words, room);
         let full = if open > 0.0 { self.p.rich(&[(words.to_string(), WHITE)], 14.0 * s, room, false, None).height } else { tall };
+        // under a translation, once open, what was actually said
+        let spoke = if open > 0.0 && !said.is_empty() { self.p.rich(&[(said.to_string(), GREY)], 13.0 * s, room, false, None).height + 12.0 * s } else { 0.0 };
         self.p.words = false;
         let closed = tall + 46.0 * s;
-        let whole = full + 46.0 * s + if secs.is_some() { 94.0 } else { 46.0 } * s;
+        let whole = full + spoke + 46.0 * s + if secs.is_some() { 94.0 } else { 46.0 } * s;
         let h = closed + (whole - closed) * open;
         self.y += h + 8.0 * s;
         if y + h < 0.0 || y > self.pix.height() as f32 {
@@ -923,9 +925,12 @@ impl Page<'_> {
         let shown = if wide_open { words } else { short.as_str() };
         self.p.words = true;
         self.text(shown, x + 18.0 * s, y + 12.0 * s, room, 14.0, if text.is_empty() { GREY } else { WHITE }, false, None);
+        if wide_open && !said.is_empty() {
+            self.text(said, x + 18.0 * s, y + 22.0 * s + full, room, 13.0, GREY, false, None);
+        }
         self.p.words = false;
         self.p.glyph(&mut self.pix, if open > 0.5 { '\u{E70E}' } else { '\u{E70D}' }, x + w - 22.0 * s, y + 22.0 * s, 10.0 * s, GREY);
-        let line = y + 14.0 * s + if wide_open { full } else { tall };
+        let line = y + 14.0 * s + if wide_open { full + spoke } else { tall };
         let mut meta = time.to_string();
         if let Some(n) = secs {
             meta = format!("{meta}   {}:{:02}", n / 60, n % 60);
@@ -955,6 +960,9 @@ impl Page<'_> {
             row += 48.0 * s;
         }
         let mut actions = vec![(Item::CopyEntry(i), '\u{E8C8}', "Copy")];
+        if !said.is_empty() {
+            actions.push((Item::CopySaid(i), '\u{F2B7}', "Original"));
+        }
         if secs.is_some() {
             actions.push((Item::Again(i), '\u{E72C}', "Write again"));
             actions.push((Item::SaveAudio(i), '\u{E74E}', "Save audio"));
@@ -962,18 +970,21 @@ impl Page<'_> {
         actions.push((Item::Star(i), if star { '\u{E735}' } else { '\u{E734}' }, if star { "Unstar" } else { "Star" }));
         actions.push((Item::Forget(i), '\u{E74D}', "Delete"));
         let mut at = x + 14.0 * s;
+        // a narrow window keeps every button: the star and the bin lose their names first, being
+        // plain without them, then the others
         let named = |name: &str| if name.contains(' ') { 112.0 } else { 84.0 };
-        // a narrow window keeps every button: the names give way, the icons stay
-        let all: f32 = actions.iter().map(|a| (named(a.2) + 8.0) * s).sum();
-        let icons = all > w - 20.0 * s;
+        let plain = |item: Item| matches!(item, Item::Star(_) | Item::Forget(_));
+        let too_wide = |bare: bool| actions.iter().map(|a| (if bare && plain(a.0) { 40.0 } else { named(a.2) } + 8.0) * s).sum::<f32>() > w - 20.0 * s;
+        let (bare, icons) = (too_wide(false), too_wide(true));
         for (item, glyph, name) in actions {
-            let wide = if icons { 40.0 } else { named(name) } * s;
+            let short = icons || bare && plain(item);
+            let wide = if short { 40.0 } else { named(name) } * s;
             let a = [at, row, wide, 32.0 * s];
             let hot = self.hover == Some(item);
             let back = if hot && matches!(item, Item::Forget(_)) { [229, 78, 70, 120] } else { [255, 255, 255, if hot { 46 } else { 18 }] };
             fill(&mut self.pix, a, 16.0 * s, back);
             self.p.glyph(&mut self.pix, glyph, at + 19.0 * s, row + 16.0 * s, 13.0 * s, WHITE);
-            if !icons {
+            if !short {
                 self.text(name, at + 32.0 * s, row + 7.0 * s, wide - 36.0 * s, 12.0, WHITE, false, None);
             }
             self.hits.push((a, item));

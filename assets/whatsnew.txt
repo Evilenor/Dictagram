@@ -1,3 +1,10 @@
+@0.2.0|2027-01-01|Offline translation
+new|Speak, paste another language|Pick a language on the panel or tray
+new|82 languages|Translated on this PC, nothing leaves it
+new|One-time download|Language files arrive when first picked
+new|Formal or informal|Choose the tone, where a language has it
+new|Original kept|History shows what you said, too
+new|Files and agents|Translate text and subtitles by command
 @0.1.9|2027-01-01|Your own font
 new|Choose a font|Any font on this PC, or a TTF or OTF file
 new|Drop to add|Drag a font file onto the window

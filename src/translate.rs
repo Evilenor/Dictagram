@@ -573,7 +573,7 @@ mod tests {
         run(&mut e, "en", "fa", "Email me at test@example.com or open https://dictagram.app today.");
         run(&mut e, "fa", "en", "با علی و نسترن فردا ساعت ده جلسه داریم");
         assert_eq!(e.translate("fa", "fa", "همان", &How::default()).unwrap(), "همان");
-        assert!(e.translate("fa", "de", "سلام", &How::default()).unwrap_err().contains("German"));
+        assert!(e.translate("fa", "ja", "سلام", &How::default()).unwrap_err().contains("Japanese"));
         e.unload();
         assert!(!e.loaded());
     }

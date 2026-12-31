@@ -20,6 +20,8 @@ pub struct Entry {
     pub audio: String,
     /// Starred: it stays, and so does its recording.
     pub star: bool,
+    /// What was said, when `text` is its translation; empty otherwise.
+    pub said: String,
 }
 
 fn file() -> PathBuf {
@@ -40,13 +42,18 @@ fn parse(line: &str) -> Option<Entry> {
     let audio = parts.next().unwrap_or_default();
     // only a plain file name of ours is ever opened or deleted
     let audio = if audio.contains(['\\', '/', ':']) { "" } else { audio };
-    Some(Entry { when: when.into(), text: unescape(text), audio: audio.into(), star: parts.next() == Some("*") })
+    let star = parts.next() == Some("*");
+    let said = unescape(parts.next().unwrap_or_default());
+    Some(Entry { when: when.into(), text: unescape(text), audio: audio.into(), star, said })
 }
 
 fn written(e: &Entry) -> String {
     let mut line = format!("{}\t{}", e.when, escape(&e.text));
-    if !e.audio.is_empty() || e.star {
+    if !e.audio.is_empty() || e.star || !e.said.is_empty() {
         line += &format!("\t{}\t{}", e.audio, if e.star { "*" } else { "" });
+    }
+    if !e.said.is_empty() {
+        line += &format!("\t{}", escape(&e.said));
     }
     line + "\n"
 }
@@ -77,14 +84,14 @@ impl Entry {
     }
 }
 
-pub fn add(list: &mut Vec<Entry>, text: &str, audio: &str, keep_audio: usize) {
+pub fn add(list: &mut Vec<Entry>, text: &str, said: &str, audio: &str, keep_audio: usize) {
     let t = unsafe {
         let mut t = std::mem::zeroed();
         GetLocalTime(&mut t);
         t
     };
     let when = format!("{:02}-{:02} {:02}:{:02}", t.wMonth, t.wDay, t.wHour, t.wMinute);
-    list.push(Entry { when, text: text.into(), audio: audio.into(), star: false });
+    list.push(Entry { when, text: text.into(), audio: audio.into(), star: false, said: said.into() });
     trim(list, keep_audio);
     save(list);
 }
@@ -196,7 +203,7 @@ mod tests {
     use super::*;
 
     fn entry(text: &str, audio: &str, star: bool) -> Entry {
-        Entry { when: "12-30 10:00".into(), text: text.into(), audio: audio.into(), star }
+        Entry { when: "12-30 10:00".into(), text: text.into(), audio: audio.into(), star, said: String::new() }
     }
 
     #[test]
@@ -208,6 +215,10 @@ mod tests {
             assert_eq!((back.text, back.audio, back.star), (e.text.replace('\t', " "), e.audio, e.star));
         }
         assert_eq!(parse("w\tt\t..\\secret.txt\t").unwrap().audio, "");
+        // a translation keeps what was said, with or without a recording
+        let both = Entry { said: "سلام\nخوبی".into(), ..entry("Hello", "", false) };
+        let back = parse(written(&both).trim_end_matches('\n')).unwrap();
+        assert_eq!((back.text, back.audio, back.star, back.said), (both.text, both.audio, false, both.said));
     }
 
     #[test]

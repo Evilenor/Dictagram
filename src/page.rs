@@ -223,7 +223,7 @@ impl App {
             again: sys::again_name(self.cfg.again_mods, self.cfg.again_vk),
             capturing_again: self.capturing_again,
             keep_audio: self.cfg.keep_audio,
-            history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star, e.key())).collect() } else { Vec::new() },
+            history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star, e.key(), e.said.clone())).collect() } else { Vec::new() },
             query: self.query.clone(),
             words: self.words.clone(),
             font_name: self.painter.font().map_or_else(|| "Built in".into(), |(_, family)| if family.chars().count() > 24 { format!("{}\u{2026}", family.chars().take(23).collect::<String>()) } else { family.to_string() }),
@@ -752,6 +752,13 @@ impl App {
             }
             Item::Use(code, i) => {
                 let _ = std::fs::write(models_dir().join(format!("{code}.use")), download::PACKS[i].0.trim_end_matches(".tzf"));
+            }
+            Item::CopySaid(i) => {
+                if let Some(e) = self.history.iter().rev().nth(i)
+                    && sys::deliver(self.main, &e.said, false, false)
+                {
+                    self.status = "Copied what was said.".into();
+                }
             }
             Item::CopyEntry(i) => {
                 if let Some(e) = self.history.iter().rev().nth(i)

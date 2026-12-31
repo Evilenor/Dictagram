@@ -40,6 +40,7 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Works with AI agents**: one click on the **AI agents** page connects Dictagram to Claude, Codex, Cursor, VS Code, Gemini CLI and more as an MCP server. Subtitles an agent makes are reviewed and corrected before they are saved. `dictagram-cli` does the same job from a terminal.
 - **Your font**: Roboto and Vazirmatn are built in, so English and Persian or Arabic text look the same on every PC. Prefer another? Under **Dictation → Text → Font**, pick one installed on your PC or add a TTF or OTF file, for your words only or the whole window. A copy is kept with your settings, so a portable folder carries it along.
 - **Your panel, your way**: show the words, only your voice, or nothing at all, and choose how text is pasted.
+- **Offline translation** (82 languages): pick a language with the translate button on the panel or in the tray menu, speak your own, and the translation is pasted. It runs on this PC with TinyTranslate; language files download the first time you pick them (about 45 MB for the first pair, about 10 MB for each further language). Formal or informal where the language has it; History keeps what you said. Text and subtitle files are translated with `dictagram-cli translate` or through an AI agent.
 - **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away. **About** keeps the history of what every release brought.
 - **Light**: pure Rust, one small installer or a portable zip, no runtime to install. Models are unloaded when idle.
 
@@ -52,7 +53,7 @@ Dictagram is under active development and will keep evolving: fixes, upgrades an
 Planned for future updates, with no fixed dates yet:
 
 - **macOS, Linux and Android** versions.
-- **Offline translation** between 82 languages with the open-source TinyTranslate models: translate what you dictate, subtitles, files and copied text, all on your device.
+- **More translation**: a live preview while you speak, translated subtitles from the Files page, copied text, and language files managed in Settings.
 - **A careful second pass** for files: transcribe again, compare both results and keep the more accurate words.
 
 ## Screenshots
@@ -144,7 +145,7 @@ cargo build --release --manifest-path setup\Cargo.toml
 
 ## Credits
 
-The speech recognition is Telegram's work: the [TinyASR models](https://huggingface.co/TelegramMessenger/TinyASR) and the [tinyasr](https://github.com/dkaraush/tinyasr) engine (commit `39021c5`, in `engine/`, Apache-2.0 since 29 December 2026). Dictagram turns them into a Windows app. Icons and fonts come from [Telegram for Android](https://github.com/DrKLO/Telegram) (see `assets/telegram/NOTICE.txt`), speech detection is [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), and the sound dots follow the layout of TelegramMessenger/Dictator (MIT, © 2026 Telegram Messenger LLP).
+The speech recognition is Telegram's work: the [TinyASR models](https://huggingface.co/TelegramMessenger/TinyASR) and the [tinyasr](https://github.com/dkaraush/tinyasr) engine (commit `39021c5`, in `engine/`, Apache-2.0 since 29 December 2026). Translation is [TinyTranslate](https://github.com/dkaraush/tinytranslate) (commit `7a5531c`, in `translate/`, Apache-2.0). Dictagram turns them into a Windows app. Icons and fonts come from [Telegram for Android](https://github.com/DrKLO/Telegram) (see `assets/telegram/NOTICE.txt`), speech detection is [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), and the sound dots follow the layout of TelegramMessenger/Dictator (MIT, © 2026 Telegram Messenger LLP).
 
 **An independent project, not affiliated with or endorsed by Telegram.**
 

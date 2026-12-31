@@ -791,12 +791,12 @@ impl App {
     }
 
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
-    fn deliver(&mut self, id: u64, target: HWND, text: &str, audio: &str) -> bool {
+    fn deliver(&mut self, id: u64, target: HWND, text: &str, said: &str, audio: &str) -> bool {
         // a translation had its commands applied already, in the language spoken
-        let tidied = if self.cfg.translate_to.is_empty() { self.tidy(text) } else { text.to_owned() };
+        let tidied = if self.cfg.translate_to.is_empty() && said.is_empty() { self.tidy(text) } else { text.to_owned() };
         let text = tidied.as_str();
         if self.cfg.history && (!text.is_empty() || !audio.is_empty()) {
-            history::add(&mut self.history, text, audio, self.cfg.keep_audio as usize);
+            history::add(&mut self.history, text, said, audio, self.cfg.keep_audio as usize);
         } else {
             history::discard(audio);
         }
@@ -914,13 +914,14 @@ impl App {
         let again = self.shared.lock().unwrap().again.take();
         let failed = !error.is_empty();
         for audio in std::mem::take(&mut self.shared.lock().unwrap().rescued) {
-            history::add(&mut self.history, "", &audio, self.cfg.keep_audio as usize);
+            history::add(&mut self.history, "", "", &audio, self.cfg.keep_audio as usize);
         }
         if let Some((audio, outcome)) = &again {
             match outcome {
                 Ok(text) if !text.trim().is_empty() => {
                     if let Some(e) = self.history.iter_mut().find(|e| e.audio == *audio) {
                         e.text = text.clone();
+                        e.said.clear();
                         history::save(&self.history);
                         self.status = "Written out again. Click the line to copy it.".into();
                     }
@@ -948,13 +949,13 @@ impl App {
             self.status = n;
         }
         self.mark_update();
-        for (id, text, audio) in results {
+        for (id, text, audio, said) in results {
             let Some(target) = self.pending.remove(&id) else {
                 history::discard(&audio);
                 continue;
             };
             // the popup stays until the words are placed, so a slow program never looks like a hang
-            if !self.deliver(id, target, &text, &audio) && !(failed && id == self.utterance) {
+            if !self.deliver(id, target, &text, &said, &audio) && !(failed && id == self.utterance) {
                 self.put_away(id);
             }
         }
@@ -1053,9 +1054,15 @@ impl App {
         let board = self.board.lock().unwrap();
         let waiting = board.iter().find(|(k, t)| k.ends_with("_out.ttpack") && t.done < t.total && !matches!(t.phase, downloads::Phase::Queued | downloads::Phase::Failed(_)));
         match waiting {
-            Some((_, t)) => format!("{} {}%", language_name(code), t.done * 100 / t.total.max(1)),
+            Some((_, t)) => format!("\u{2193} {}%", t.done * 100 / t.total.max(1)),
             None => language_name(code).to_string(),
         }
+    }
+
+    /// The languages spoken here, as the translation files name them.
+    fn spoken(&self) -> Vec<&'static str> {
+        let all = sys::languages();
+        all.iter().filter(|c| !self.cfg.parked(c)).flat_map(|c| c.split(['-', '_'])).filter_map(dictagram::translate::known).collect()
     }
 
     /// Off, the languages to translate into (the tag says what is still to fetch), then the tone.
@@ -1063,6 +1070,7 @@ impl App {
         use dictagram::translate as tr;
         let (dir, every) = (tr::dir(), EVERY.load(Ordering::Relaxed));
         let board = self.board.lock().unwrap();
+        let spoken = self.spoken();
         list.push(popup::header("Translate to"));
         list.push(popup::entry(400, "Off", self.cfg.translate_to.is_empty()));
         for (i, code) in tr::languages().enumerate() {
@@ -1071,10 +1079,12 @@ impl App {
                 continue;
             }
             let mut e = popup::entry(401 + i as u32, language_name(code), code == self.cfg.translate_to);
-            if !ready {
+            // everything a choice of this language would fetch, the spoken ones included
+            let files: std::collections::BTreeMap<&str, u64> = spoken.iter().chain([&code]).flat_map(|c| tr::lacking(&dir, c)).map(|p| (p.0, p.1 as u64)).collect();
+            if !files.is_empty() {
                 e.tag = match downloads::translation_key(code).and_then(|k| board.get(k)) {
                     Some(t) => format!("{}%", t.done * 100 / t.total.max(1)),
-                    None => format!("\u{2193} {} MB", tr::lacking(&dir, code).iter().map(|p| p.1 as u64).sum::<u64>() >> 20),
+                    None => format!("\u{2193} {} MB", files.values().sum::<u64>() >> 20),
                 };
             }
             list.push(e);
@@ -1095,9 +1105,10 @@ impl App {
         self.cfg.translate_to = code.unwrap_or("").into();
         self.cfg.save();
         let Some(code) = code else { return };
-        let (dir, spoken) = (tr::dir(), sys::languages());
-        let mine = spoken.iter().filter(|c| !self.cfg.parked(c)).flat_map(|c| c.split(['-', '_'])).filter_map(tr::known);
-        let mut wanted: Vec<&str> = std::iter::once(code).chain(mine).filter(|c| !tr::has(&dir, c)).collect();
+        let dir = tr::dir();
+        let mut wanted = self.spoken();
+        wanted.push(code);
+        wanted.retain(|c| !tr::has(&dir, c));
         wanted.sort_unstable();
         wanted.dedup();
         for c in wanted {
