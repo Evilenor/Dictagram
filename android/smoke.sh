@@ -77,7 +77,7 @@ adb shell input tap 36 $(row 4); adb shell input tap 108 $(row 4); shot emoji
 packs=https://raw.githubusercontent.com/dkaraush/tinytranslate/7a5531ca12c0712394664dd7dc9f94d888c9a6c5/models
 for _ in 1 2 3 4 5; do adb root && break; sleep 3; done   # adbd sometimes closes the connection as it restarts
 adb wait-for-device; sleep 3
-for n in core en en_in fa fa_out; do
+for n in core en en_in en_out fa fa_in fa_out; do
   curl -fsSL --retry 3 $packs/$n.ttpack.gz | gunzip > $n.ttpack
   adb push $n.ttpack /data/local/tmp/ > /dev/null
 done
@@ -92,6 +92,14 @@ sleep 2
 adb shell input tap 300 $((top + 21 * 175 / 100))
 sleep 30; adb exec-out screencap -p > shots/translated.png
 has "سلام" || { echo "the typed text was not translated"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
+# the translation page: both languages show as downloaded, and choosing one says it is ready
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page languages --ei tab 1
+sleep 5; adb exec-out screencap -p > shots/translation-languages.png
+has "Downloaded" || { echo "the downloaded translations are not marked so"; exit 1; }
+tap "Persian" || { echo "Persian is not offered as a target"; exit 1; }
+shot translation-ready
+has "Translates both ways" || { echo "the chosen translation does not say it is ready"; exit 1; }
+tap "Off"   # the dictation further down is not to be translated
 # word suggestions, end to end: the list goes where a download would put it, and the word offered in the middle is tapped
 lists=https://raw.githubusercontent.com/hermitdave/FrequencyWords/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018
 curl -fsSL --retry 3 $lists/en/en_50k.txt -o en.txt

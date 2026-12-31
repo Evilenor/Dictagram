@@ -123,43 +123,62 @@ private fun SettingsActivity.textTab(page: LinearLayout) {
 }
 
 private fun SettingsActivity.translateTab(page: LinearLayout) {
-    val target = Translation.target(this)
-    val known = (Translation.installed(this) + target).filter { it.isNotEmpty() }.distinct()
-    val card = ui.card(page, "globe", "Translate dictation to", "Done on this phone; nothing is sent")
-    ui.chips(card.body, listOf("" to "Off") + known.map { it to Models.name(it) }, { Translation.target(this) }) {
-        Translation.choose(this, it)
-        redraw()
-    }
-    ui.actions(card.body, listOf("More languages" to { go("languages", 1) }))
-    if (target.isNotEmpty()) packStatus(page, target)
+    targetCard(page, true)
     ui.option(page, "text", "Type the original too", "The words as spoken, then the translation", "keepOriginal", false)
     ui.option(page, "clock", "Translate while I speak", "Small phones translate when you finish", "livePreview", true)
     ui.note(page, "The translate key on the keyboard also translates what you typed or selected.")
 }
 
-/** Whether the chosen translation is on the phone, and getting it. */
+internal fun megabytes(bytes: Long) = "${(bytes + 999_999) / 1_000_000} MB"
+
+/** The language dictation and typed text are translated into, and what that still needs. */
+internal fun SettingsActivity.targetCard(page: LinearLayout, more: Boolean) {
+    val target = Translation.target(this)
+    val known = (Translation.installed(this) + target).filter { it.isNotEmpty() }.distinct()
+        .ifEmpty { Translation.suggested(this) }
+    val card = ui.card(page, "globe", "Translate into", "Done on this phone; nothing is sent")
+    ui.chips(card.body, listOf("" to "Off") + known.map { it to Models.name(it) }, { Translation.target(this) }) {
+        Translation.choose(this, it)
+        redraw()
+    }
+    if (more) ui.actions(card.body, listOf("More languages" to { go("languages", 1) }))
+    if (target.isNotEmpty()) packStatus(page, target)
+}
+
+/** "Persian \u21c4 English": whether both sides are on the phone, and getting them. */
 internal fun SettingsActivity.packStatus(page: LinearLayout, target: String) {
-    val card = ui.card(page, "download", "${Models.name(target)} translation", " ")
+    val pair = Translation.pair(this, target)
+    val from = pair.dropLast(1).joinToString(", ") { Models.name(it) }
+    val card = ui.card(page, "download", "$from  \u21c4  ${Models.name(target)}", " ")
     val bar = Bar(this)
     ui.add(card.body, bar, 8)
-    val get = ui.chip("Download") { Translation.download(this, target) }
+    val get = ui.chip("Download") {
+        Translation.download(this, pair.filter { !Translation.has(this, it) })
+    }
     ui.add(card.body, ui.line().apply { addView(get) }, 8)
-    var last = -100
+    var last = ""
     live.add {
-        val percent = Translation.progress
-        if (percent != last) {
-            last = percent
-            val missing = if (percent >= 0) emptyList() else Translation.missing(this, target)
-            card.hint.text = when {
-                percent >= 0 -> "Downloading $percent%"
-                percent == Translation.FAILED -> "The download stopped"
-                missing.isEmpty() -> "Ready"
-                else -> "${(missing.sumOf { it.size } + 999_999) / 1_000_000} MB to download"
-            }
-            bar.percent = percent.coerceAtLeast(0)
-            bar.visibility = if (percent >= 0) View.VISIBLE else View.GONE
-            get.text = if (percent == Translation.FAILED) "Retry" else "Download"
-            get.visibility = if (percent < 0 && missing.isNotEmpty()) View.VISIBLE else View.GONE
+        // one language downloads at a time, in the order of the pair
+        val busy = pair.firstOrNull { (Translation.progress[it] ?: -1) >= 0 }
+        val percent = busy?.let { Translation.progress[it] } ?: 0
+        val failed = busy == null && pair.any { Translation.progress[it] == Translation.FAILED }
+        val lacking = if (busy != null) emptyList() else Translation.lacking(this, pair)
+        val line = when {
+            busy != null -> "Downloading ${Models.name(busy)}  \u00b7  $percent%"
+            failed -> "The download stopped. It continues where it was."
+            lacking.isEmpty() -> "Ready. Translates both ways, without the internet."
+            !Translation.hasEngine(this) -> "${megabytes(lacking.sumOf { it.size })} to download, " +
+                "${megabytes(Translation.engineSize)} of it the translator, which every language shares"
+            else -> "${megabytes(lacking.sumOf { it.size })} to download"
+        }
+        // only when it changed: the same text again would redraw the page twice a second
+        if (line != last) {
+            last = line
+            card.hint.text = line
+            bar.percent = percent
+            bar.visibility = if (busy != null) View.VISIBLE else View.GONE
+            get.text = if (failed) "Retry" else "Download"
+            get.visibility = if (busy == null && lacking.isNotEmpty()) View.VISIBLE else View.GONE
         }
     }
 }

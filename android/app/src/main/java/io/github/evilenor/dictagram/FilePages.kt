@@ -226,34 +226,70 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
 }
 
 private fun SettingsActivity.translationPacks(page: LinearLayout) {
-    val target = Translation.target(this)
-    if (target.isNotEmpty()) packStatus(page, target)
-    ui.note(page, "Choose the language to translate into. Typed text is also translated back into your own.")
+    // the target and its state, filled again when a download ends, without losing the search below
+    val head = ui.column()
+    fun fillHead() {
+        head.removeAllViews()
+        val before = live.size
+        targetCard(head, false)
+        // filled at once, not at the next tick: its Download button would show for half a second
+        live.drop(before).forEach { it() }
+    }
+    ui.add(page, head)
+    fillHead()
+    ui.note(page, "One download per language, and it translates both ways. You need two: yours and the " +
+        "other one. The first also brings the translator (${megabytes(Translation.engineSize)}).")
     val list = ui.column()
+    val rows = ArrayList<() -> Unit>()
     fun fill(query: String) {
         list.removeAllViews()
-        val found = Translation.languages.filter { Models.name(it).contains(query.trim(), ignoreCase = true) }
-        val installed = Translation.installed(this).toSet()
-        val (here, away) = found.partition { it in installed || it == target }
+        rows.clear()
+        val found = Translation.languages.filter { Translation.label(it).contains(query.trim(), ignoreCase = true) }
+        val (here, away) = found.partition { Translation.has(this, it) }
         fun row(code: String) {
-            val on = code == target
-            val chip = ui.chip(if (on) "In use" else "Use") {
-                Translation.choose(this, if (on) "" else code)
-                if (!on && Translation.missing(this, code).isNotEmpty()) Translation.download(this, code)
-                redraw()
+            val chip = ui.chip("") {}
+            val card = ui.card(list, null, Translation.label(code), " ", chip)
+            val bar = Bar(this)
+            ui.add(card.body, bar, 8)
+            chip.setOnClickListener {
+                if (Translation.has(this, code)) {
+                    confirm("Delete ${Models.name(code)} translation?", "Delete") {
+                        Translation.delete(this, code)
+                        if (Translation.target(this) == code) Translation.choose(this, "")
+                        redraw()
+                    }
+                } else Translation.download(this, listOf(code))
             }
-            ui.paint(chip, on)
-            val card = ui.card(list, null, Models.name(code), if (code in installed) "Downloaded" else "", chip)
-            if (code in installed) ui.actions(card.body, listOf("Delete" to {
-                confirm("Delete ${Models.name(code)} translation?", "Delete") {
-                    for (part in listOf("", "_in", "_out")) File(Translation.dir(this), "$code$part.ttpack").delete()
-                    if (on) Translation.choose(this, "")
-                    redraw()
+            var last = -100
+            rows.add {
+                val percent = Translation.progress[code]
+                val has = percent == null && Translation.has(this, code)
+                val now = percent ?: if (has) -2 else -3
+                if (now != last) {
+                    val arrived = last >= 0 && has
+                    last = now
+                    val size = megabytes(Translation.size(code))
+                    card.hint.text = when {
+                        has -> "Downloaded  \u00b7  $size"
+                        percent == null -> size
+                        percent < 0 -> "The download stopped. It continues where it was."
+                        else -> "Downloading  \u00b7  $percent%"
+                    }
+                    bar.percent = percent ?: 0
+                    bar.visibility = if (percent != null && percent >= 0) View.VISIBLE else View.GONE
+                    chip.text = when {
+                        has -> "Delete"
+                        percent == null -> "Download"
+                        percent < 0 -> "Retry"
+                        else -> "$percent%"
+                    }
+                    ui.paint(chip, !has && percent == null)
+                    if (arrived) fillHead()
                 }
-            }))
+            }
         }
         if (here.isNotEmpty()) {
-            ui.title(list, "Yours")
+            ui.title(list, "Downloaded")
             here.forEach { row(it) }
         }
         if (away.isNotEmpty()) {
@@ -261,10 +297,12 @@ private fun SettingsActivity.translationPacks(page: LinearLayout) {
             away.forEach { row(it) }
         }
         if (found.isEmpty()) ui.note(list, "No language by that name")
+        rows.forEach { it() }
     }
     ui.search(page, "Type to search languages") { fill(it) }
     ui.add(page, list)
     fill("")
+    live.add { rows.forEach { it() } }
 }
 
 private fun size(dir: File): Long = dir.listFiles()?.sumOf { if (it.isDirectory) size(it) else it.length() } ?: 0L

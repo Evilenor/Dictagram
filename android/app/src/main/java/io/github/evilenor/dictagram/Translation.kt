@@ -9,6 +9,8 @@ import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /** The translation packs (dkaraush/tinytranslate, run on the phone): which are needed, and fetching them. */
 object Translation {
@@ -22,62 +24,102 @@ object Translation {
             .sortedBy { Locale(it).getDisplayLanguage(Locale.ENGLISH) }
     }
 
-    /** percent while downloading; [IDLE] or [FAILED] otherwise */
-    @Volatile var progress = -2
-        private set
-    const val IDLE = -2
+    /** language -> percent while it waits or downloads, [FAILED] after it stopped */
+    val progress = ConcurrentHashMap<String, Int>()
     const val FAILED = -1
+    // one at a time: the first one also brings the translator, which the others share
+    private val queue = Executors.newSingleThreadExecutor()
+    private const val ENGINE = "core.ttpack"
 
     fun dir(c: Context) = File(Models.dir(c), "translate").apply { mkdirs() }
     fun target(c: Context) = Models.prefs(c).getString("translate", "") ?: ""
 
-    fun choose(c: Context, code: String) {
-        Models.prefs(c).edit().putString("translate", code).apply()
-        if (progress == FAILED) progress = IDLE
+    fun choose(c: Context, code: String) = Models.prefs(c).edit().putString("translate", code).apply()
+
+    private fun onPhone(c: Context, name: String) = File(dir(c), name).exists()
+
+    /** what one language is made of: enough to translate both from it and into it */
+    private fun parts(code: String) = listOf("", "_in", "_out").mapNotNull { packs["$code$it.ttpack"] }
+
+    fun has(c: Context, code: String) = onPhone(c, ENGINE) && parts(code).all { onPhone(c, it.name) }
+
+    /** bytes of one language, without the shared translator */
+    fun size(code: String) = parts(code).sumOf { it.size }
+
+    val engineSize get() = packs[ENGINE]?.size ?: 0L
+
+    fun hasEngine(c: Context) = onPhone(c, ENGINE)
+
+    /** the English name, and the language's own name for itself */
+    fun label(code: String): String {
+        val english = Models.name(code)
+        val own = Locale(code).getDisplayLanguage(Locale(code))
+        return if (own.isEmpty() || own.equals(english, true)) english else "$english  \u00b7  $own"
     }
 
-    private fun has(c: Context, name: String) = File(dir(c), name).exists()
-
     fun ready(c: Context, from: String, to: String) =
-        from != to && from.isNotEmpty() && to.isNotEmpty() && Languages.needed(from, to).all { has(c, it) }
+        from != to && from.isNotEmpty() && to.isNotEmpty() && Languages.needed(from, to).all { onPhone(c, it) }
 
-    /** the targets whose packs are on the phone */
-    fun installed(c: Context) = languages.filter { has(c, "${it}_out.ttpack") }
+    /** the languages that are wholly on the phone */
+    fun installed(c: Context) = languages.filter { has(c, it) }
 
-    /** What is still to fetch to translate what this person speaks into [to], and typed text back. */
-    fun missing(c: Context, to: String): List<Pack> {
+    /**
+     * The languages a translation into [to] is made between: what this person speaks (or English, or Persian,
+     * for typed text going back) and, last, [to] itself.
+     */
+    fun pair(c: Context, to: String): List<String> {
         if (to.isEmpty()) return emptyList()
         val chosen = Models.prefs(c).getString("speech", "") ?: ""
         val spoken = if (chosen.isNotEmpty()) listOf(chosen) else Models.installed(c)
-        val back = Languages.other(to, to)
-        val directions = (spoken + back).filter { it != to && it in languages }.map { it to to } + (to to back)
-        return directions.flatMap { Languages.needed(it.first, it.second) }.distinct()
-            .filter { !has(c, it) }.mapNotNull { packs[it] }
+        val from = spoken.filter { it != to && it in languages }
+            .ifEmpty { listOf(phone().takeIf { it != to && it in languages } ?: Languages.other(to, to)) }
+        return from.distinct() + to
     }
 
-    fun download(c: Context, to: String) {
-        synchronized(this) {
-            if (progress >= 0) return
-            progress = 0
-        }
+    /** the phone's own language, under the code the packs use (Android still gives some by their old one) */
+    private fun phone() = when (val code = Locale.getDefault().language) {
+        "iw" -> "he"
+        "in" -> "id"
+        else -> code
+    }
+
+    /** what to offer before anything is downloaded: what this person speaks, what the phone is in, English */
+    fun suggested(c: Context) =
+        (Models.installed(c) + phone() + "en").filter { it in languages }.distinct().take(3)
+
+    /** what is still to fetch for these languages, the translator included */
+    fun lacking(c: Context, codes: List<String>): List<Pack> =
+        (listOfNotNull(packs[ENGINE]) + codes.flatMap { parts(it) }).distinct().filter { !onPhone(c, it.name) }
+
+    fun download(c: Context, codes: List<String>) {
         val app = c.applicationContext
-        Thread {
-            try {
-                val wanted = missing(app, to)
-                val total = wanted.sumOf { it.size }.coerceAtLeast(1)
-                var done = 0L
-                for (pack in wanted) {
-                    Models.fetch(dir(app), pack, listOf(SOURCE)) { percent ->
-                        progress = ((done + pack.size * percent / 100) * 100 / total).toInt()
+        for (code in codes) {
+            if ((progress[code] ?: FAILED) >= 0) continue
+            progress[code] = 0
+            queue.execute {
+                try {
+                    val wanted = lacking(app, listOf(code))
+                    val total = wanted.sumOf { it.size }.coerceAtLeast(1)
+                    var done = 0L
+                    for (pack in wanted) {
+                        Models.fetch(dir(app), pack, listOf(SOURCE)) { percent ->
+                            progress[code] = ((done + pack.size * percent / 100) * 100 / total).toInt()
+                        }
+                        done += pack.size
                     }
-                    done += pack.size
+                    progress.remove(code)
+                } catch (e: Exception) {
+                    Log.w("Dictagram", "translation download: $e", e)
+                    progress[code] = FAILED
                 }
-                progress = IDLE
-            } catch (e: Exception) {
-                Log.w("Dictagram", "translation download: $e", e)
-                progress = FAILED
             }
-        }.start()
+        }
+    }
+
+    fun delete(c: Context, code: String) {
+        parts(code).forEach { File(dir(c), it.name).delete() }
+        // the translator is of no use without a language
+        if (dir(c).list()?.all { it == ENGINE } == true) File(dir(c), ENGINE).delete()
     }
 }
 
