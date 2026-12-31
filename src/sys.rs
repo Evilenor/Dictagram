@@ -140,7 +140,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: false, live_commands: false, say_lang: String::new(), agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
+        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: true, live_commands: true, say_lang: String::new(), agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
     }
 
     pub fn load() -> Config {
@@ -151,6 +151,8 @@ impl Config {
         let mut c = Config::new();
         // 0.1.5 wrote "mute=false" for everyone who never chose it; that is turned on once
         let mut chosen = false;
+        // up to 0.1.7 "voice_commands=false" was written for everyone: both are turned on once
+        let mut voiced = false;
         let mut old = (MOD_CONTROL | MOD_SHIFT, VK_SPACE as u32);
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
@@ -195,6 +197,7 @@ impl Config {
                 "cancel_mods" => c.cancel_mods = v.parse().unwrap_or(0),
                 "mute" => c.mute = v == "true",
                 "mute_set" => chosen = true,
+                "voice_set" => voiced = true,
                 "paste_way" if PASTE_WAYS.contains(&v) => c.paste_way = v.to_string(),
                 "keep_clipboard" => c.keep_clipboard = v == "true",
                 "keep_audio" => c.keep_audio = v.parse().unwrap_or(c.keep_audio),
@@ -202,6 +205,8 @@ impl Config {
             }
         }
         c.mute |= !chosen;
+        c.voice_commands |= !voiced;
+        c.live_commands |= !voiced;
         // a damaged file must never turn a plain letter into a shortcut for the whole PC
         if c.again_vk != 0 && (c.again_mods, c.again_vk) != (0, AGAIN_ARROW) && !shortcut_fits(c.again_mods, c.again_vk) {
             (c.again_mods, c.again_vk) = (0, AGAIN_ARROW);
@@ -224,7 +229,7 @@ impl Config {
             c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.voice_commands, c.agent_server, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let more = format!(
-            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nlive_commands={}\nsay_lang={}\nmute_set=1\n",
+            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nlive_commands={}\nsay_lang={}\nmute_set=1\nvoice_set=1\n",
             c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods, c.live_commands, c.say_lang
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
@@ -1409,6 +1414,14 @@ pub fn languages() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spoken_commands_are_on_until_switched_off() {
+        let old = super::Config::read("voice_commands=false\n");
+        assert!(old.voice_commands && old.live_commands);
+        let chosen = super::Config::read("voice_commands=false\nlive_commands=false\nvoice_set=1\n");
+        assert!(!chosen.voice_commands && !chosen.live_commands);
+    }
+
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 

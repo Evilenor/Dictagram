@@ -309,7 +309,7 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
-        Item::Commands => Icon::Pen, Item::LiveCommands => Icon::Lines, Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
+        Item::Commands => Icon::Mic, Item::LiveCommands => Icon::Transcribe, Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
         Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::Motion => Icon::Swap, Item::News => Icon::Lines,
         _ => return None,
     })
@@ -344,6 +344,8 @@ struct Page<'a> {
     terse: bool,
     entered: f32,
     card_no: usize,
+    /// The next group is one card: a setting and what hangs off it.
+    linked: bool,
 }
 
 impl Page<'_> {
@@ -473,6 +475,14 @@ impl Page<'_> {
         self.y += 34.0 * s;
     }
 
+    /// A setting and what hangs off it, as one card.
+    fn bundle(&mut self, rows: Vec<Row>) {
+        self.linked = true;
+        self.group(rows);
+        self.linked = false;
+        self.y += 6.0 * self.s;
+    }
+
     fn group(&mut self, rows: Vec<Row>) {
         let s = self.s;
         let terse = self.terse;
@@ -483,6 +493,25 @@ impl Page<'_> {
         self.y += rise;
         self.heading();
         let screen = self.pix.height() as f32;
+        // one card for all the rows, with a line from the first icon to each of the others
+        if self.linked {
+            let tall = rows.iter().map(height).sum::<f32>() + 4.0 * s;
+            crate::overlay::slab(&mut self.pix, [self.x, self.y, self.w, tall], 28.0 * s, [12, 12, 15], true, s);
+            self.y += 6.0 * s;
+            let (rail, cx) = ([92, 150, 255, 255], self.x + 31.0 * s);
+            let first = self.y + (height(&rows[0]) - 8.0 * s) / 2.0;
+            let (mut top, mut last) = (self.y, first);
+            for (i, r) in rows.iter().enumerate() {
+                if i > 0 {
+                    last = top + (height(r) - 8.0 * s) / 2.0;
+                    line(&mut self.pix, (cx, last), (cx + 11.0 * s, last), rail, 2.0 * s);
+                }
+                top += height(r);
+            }
+            if rows.len() > 1 {
+                line(&mut self.pix, (cx, first + 19.0 * s), (cx, last), rail, 2.0 * s);
+            }
+        }
         for (_i, r) in rows.iter().enumerate() {
             let (y, h) = (self.y, height(r));
             self.y += h;
@@ -492,7 +521,9 @@ impl Page<'_> {
             if y + h < 0.0 || y > screen {
                 continue;
             }
-            crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [12, 12, 15], true, s);
+            if !self.linked {
+                crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [12, 12, 15], true, s);
+            }
             let over = (r.item.is_some() && self.hover == r.item) || r.extra.is_some_and(|e| self.hover == Some(e.1) || matches!((e.1, self.hover), (Item::Forget(i), Some(Item::Again(j) | Item::Play(j) | Item::Star(j))) if i == j));
             if over {
                 fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], (h - 6.0 * s) / 2.0, [255, 255, 255, (16.0 * self.glow) as u8]);
@@ -1658,7 +1689,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let column = (w as f32 - 100.0 * s).min(620.0 * s);
     let slide = 0.0;
     let x = 86.0 * s + (w as f32 - 100.0 * s - column) / 2.0;
-    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: false, entered: m.entered, card_no: 0 };
+    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: false, entered: m.entered, card_no: 0, linked: false };
     if let Some(o) = &m.onboard {
         return onboard::draw(g, m, o, scroll);
     }
@@ -1730,21 +1761,22 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             }
             if section == 2 {
             
-            let mut rows = vec![
+            g.group(vec![
                 row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
                 row("Drop the last full stop", "For chat messages and search boxes", Right::Switch(m.no_period), Item::NoPeriod),
                 row("Numbers as 0-9", "Instead of your script's own digits", Right::Switch(m.latin_digits), Item::Digits),
-                row("Spoken punctuation", "Say marks and edits, in your own languages", Right::Switch(m.voice_commands), Item::Commands),
-            ];
+                row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
+            ]);
+            // the switch and everything that only matters while it is on, as one card
+            g.title("Voice commands");
+            let mut rows = vec![row("Spoken punctuation", "Say marks and edits, in your own languages", Right::Switch(m.voice_commands), Item::Commands)];
             if m.voice_commands {
-                rows.push(row("Show it as you speak", "The panel carries out each command while you talk", Right::Switch(m.live_commands), Item::LiveCommands));
+                let under = |r: Row| Row { badge: Some("sub"), ..r };
+                rows.push(under(row("Show it as you speak", "Commands happen while you talk", Right::Switch(m.live_commands), Item::LiveCommands)));
+                let say = format!("{}, {}", dictagram::asr::native_name(m.say_in), if m.say_auto { "picked automatically" } else { "picked by you" });
+                rows.push(under(row("What you can say", &say, Right::Nothing, Item::SayOpen)));
             }
-            rows.push(row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words));
-            let say = format!("{}, {}", dictagram::asr::native_name(m.say_in), if m.say_auto { "picked automatically" } else { "picked by you" });
-            if m.voice_commands {
-                rows.push(row("What you can say", &say, Right::Nothing, Item::SayOpen));
-            }
-            g.group(rows);
+            g.bundle(rows);
             }
             if section == 3 {
             g.title("After you speak");
