@@ -60,6 +60,9 @@ fn main() {
     names.sort();
     let mut e = Engine::open(models_dir()).unwrap();
     e.only = only;
+    if let Some(n) = std::env::var("BENCH_THREADS").ok().and_then(|n| n.parse().ok()) {
+        e.set_threads(n);
+    }
     let (mut wrong, mut total) = (BTreeMap::<String, usize>::new(), BTreeMap::<String, usize>::new());
     for p in names {
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
@@ -113,5 +116,11 @@ fn main() {
     }
     for (k, v) in &wrong {
         println!("WER {k}: {:.1}% ({v}/{})", *v as f64 * 100.0 / total[k] as f64, total[k]);
+    }
+    // Linux and Android: the most memory the run held
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status")
+        && let Some(peak) = status.lines().find(|l| l.starts_with("VmHWM"))
+    {
+        println!("{peak}");
     }
 }

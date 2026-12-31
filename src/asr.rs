@@ -190,6 +190,13 @@ impl Engine {
         Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, missed: false, home: "fa".into() })
     }
 
+    /// How many threads the models run on (by default half the cores, at most 4).
+    pub fn set_threads(&mut self, threads: usize) {
+        self.threads = threads.clamp(1, 8);
+        self.lid.set_threads(self.threads);
+        self.loaded.clear(); // a running dictation keeps its own hold on the old one
+    }
+
     pub fn set_paragraphs(&mut self, on: bool) {
         if self.paragraphs != on {
             self.paragraphs = on;

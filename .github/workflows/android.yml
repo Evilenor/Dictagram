@@ -109,6 +109,26 @@ jobs:
           name: shots-api${{ matrix.api }}
           path: shots
 
+  # the engine's speed tool for a phone, built only when asked for: [bench] in the commit message
+  bench:
+    if: contains(github.event.head_commit.message, '[bench]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a --platform 21 build --release --example bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-arm64
+          path: target/aarch64-linux-android/release/examples/bench
+
   windows:
     # the shared files must still compile for Windows
     runs-on: windows-latest
