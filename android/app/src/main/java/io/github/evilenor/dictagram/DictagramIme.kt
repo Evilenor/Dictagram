@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
@@ -28,7 +29,7 @@ class DictagramIme : InputMethodService() {
         @Volatile var visible = false
         /** settings the keys are built from */
         private val LOOK = setOf("theme", "numbers", "arrows", "popups", "haptics", "sound", "animations",
-            "keyHeight", "longPress", "autoCaps", "boards")
+            "keyHeight", "longPress", "autoCaps", "boards", "swipe")
     }
 
     private lateinit var voice: Voice
@@ -65,6 +66,10 @@ class DictagramIme : InputMethodService() {
     private var fixed: Triple<String, String, String>? = null
     /** a word the person took back from the correction */
     private var kept = ""
+
+    /** the word a swipe wrote, how it stands in the text, and everything the swipe may have meant */
+    private class Swiped(val board: Board, val word: String, val text: String, val readings: List<String>)
+    private var swiped: Swiped? = null
     private val main = Handler(Looper.getMainLooper())
     private val refresh = Runnable { offer() }
 
@@ -90,6 +95,7 @@ class DictagramIme : InputMethodService() {
     override fun onCreateInputView(): View {
         val keyboard = KeyboardView(this, ::key)
         keyboard.switched = ::later
+        keyboard.glided = ::glide
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
         val faces = EmojiView(this, ::key, ::backToKeys) { !incognito }.apply { visibility = View.GONE }
         val copied = ClipView(this, ::insert, ::backToKeys).apply { visibility = View.GONE }
@@ -182,6 +188,7 @@ class DictagramIme : InputMethodService() {
         autoSpace = false
         fixed = null
         kept = ""
+        swiped = null
         later()
         style()
         keys?.enter = enterIcon(info)
@@ -192,6 +199,8 @@ class DictagramIme : InputMethodService() {
         visible = false
         voice.cancel()
         showKeys()
+        swiped?.let(::accept)
+        swiped = null
         Dictionaries.save(this)
         super.onFinishInputView(finishingInput)
     }
@@ -213,11 +222,16 @@ class DictagramIme : InputMethodService() {
         val keyboard = keys ?: return
         if (!visible || keyboard.visibility != View.VISIBLE) return
         keyboard.copied = if (incognito) "" else Clips.offered()
+        // a swipe cannot wait for its word list: it is read before the first stroke
+        if (!passwordField() && Models.prefs(this).getBoolean("swipe", true))
+            Dictionaries.lexicon(this, keyboard.typing, ::later)
         keyboard.suggest(words(keyboard.typing))
     }
 
     private fun words(board: Board): List<String> {
         val input = currentInputConnection
+        // after a swipe, its other readings stand above the keys, the written one in the middle
+        swiped?.let { if (stands(it)) return it.readings }
         if (!offers || selecting || input == null) return emptyList()
         val before = input.getTextBeforeCursor(64, 0) ?: return emptyList()
         val after = input.getTextAfterCursor(1, 0)
@@ -293,6 +307,63 @@ class DictagramIme : InputMethodService() {
         lastSpace = 0
         // keeping one's own spelling says it is meant
         learn(board, Suggest.previous(before), word, if (word == typed) 2 else 1)
+    }
+
+    /** The swiped word is still right before the cursor. */
+    private fun stands(last: Swiped) =
+        currentInputConnection?.getTextBeforeCursor(last.text.length, 0)?.toString() == last.text
+
+    /** What a swipe wrote was neither taken back nor changed: it is learned. */
+    private fun accept(last: Swiped) {
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString() ?: return
+        if (before.endsWith(last.text))
+            learn(last.board, Suggest.word(before.removeSuffix(last.text).trimEnd(' ')), last.word)
+    }
+
+    /** A word was drawn over the letters: the likeliest reading is written, the others are offered. */
+    private fun glide(stroke: Stroke) {
+        val input = currentInputConnection ?: return
+        val board = keys?.typing ?: return
+        swiped?.let(::accept)
+        swiped = null
+        fixed = null
+        Clips.used()
+        keys?.copied = ""
+        val lexicon = Dictionaries.lexicon(this, board, ::later)
+        if (lexicon == null) {
+            if (!Dictionaries.has(this, board.code)) tell("Download the ${board.english} dictionary to swipe words")
+            return
+        }
+        val start = SystemClock.uptimeMillis()
+        val like = when (stroke.shift) { 2 -> "AA"; 1 -> "A"; else -> "a" }
+        val readings = stroke.words(lexicon, Dictionaries.learned(this), board.code)
+            .map { Suggest.shape(board.code, Suggest.contracted(board.code, it), like) }.distinct()
+        // counts and timing only, never the words
+        Log.i("Dictagram", "swipe: ${readings.size} readings in ${SystemClock.uptimeMillis() - start} ms")
+        val word = readings.firstOrNull() ?: return
+        // a swiped word brings its own space after a word or a sign
+        val last = input.getTextBeforeCursor(1, 0)?.firstOrNull()
+        val lead = if (!careful && last != null && last != '\'' && last != '’' &&
+            (Suggest.letter(last) || last.isDigit() || last in Suggest.SIGNS)) " " else ""
+        val text = if (careful) word else "$word "
+        input.commitText(lead + text, 1)
+        swiped = Swiped(board, word, text, readings)
+        autoSpace = !careful
+        lastSpace = 0
+        later()
+    }
+
+    /** Another reading of the same swipe takes the place of the written one. */
+    private fun reread(last: Swiped, word: String) {
+        val input = currentInputConnection ?: return
+        val text = if (careful) word else "$word "
+        input.beginBatchEdit()
+        input.deleteSurroundingText(last.text.length, 0)
+        input.commitText(text, 1)
+        input.endBatchEdit()
+        swiped = Swiped(last.board, word, text, listOf(word) + (last.readings - word))
+        autoSpace = !careful
+        later()
     }
 
     private fun type(text: String, spaced: Boolean) {
@@ -371,6 +442,10 @@ class DictagramIme : InputMethodService() {
         fixed = null
         val spaced = autoSpace
         autoSpace = false
+        val last = swiped
+        swiped = null
+        // typing on, or a space or a sign after a swiped word, accepts it
+        if (last != null && act != Act.DELETE && act != Act.SUGGEST) accept(last)
         // the offered copy gives way to typing
         if (act == Act.TEXT || act == Act.SPACE || act == Act.ENTER || act == Act.DELETE) {
             Clips.used()
@@ -381,12 +456,14 @@ class DictagramIme : InputMethodService() {
             Act.SPACE -> if (spaced && input?.getTextBeforeCursor(1, 0)?.toString() == " ") {
                 lastSpace = SystemClock.uptimeMillis()
             } else space()
-            Act.DELETE -> if (!unfix(undo)) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            // right after a swipe the whole word goes at once
+            Act.DELETE -> if (last != null && stands(last)) input?.deleteSurroundingText(last.text.length, 0)
+                else if (!unfix(undo)) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             Act.ENTER -> {
                 finishWord("")
                 sendKeyChar('\n')
             }
-            Act.SUGGEST -> pick(text)
+            Act.SUGGEST -> if (last != null && stands(last)) reread(last, text) else pick(text)
             Act.LEFT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
             Act.RIGHT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
             Act.UP -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP)

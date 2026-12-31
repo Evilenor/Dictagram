@@ -202,6 +202,7 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
 }
 
 private fun SettingsActivity.wordsTab(page: LinearLayout) {
+    ui.option(page, "words", "Swipe to type", "Draw a word through its letters; it uses that language's dictionary", "swipe", true)
     ui.option(page, "text", "Suggest words", "Above the keys while you type", "suggestions", true)
     ui.option(page, "text", "Fix typos on space", "Delete right after brings your own word back", "autocorrect", false)
     ui.option(page, "words", "Learn my words", "Never from password or private fields", "learn", true)

@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.media.AudioManager
 import android.os.SystemClock
@@ -16,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /** The keyboard's colors. Dark like the dictation panel by default; light and "as the phone" can be chosen. */
 class Theme(context: Context) {
@@ -67,7 +69,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         var big = false
     }
 
-    private class Touch(val cell: Cell, val x0: Float) {
+    private class Touch(val cell: Cell, val x0: Float, val y0: Float) {
         var x = x0
         var done = false
         var cursor = false
@@ -132,6 +134,22 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     var switched: () -> Unit = {}
     val typing: Board get() = board
 
+    /** a swiped word: the finger's way, to be read by whoever holds the word lists */
+    var glided: (Stroke) -> Unit = {}
+    private var swipes = true
+    /** the finger that is drawing a word, and the way it has gone: places and times */
+    private var swiping: Touch? = null
+    private var wayX = FloatArray(256)
+    private var wayY = FloatArray(256)
+    private var wayAt = LongArray(256)
+    private var way = 0
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val stretch = Path()
+
     /** the icon of the enter key, from the text field */
     var enter = "enter"
         set(value) { field = value; invalidate() }
@@ -145,6 +163,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         numbers = prefs.getBoolean("numbers", false)
         arrows = prefs.getBoolean("arrows", true)
         popups = prefs.getBoolean("popups", true)
+        swipes = prefs.getBoolean("swipe", true)
         haptics = prefs.getBoolean("haptics", true)
         sound = prefs.getBoolean("sound", false)
         autoCaps = prefs.getBoolean("autoCaps", true)
@@ -228,6 +247,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         }
         rows = list
         live.clear()
+        swiping = null
+        way = 0
         if (measuredHeight != total()) requestLayout()
         if (width > 0) place()
         invalidate()
@@ -272,9 +293,10 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     private fun shifted() = shift > 0 && !board.rtl && !symbols
 
-    /** 1 while a finger is on the key, then fading to 0. */
+    /** 1 while a finger is on the key, then fading to 0. A finger that is drawing a word holds no key down. */
     private fun heat(cell: Cell): Float {
-        if (touchOf(cell) != null) return 1f
+        val on = touchOf(cell)
+        if (on != null && on !== swiping) return 1f
         if (!motion || cell.up == 0L) return 0f
         val left = 1f - (now - cell.up) / FADE
         if (left <= 0f) return 0f
@@ -338,6 +360,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             for (cell in row) draw(canvas, cell, if (zone == Zone.KEYS) ink else 1f)
             if (moving) canvas.restore()
         }
+        trail(canvas)
         var i = 0
         while (i < live.size) {
             val cell = live[i]
@@ -348,6 +371,41 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             }
         }
         if (busy) postInvalidateOnAnimation()
+    }
+
+    /**
+     * The last stretch of a swipe, thick under the finger and thinning out behind it. It is drawn in a few paths
+     * of one strength each, so that the see-through color does not pile up into beads.
+     */
+    private fun trail(c: Canvas) {
+        // without animations the line goes the moment the finger lifts
+        if (!motion && swiping == null) way = 0
+        if (way < 2) return
+        var end = way - 1
+        var drawn = false
+        for (part in 0 until PARTS) {
+            stretch.rewind()
+            stretch.moveTo(wayX[end], wayY[end])
+            var i = end
+            // without animations the whole way stays as long as the finger is down
+            while (i > 0 && (!motion || now - wayAt[i - 1] < TRAIL * (part + 1) / PARTS)) {
+                i--
+                stretch.lineTo(wayX[i], wayY[i])
+            }
+            if (i == end) continue
+            val strength = 1f - part.toFloat() / PARTS
+            line.color = fade(theme.accent, 0.8f * strength)
+            line.strokeWidth = (2f + 7f * strength) * dp
+            c.drawPath(stretch, line)
+            drawn = true
+            end = i
+        }
+        if (swiping != null) {
+            paint.color = theme.accent
+            c.drawCircle(wayX[way - 1], wayY[way - 1], 5 * dp, paint)
+            busy = true
+        } else if (drawn && motion) busy = true
+        else way = 0
     }
 
     private fun draw(c: Canvas, cell: Cell, ink: Float) {
@@ -588,6 +646,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     private fun press(id: Int, x: Float, y: Float) {
         val cell = at(x, y) ?: return
+        // a word being drawn ends where a second finger comes down
+        swiping?.let { finish(it) }
         // fast typing overlaps fingers: the earlier key goes in first
         for (i in 0 until touches.size()) {
             val t = touches.valueAt(i)
@@ -598,7 +658,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             t.choice = -1
         }
         val key = cell.key
-        val touch = Touch(cell, x)
+        val touch = Touch(cell, x, y)
         touches.put(id, touch)
         cell.down = SystemClock.uptimeMillis()
         cell.up = 0L
@@ -643,8 +703,57 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         postDelayed(task, after)
     }
 
-    private fun move(id: Int, x: Float) {
+    private fun trace(x: Float, y: Float) {
+        if (way > 0 && abs(x - wayX[way - 1]) + abs(y - wayY[way - 1]) < 2 * dp) return
+        if (way == wayX.size) {
+            wayX = wayX.copyOf(way * 2)
+            wayY = wayY.copyOf(way * 2)
+            wayAt = wayAt.copyOf(way * 2)
+        }
+        wayX[way] = x
+        wayY[way] = y
+        wayAt[way] = SystemClock.uptimeMillis()
+        way++
+        invalidate()
+    }
+
+    /** A finger that left its letter for another one is drawing a word: the key it began on is not typed. */
+    private fun swipe(t: Touch, x: Float, y: Float): Boolean {
+        if (!swipes || secret || symbols || t.done || t.choice >= 0 || touches.size() != 1 || !Glide.letter(t.cell.key) ||
+            t.cell.zone != Zone.KEYS || hypot(x - t.x0, y - t.y0) < t.cell.box.width() * 0.7f) return false
+        val here = at(x, y) ?: return false
+        if (here === t.cell || here.zone != Zone.KEYS || !Glide.letter(here.key)) return false
+        t.task?.let { removeCallbacks(it) }
+        t.done = true
+        swiping = t
+        live.remove(t.cell)
+        way = 0
+        trace(t.x0, t.y0)
+        trace(x, y)
+        return true
+    }
+
+    private fun finish(t: Touch) {
+        swiping = null
+        var long = 0f
+        for (i in 1 until way) long += hypot(wayX[i] - wayX[i - 1], wayY[i] - wayY[i - 1])
+        // a tap that slid a little is still a tap
+        if (long < t.cell.box.width() * 1.2f) {
+            way = 0
+            return commit(t.cell.key)
+        }
+        val letters = rows.filter { it.first == Zone.KEYS }.flatMap { it.second }.filter { Glide.letter(it.key) }
+        val spots = letters.map { Spot(Glide.letters(it.key), it.box.centerX(), it.box.centerY()) }
+        val wide = letters.map { it.box.width() }.sorted()[letters.size / 2]
+        val drawnWith = if (shifted()) shift else 0
+        if (shift == 1) shift = 0
+        glided(Stroke(Glide(spots, wide), wayX.copyOf(way), wayY.copyOf(way), drawnWith))
+        invalidate()
+    }
+
+    private fun move(id: Int, x: Float, y: Float) {
         val t = touches.get(id) ?: return
+        if (t === swiping) return trace(x, y)
         val moved = abs(x - t.x) >= 1f
         t.x = x
         val act = t.cell.key.act
@@ -678,12 +787,18 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 tick()
                 invalidate()
             }
-        }
+        } else swipe(t, x, y)
     }
 
-    private fun lift(id: Int, x: Float) {
+    private fun lift(id: Int, x: Float, y: Float) {
         val t = touches.get(id) ?: return
         t.task?.let { removeCallbacks(it) }
+        if (t === swiping) {
+            trace(x, y)
+            touches.remove(id)
+            t.cell.up = 0L
+            return finish(t)
+        }
         touches.remove(id)
         t.cell.up = SystemClock.uptimeMillis()
         if (t.cursor) track(false)
@@ -702,6 +817,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         for (i in 0 until touches.size()) touches.valueAt(i).task?.let { removeCallbacks(it) }
         touches.clear()
         live.clear()
+        swiping = null
+        way = 0
         tracking = false
         invalidate()
     }
@@ -716,8 +833,14 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         val i = e.actionIndex
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> press(e.getPointerId(i), e.getX(i), e.getY(i))
-            MotionEvent.ACTION_MOVE -> for (n in 0 until e.pointerCount) move(e.getPointerId(n), e.getX(n))
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> lift(e.getPointerId(i), e.getX(i))
+            MotionEvent.ACTION_MOVE -> for (n in 0 until e.pointerCount) {
+                val id = e.getPointerId(n)
+                // a fast finger reports several places at once: a drawn word needs all of them
+                if (swiping != null && touches.get(id) === swiping)
+                    for (h in 0 until e.historySize) trace(e.getHistoricalX(n, h), e.getHistoricalY(n, h))
+                move(id, e.getX(n), e.getY(n))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> lift(e.getPointerId(i), e.getX(i), e.getY(i))
             MotionEvent.ACTION_CANCEL -> cancel()
         }
         return true
@@ -729,5 +852,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         /** how long a released key glows, ms */
         const val FADE = 150f
         const val FADED = 0.15f
+        /** how long the swipe's line stays behind the finger, ms */
+        const val TRAIL = 320L
+        const val PARTS = 4
     }
 }

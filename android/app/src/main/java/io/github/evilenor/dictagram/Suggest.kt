@@ -31,6 +31,11 @@ class Lexicon(entries: Map<String, Int>, private val near: Map<Char, String> = e
 
     val size get() = words.size
 
+    /** every word with its part of everything written */
+    fun each(see: (String, Float) -> Unit) {
+        for (i in words.indices) see(words[i], counts[i] / total)
+    }
+
     /** 0 for a word that is not known, else its part of everything written */
     fun share(word: String): Float {
         val i = words.binarySearch(word)
@@ -203,6 +208,9 @@ object Suggest {
         if (language == "fa") word.replace('ي', 'ی').replace('ى', 'ی').replace('ك', 'ک') else word
 
     fun low(language: String, word: String) = normal(language, word).lowercase(Locale(language))
+
+    /** an English word swiped without its apostrophe gets it back */
+    fun contracted(language: String, word: String) = if (language == "en") CONTRACTIONS[word] ?: word else word
 
     /** "word count" lines into a map; signs and numbers are left out */
     fun parse(language: String, lines: Sequence<String>): Map<String, Int> {
