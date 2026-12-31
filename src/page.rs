@@ -173,6 +173,7 @@ impl App {
             sounds: self.cfg.sounds,
             no_period: self.cfg.no_period,
             voice_commands: self.cfg.voice_commands,
+            agent_server: self.cfg.agent_server,
             agents: self.agents.clone(),
             latin_digits: self.cfg.latin_digits,
             keep_ready: self.cfg.keep_ready,
@@ -206,6 +207,7 @@ impl App {
             keep_audio: self.cfg.keep_audio,
             history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star, e.key())).collect() } else { Vec::new() },
             query: self.query.clone(),
+            words: self.words.clone(),
             status: self.status.clone(),
             hover: self.page_hover,
             flip: self.flip.map(|(i, t)| (i, (t.elapsed().as_secs_f32() / 0.18).min(1.0))),
@@ -248,11 +250,13 @@ impl App {
     }
 
     fn wheel(&mut self, delta: i16) {
+        let typing = self.words_scrolling();
         self.end_edit(edit::KEEP);
         let limit = (self.full - self.client().1 as f32).max(0.0);
         self.scroll = (self.scroll - delta as f32 / 120.0 * 70.0 * self.s).clamp(0.0, limit);
         self.animate();
         self.refresh();
+        self.words_scrolled(typing);
     }
 
     fn hover_at(&mut self, at: Option<(f32, f32)>) {
@@ -264,20 +268,24 @@ impl App {
         }
     }
 
-    /// Typing on the Languages page searches the list.
+    /// Typing on the Languages, History, or My words page searches the list.
     fn type_char(&mut self, code: u32) {
-        if code == 27 {
-            return; // Escape is handled as a key press
+        if code == 27 || edit::file() == Some(sys::words_file()) {
+            return; // Escape is handled as a key press; inline edits go to Win32 EDIT
         }
-        if !matches!(self.tab, Tab::Languages | Tab::History) || self.onboard.is_some() {
+        let target = if self.tab == Tab::Dictation && self.words.open && self.onboard.is_none() {
+            &mut self.words.query
+        } else if matches!(self.tab, Tab::Languages | Tab::History) && self.onboard.is_none() {
+            &mut self.query
+        } else {
             return;
-        }
+        };
         match code {
             8 => {
-                self.query.pop();
+                target.pop();
             }
             _ => match char::from_u32(code) {
-                Some(c) if !c.is_control() && self.query.chars().count() < 24 => self.query.push(c),
+                Some(c) if !c.is_control() && target.chars().count() < 24 => target.push(c),
                 _ => return,
             },
         }
@@ -346,6 +354,7 @@ impl App {
             Item::NoPeriod => self.cfg.no_period = !self.cfg.no_period,
             Item::Digits => self.cfg.latin_digits = !self.cfg.latin_digits,
             Item::Commands => self.cfg.voice_commands = !self.cfg.voice_commands,
+            Item::AgentServer => self.cfg.agent_server = !self.cfg.agent_server,
             Item::Autostart => {
                 self.cfg.autostart = !(self.cfg.autostart && !sys::autostart_blocked());
                 sys::set_autostart(self.cfg.autostart);
@@ -377,6 +386,12 @@ impl App {
                 _ => crate::player::open(&key),
             }
             unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetTimer(self.page, 6, 16, None) };
+        }
+        if (self.words.open || item == Item::Words) && self.words_click(item) {
+            return None;
+        }
+        if let Item::Tab(_) = item {
+            settings::NEWS.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         // whatever was clicked, the line being edited is kept first
         if !matches!(item, Item::Cue(_)) {
@@ -416,7 +431,7 @@ impl App {
                     self.menu_from = Some(item);
                 }
             }
-            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Commands | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard => self.toggle(item),
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Commands | Item::AgentServer | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard => self.toggle(item),
             Item::PickBox(big) => self.cfg.largest_box = big,
             Item::TalkKey(name) => {
                 self.cfg.talk_key = name.into();
@@ -474,7 +489,17 @@ impl App {
                 crate::overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
             }
             Item::News => {
-                settings::NEWS.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+                if !settings::NEWS.fetch_xor(true, std::sync::atomic::Ordering::SeqCst) {
+                    sys::news_read(env!("CARGO_PKG_VERSION"));
+                }
+                crate::changelog::FLIPPED.store(0, std::sync::atomic::Ordering::SeqCst);
+                self.scroll = 0.0;
+                self.entered = Instant::now();
+                self.animate();
+            }
+            Item::Release(i) => {
+                crate::changelog::FLIPPED.fetch_xor(1 << i.min(63), std::sync::atomic::Ordering::SeqCst);
+                self.animate();
             }
             Item::DataFolder => open(&sys::data_dir()),
             Item::Forget(i) => {
@@ -499,7 +524,7 @@ impl App {
                 history::trim(&mut self.history, n as usize);
                 history::save(&self.history);
             }
-            Item::Entry(_) | Item::Play(_) | Item::Seek(_) | Item::Sheet => {}
+            Item::Entry(_) | Item::Play(_) | Item::Seek(_) => {}
             Item::Again(i) => {
                 if let Some(audio) = self.history.iter().rev().nth(i).map(|e| e.audio.clone()) {
                     self.status = "Writing the recording out again\u{2026}".into();
@@ -643,7 +668,7 @@ impl App {
                 }
             }
             Item::File => return Some(After::OpenFile),
-            Item::Words => open(&sys::words_file()),
+            Item::Words | Item::WordsBack | Item::WordsOpenFile | Item::WordsFilter(_) | Item::WordAdd(_) | Item::WordEdit(..) | Item::WordBox(_) | Item::WordSave | Item::WordDrop | Item::WordDel(_) | Item::WordsExamples => {}
             Item::Download(i) => self.download(i),
             Item::Pause(i) => downloads::pause(&self.board, download::PACKS[i].0),
             Item::Discard(i) => downloads::cancel(&self.board, download::PACKS[i].0),
@@ -917,6 +942,11 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             None
         }),
         0x0006 => with(|a| {
+            // words.txt may have been changed by hand meanwhile
+            if wp & 0xffff != 0 && a.words.open && a.words.draft.is_none() {
+                a.words_reload();
+                a.refresh();
+            }
             if std::mem::take(&mut a.capturing_talk) {
                 sys::capture_talk_key(null_mut());
                 a.refresh();
@@ -944,9 +974,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             return 0;
         }
         WM_MOUSEWHEEL => with(|a| {
-            if !settings::NEWS.load(std::sync::atomic::Ordering::SeqCst) {
-                a.wheel((wp >> 16) as u16 as i16);
-            }
+            a.wheel((wp >> 16) as u16 as i16);
             None
         }),
         WM_MOUSEMOVE => {
@@ -988,9 +1016,12 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         WM_KEYDOWN | WM_SYSKEYDOWN => with(|a| {
             // Escape: give up a new shortcut, else clear the search, else close the window
             if wp as u16 == VK_ESCAPE && settings::NEWS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                a.scroll = 0.0;
                 a.refresh();
             } else if wp as u16 != VK_ESCAPE || a.capturing_cancel || a.capturing_again {
                 a.capture(wp as u16);
+            } else if a.tab == Tab::Dictation && a.words.open {
+                a.words_escape();
             } else if a.query.is_empty() {
                 unsafe { PostMessageW(a.page, WM_CLOSE, 0, 0) };
             } else {
@@ -1037,6 +1068,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         WM_CLOSE => {
             unsafe { ShowWindow(hwnd, SW_HIDE) };
             with(|a| {
+                a.words_leave();
                 a.end_edit(edit::KEEP);
                 a.capturing_cancel = false;
                 a.capturing_talk = false;
@@ -1105,6 +1137,9 @@ impl App {
     /// The box goes with its line: another file has taken the page over.
     pub fn check_edit(&mut self) {
         let Some(of) = edit::file() else { return };
+        if self.words.open && of == sys::words_file() {
+            return;
+        }
         let there = self.shared.lock().unwrap().job.as_ref().is_some_and(|j| j.path == of && !j.cues.is_empty());
         if !there {
             self.end_edit(edit::DROP);
@@ -1113,8 +1148,12 @@ impl App {
 
     fn end_edit(&mut self, what: usize) {
         let Some(f) = edit::take() else { return };
-        settings::EDITING.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
         let (line, text) = (f.line, f.text());
+        if f.of == sys::words_file() {
+            f.close();
+            return self.words_edit_done(what, text);
+        }
+        settings::EDITING.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
         if what != edit::DROP {
             if let Some(j) = self.shared.lock().unwrap().job.as_mut().filter(|j| j.path == f.of) {
                 j.set(line, text);
@@ -1129,3 +1168,6 @@ impl App {
         }
     }
 }
+
+#[path = "words_app.rs"]
+mod words_app;

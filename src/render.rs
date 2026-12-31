@@ -104,12 +104,14 @@ pub fn render(dir: &Path) {
     let mut model = settings::Model {
         onboard: None,
         tab: Tab::Dictation, job: None, queue: Vec::new(), staged: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
-        talk: "rctrl".into(), talk_mode: "tap-hold".into(), capturing_talk: false, panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, voice_commands: true, agents: Vec::new(), keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
+        talk: "rctrl".into(), talk_mode: "tap-hold".into(), capturing_talk: false, panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, voice_commands: true, agent_server: true, agents: Vec::new(), keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
             lang("ar", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }, false, true), lang("de", State::Missing, false, false), lang("zh", State::Missing, false, false),
         ],
-        query: String::new(), status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
+        query: String::new(),
+        words: Default::default(),
+        status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
         space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, again: crate::sys::again_name(0, crate::sys::AGAIN_ARROW), capturing_again: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
         history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into(), Some(8), true, "a.wav".into()), ("12-27 13:58".into(), fa.into(), None, false, "b".into())],
@@ -193,14 +195,22 @@ pub fn render(dir: &Path) {
     crate::player::open(&model.history[0].4);
     std::thread::sleep(std::time::Duration::from_millis(400));
     page("history-open.png", &model, &mut p, 0.0);
+    model.tab = Tab::Dictation;
+    model.words = crate::words::Sheet { open: true, list: crate::words::examples().to_vec(), ..Default::default() };
+    page("words.png", &model, &mut p, 0.0);
+    model.words.draft = Some(crate::words::Draft { fix: true, part: 1, text: ["\u{0622}\u{067e}\u{062f}\u{06cc}\u{062a}".into(), String::new()], ..Default::default() });
+    page("words-new.png", &model, &mut p, 0.0);
+    model.words = crate::words::Sheet { open: true, ..Default::default() };
+    page("words-empty.png", &model, &mut p, 0.0);
+    model.words = Default::default();
     model.tab = Tab::About;
     model.entered = 2.4;
     model.hover = None;
     page("about.png", &model, &mut p, 0.0);
+    crate::changelog::came_from("0.1.4".into());
     settings::NEWS.store(true, std::sync::atomic::Ordering::SeqCst);
-    page("about_news.png", &model, &mut p, 0.0);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    page("about_news.png", &model, &mut p, 0.0);
+    page("releases.png", &model, &mut p, 0.0);
+    page("releases-scrolled.png", &model, &mut p, 700.0);
     settings::NEWS.store(false, std::sync::atomic::Ordering::SeqCst);
     let _ = settings::draw(&mut p, &model, 885, 1600, 1.5, 0.0, false).0.save_png(dir.join("about_tall.png"));
     model.update = crate::update::State::Ready(crate::update::Release { version: "0.2.0".into(), url: String::new(), sha256: String::new() });

@@ -996,6 +996,17 @@ const SPOKEN: &[(&str, Said)] = {
     ]
 };
 
+/// Nobody ends a sentence with these, so a command word after one is meant as a word.
+const ARTICLES: [&str; 13] = ["a", "an", "the", "each", "یک", "یه", "هر", "چند", "این", "اون", "آن", "همین", "bir"];
+/// What makes "نقطه" a point rather than a full stop: weak point, strong point, point of view.
+const AFTER_POINT: [&str; 10] = ["ضعف", "قوت", "نظر", "عطف", "شروع", "پایان", "مقابل", "اوج", "کور", "مشترک"];
+
+fn meant_as_a_word(phrase: &str, before: Option<&str>, after: Option<&str>) -> bool {
+    before.is_some_and(|w| ARTICLES.contains(&w) || (matches!(w, "this" | "that") && after.is_some()))
+        || (phrase.ends_with("نقطه") && after.is_some_and(|w| AFTER_POINT.iter().any(|p| w.starts_with(p))))
+        || (phrase == "period" && after == Some("of"))
+}
+
 const STOPS: [char; 9] = ['.', ',', ';', ':', '!', '?', '\u{60C}', '\u{61B}', '\u{61F}'];
 
 /// Turns spoken commands into what they ask for, within this one dictation.
@@ -1015,7 +1026,9 @@ fn spoken(text: &str) -> String {
             .iter()
             .filter_map(|(phrase, said)| {
                 let n = phrase.split(' ').count();
-                keys.get(i..i + n).is_some_and(|k| k.iter().map(String::as_str).eq(phrase.split(' '))).then_some((n, *said))
+                let heard = keys.get(i..i + n).is_some_and(|k| k.iter().map(String::as_str).eq(phrase.split(' ')));
+                let word = heard && matches!(said, Said::Mark(_)) && meant_as_a_word(phrase, i.checked_sub(1).map(|p| keys[p].as_str()), keys.get(i + n).map(String::as_str));
+                (heard && !word).then_some((n, *said))
             })
             .max_by_key(|h| h.0);
         let Some((n, said)) = hit else {
@@ -1160,6 +1173,11 @@ mod tests {
         assert_eq!(say("پرانتز باز مثلا پرانتز بسته"), "(مثلا)");
         assert_eq!(say("one\n\ntwo"), "one\n\ntwo");
         assert_eq!(tidy("the trial period", false, false, false), "the trial period");
+        assert_eq!(say("این نقطه ضعف ماست"), "این نقطه ضعف ماست");
+        assert_eq!(say("دو نقطه قوتش همینه نقطه"), "دو نقطه قوتش همینه.");
+        assert_eq!(say("it was a period of calm period"), "it was a period of calm.");
+        assert_eq!(say("add a comma here"), "add a comma here");
+        assert_eq!(say("I want that period"), "I want that.");
     }
 
     #[test]

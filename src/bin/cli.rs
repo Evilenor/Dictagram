@@ -132,8 +132,7 @@ fn options(args: &[String]) -> Result<Options, Fail> {
 
 /// The app's own settings and words, so both write the same way.
 fn app_file(name: &str) -> String {
-    let base = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into()));
-    std::fs::read_to_string(base.join("Dictagram").join(name)).unwrap_or_default().trim_start_matches('\u{feff}').to_string()
+    std::fs::read_to_string(dictagram::data_dir().join(name)).unwrap_or_default().trim_start_matches('\u{feff}').to_string()
 }
 
 fn setting(all: &str, key: &str) -> String {

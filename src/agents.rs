@@ -459,6 +459,15 @@ pub fn disconnect(id: &str, r: &Roots) -> Result<(), String> {
     Ok(())
 }
 
+/// A portable copy keeps its skill file beside itself, with the way to it as it is today.
+pub fn skill_beside(home: &Path) {
+    let text = SKILL.replace("{CLI}", &home.join("dictagram-cli.exe").to_string_lossy());
+    let file = home.join("SKILL.md");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+        let _ = std::fs::write(file, text);
+    }
+}
+
 /// For any other agent: the lines to paste into its settings by hand.
 pub fn manual(cli: &Path) -> String {
     format!("{{\n  \"mcpServers\": {{\n    \"{NAME}\": {{\n      \"command\": {},\n      \"args\": [\"mcp\"]\n    }}\n  }}\n}}\n", quote(&cli.to_string_lossy()))

@@ -1,4 +1,39 @@
-0.1.7
-AI agents|One click adds Dictagram to Claude, Codex, Cursor and more
-Spoken punctuation|Say “comma”, “new line” or “delete word”
-Better update notices|Sooner, and retried on a weak connection
+@0.1.7|2026-12-31|AI agents, your words and version history
+new|AI agents|One click connects Claude, Codex, Cursor and more
+new|Agent switch|Turn the agent server off when you do not use it
+new|Portable version|Carry one folder, your models go with it
+new|My words|Add names and fixes right inside the app
+new|Spoken punctuation|Say “comma”, “new line” or “delete word”
+new|Version history|Every release and what it brought
+better|Update notices|Sooner, and retried on a weak connection
+@0.1.6|2026-12-31|Paste again, redo and a command line
+new|Paste again|Right Ctrl + Left writes your last dictation
+new|Redo a file|Run a transcript again with new options
+new|Command line|dictagram-cli for AI agents and scripts
+@0.1.5|2026-12-30|History you can replay
+new|Replay|Play, seek, star and save your recordings
+new|Cancel key|Esc throws a dictation away
+new|Quiet while you talk|Other sound is muted as you speak
+new|Your shortcut|Any key or key combination
+new|Panel choices|Words, only your voice, or nothing
+new|Paste choices|How to paste, and keep your clipboard
+fix|Shortcuts|Alt + Ctrl no longer starts a dictation
+fix|Safer work|Locking the PC ends a recording; files are kept
+@0.1.4|2026-12-30|Your key, your way
+new|Talk key|Right Ctrl, Caps Lock, F keys or a mouse button
+new|Talk modes|Tap, hold, both or double tap
+new|Subtitle editing|Click a line to fix it, then save
+fix|Always on top|The popup stays in front of other windows
+fix|Long sessions|The talk key keeps working
+@0.1.3|2026-12-29|A first run that sets you up
+new|First run|Suggests your languages and downloads them
+new|Visible updates|Downloads quietly, installs when you click
+new|Paste warning|Tells you when Ctrl+V is needed
+better|Web-based apps|Text lands in boxes such as Muse
+better|Persian and English|Less English written in Persian letters
+@0.1.0|2026-12-29|The first release
+new|Hold and speak|Live text, pasted where you type
+new|73 languages|Including mixed Persian and English
+new|Hands-free|Talk without holding a key
+new|Files to subtitles|SRT, VTT, TXT, LRC and JSON
+new|History and startup|Past dictations, and start with Windows

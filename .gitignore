@@ -16,6 +16,7 @@
 /tools/behave.ps1
 /tools/field-test.ps1
 /tools/firstrun-test.ps1
+/tools/portable-test.ps1
 /tools/setup-test.ps1
 /tools/shots.ps1
 /tools/uitest-run.ps1

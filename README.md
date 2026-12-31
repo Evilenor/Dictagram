@@ -10,6 +10,7 @@
 </p>
 <p align="center">
 <a href="https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Setup.exe"><img src="https://img.shields.io/badge/⬇_Download-Dictagram--Setup.exe-419CFF?style=for-the-badge" alt="Download Dictagram for Windows"></a>
+<a href="https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Portable.zip"><img src="https://img.shields.io/badge/⬇_Portable-Dictagram--Portable.zip-4B5563?style=for-the-badge" alt="Download the portable Dictagram"></a>
 </p>
 <p align="center"><img src="assets/screens/dictation.webp" width="860" alt="Dictagram live dictation panel typing English, then mixed Persian and English"></p>
 
@@ -73,6 +74,8 @@ Planned for future updates, with no fixed dates yet:
 2. Windows may show a SmartScreen warning because the installer is not code-signed yet. Choose **More info → Run anyway**. (The full source is in this repo if you would rather build it yourself.)
 3. On first run, a setup window suggests languages from your keyboards, downloads the models and shows how to dictate. Add or remove languages later under **Languages**; for English mixed with Persian, take **English + Persian** and **English, Russian, Ukrainian** (the stronger English model).
 
+**Portable, no install:** download [`Dictagram-Portable.zip`](https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Portable.zip), unzip it to a folder you can write to (Documents, a USB drive) and run `Dictagram.exe`. Settings, history, recordings, your words and the models all stay in that folder, so you can carry it to another PC without downloading the models again. It updates itself too.
+
 ## How to use
 
 | Do this | To |
@@ -86,7 +89,7 @@ Make it yours under **Dictation**: pick the key (Right Ctrl, Right Alt, Caps Loc
 
 ## For AI agents and scripts
 
-The installer puts `dictagram-cli.exe` and `SKILL.md` in `C:\Program Files\The Evilenor\Dictagram`. Give your agent the `SKILL.md` file and ask in plain words, for example "subtitle this video". By hand, in PowerShell:
+The installer puts `dictagram-cli.exe` and `SKILL.md` in `C:\Program Files\The Evilenor\Dictagram`; a portable copy has both in its own folder. Give your agent the `SKILL.md` file and ask in plain words, for example "subtitle this video". By hand, in PowerShell:
 
 ```
 & "C:\Program Files\The Evilenor\Dictagram\dictagram-cli.exe" subtitles "C:\Videos\talk.mp4" --format srt,vtt

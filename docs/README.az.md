@@ -41,6 +41,8 @@ Növbəti yeniləmələr üçün planlaşdırılıb, hələ dəqiq tarix yoxdur:
 
 `Dictagram-Setup.exe` faylını yükləyib işə salın. Quraşdırıcı imzalanmadığı üçün SmartScreen xəbərdarlıq edərsə, **More info → Run anyway** seçin. İlk açılışda quraşdırma pəncərəsi klaviaturalarınıza görə dil təklif edir, modelləri yükləyir və diktə etməyi göstərir.
 
+**Portativ versiya, quraşdırmasız:** [`Dictagram-Portable.zip`](https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Portable.zip) faylını yükləyin, yazmaq icazəniz olan qovluğa (Sənədlər, USB yaddaş) açın və `Dictagram.exe` faylını işə salın. Parametrlər, tarixçə, səs yazıları, sözləriniz və modellər həmin qovluqda qalır, ona görə modelləri yenidən yükləmədən başqa kompüterə apara bilərsiniz. O da avtomatik yenilənir.
+
 ## İstifadə
 
 Əlsiz rejim üçün Right Ctrl-a bir dəfə toxunun (bitirmək üçün yenə); danışmaq üçün basıb saxlayın və buraxın. Klaviaturanızda Right Ctrl yoxdursa, başqa düymə seçin. Düyməni və iş rejimini parametrlərdə dəyişə bilərsiniz.

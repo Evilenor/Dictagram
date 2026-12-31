@@ -85,7 +85,7 @@ pub fn relocate(chosen: &Path) -> Result<PathBuf, String> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&file, to.display().to_string()).map_err(|e| e.to_string())?;
+    std::fs::write(&file, dictagram::folder_written(&to, dictagram::portable())).map_err(|e| e.to_string())?;
     // the old copies go only once the new place is in use
     for name in &mine {
         let _ = std::fs::remove_file(from.join(name));

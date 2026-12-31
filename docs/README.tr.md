@@ -41,6 +41,8 @@ Sonraki güncellemeler için planlandı, henüz kesin tarih yok:
 
 `Dictagram-Setup.exe` dosyasını indirip çalıştırın. Kurulum dosyası imzasız olduğu için SmartScreen uyarırsa **More info → Run anyway** seçin. İlk açılışta kurulum penceresi klavyelerinize göre dil önerir, modelleri indirir ve nasıl dikte edileceğini gösterir.
 
+**Taşınabilir sürüm, kurulumsuz:** [`Dictagram-Portable.zip`](https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Portable.zip) dosyasını indirin, yazma izniniz olan bir klasöre (Belgeler, USB bellek) çıkarın ve `Dictagram.exe` dosyasını çalıştırın. Ayarlar, geçmiş, ses kayıtları, sözcükleriniz ve modeller o klasörde kalır; modelleri yeniden indirmeden başka bir bilgisayara taşıyabilirsiniz. O da kendini günceller.
+
 ## Kullanım
 
 Eller serbest için Right Ctrl’e bir kez dokunun (bitirmek için tekrar); konuşmak için basılı tutup bırakın. Klavyenizde Right Ctrl yoksa başka bir tuş seçin. Tuşu ve çalışma şeklini ayarlardan değiştirebilirsiniz.

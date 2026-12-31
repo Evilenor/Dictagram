@@ -1,5 +1,6 @@
 //! New versions from the project's GitHub releases: asked for, fetched, checked against the
-//! release's SHA-256, then handed to the installer. Nothing about the user is sent.
+//! release's SHA-256, then handed to the installer, or unpacked in place by a portable copy.
+//! Nothing about the user is sent.
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
@@ -44,6 +45,17 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 static TOLD: Mutex<Option<(String, bool)>> = Mutex::new(None);
 /// Looks or downloads that failed in a row.
 static MISSES: AtomicU32 = AtomicU32::new(0);
+/// Set once a portable copy's new files are in place.
+static RESTART: AtomicBool = AtomicBool::new(false);
+
+pub fn restart_wanted() -> bool {
+    RESTART.load(SeqCst)
+}
+
+/// The file of a release this copy updates itself from.
+fn asset() -> &'static str {
+    if dictagram::portable().is_some() { "Dictagram-Portable.zip" } else { "Dictagram-Setup.exe" }
+}
 
 fn numbers(v: &str) -> Option<[u32; 3]> {
     let mut out = [0; 3];
@@ -73,6 +85,10 @@ fn field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 
 /// The release this answer offers, if it is newer than `than`.
 pub fn parse(json: &str, than: &str) -> Result<Option<Release>, String> {
+    parse_for(json, than, asset())
+}
+
+fn parse_for(json: &str, than: &str, wanted: &str) -> Result<Option<Release>, String> {
     const URL: &str = "\"browser_download_url\"";
     const DIGEST: &str = "\"digest\"";
     let tag = field(json, "tag_name").ok_or("GitHub gave an unexpected answer")?;
@@ -85,13 +101,13 @@ pub fn parse(json: &str, than: &str) -> Result<Option<Release>, String> {
         // an asset's checksum comes before its address
         let asset = &json[from..at];
         from = at + URL.len();
-        if url.starts_with(DOWNLOADS) && url.ends_with("/Dictagram-Setup.exe") {
+        if url.starts_with(DOWNLOADS) && url.ends_with(&format!("/{wanted}")) {
             let sha = asset.rfind(DIGEST).and_then(|d| value(&asset[d + DIGEST.len()..])).and_then(|v| v.strip_prefix("sha256:"));
             let sha = sha.filter(|h| h.len() == 64).ok_or("The release has no checksum, so it was not downloaded")?;
             return Ok(Some(Release { version: tag.trim_start_matches('v').into(), url: url.into(), sha256: sha.to_ascii_lowercase() }));
         }
     }
-    Err(format!("Release {tag} has no installer yet"))
+    Err(format!("Release {tag} has no {wanted} yet"))
 }
 
 struct Handle(*mut core::ffi::c_void);
@@ -144,11 +160,15 @@ fn sha256(data: &[u8]) -> String {
 }
 
 fn folder() -> PathBuf {
+    if dictagram::portable().is_some() {
+        return dictagram::data_dir().join("update");
+    }
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())).join("Dictagram").join("update")
 }
 
 fn file_of(r: &Release) -> PathBuf {
-    folder().join(format!("Dictagram-Setup-{}.exe", r.version))
+    let (name, kind) = asset().rsplit_once('.').unwrap_or((asset(), ""));
+    folder().join(format!("{name}-{}.{kind}", r.version))
 }
 
 fn verified(r: &Release) -> bool {
@@ -167,9 +187,9 @@ fn fetch(r: &Release) -> Result<(), String> {
         return Err("The download did not match its checksum and was thrown away".into());
     }
     std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
-    // older installers go
+    // older downloads go
     for old in std::fs::read_dir(folder()).into_iter().flatten().flatten() {
-        if old.file_name().to_string_lossy().starts_with("Dictagram-Setup-") {
+        if old.file_name().to_string_lossy().starts_with("Dictagram-") {
             let _ = std::fs::remove_file(old.path());
         }
     }
@@ -200,6 +220,13 @@ fn run(download: bool, quiet: bool, news: impl Fn() + Send + 'static) {
     // a test never goes to the network
     #[cfg(feature = "uitest")]
     if true {
+        // a portable test hands over a zip, as if it had just been downloaded
+        if let Some(zip) = std::env::var_os("DG_UPDATE_ZIP").filter(|_| dictagram::portable().is_some()) {
+            let data = std::fs::read(zip).unwrap_or_default();
+            let r = Release { version: "9.9.9".into(), url: String::new(), sha256: sha256(&data) };
+            let _ = std::fs::create_dir_all(folder()).and_then(|_| std::fs::write(file_of(&r), data));
+            return set(State::Ready(r), &news);
+        }
         return crate::sys::probe("update.txt", "check");
     }
     if BUSY.swap(true, SeqCst) {
@@ -237,7 +264,8 @@ fn run(download: bool, quiet: bool, news: impl Fn() + Send + 'static) {
     });
 }
 
-/// Runs the fetched installer, which closes the app, replaces it and starts it again.
+/// Runs the fetched installer, which closes the app, replaces it and starts it again. A portable
+/// copy swaps the new files in itself and then asks the app to restart.
 pub fn install(news: impl Fn() + Send + 'static) {
     let State::Ready(r) = STATE.lock().unwrap().clone() else { return };
     // Windows may wait on its permission prompt, so not on the window's thread
@@ -246,12 +274,27 @@ pub fn install(news: impl Fn() + Send + 'static) {
             return set(State::Failed("The downloaded file changed; download it again".into()), &news);
         }
         #[cfg(feature = "uitest")]
-        if true {
+        if dictagram::portable().is_none() {
             return crate::sys::probe("opened.txt", &file_of(&r).to_string_lossy());
         }
         // a second click while Windows is asking must not start a second installer
         static RUNNING: AtomicBool = AtomicBool::new(false);
         if RUNNING.swap(true, SeqCst) {
+            return;
+        }
+        if let Some(home) = dictagram::portable() {
+            let swapped = std::fs::read(file_of(&r)).map_err(|e| e.to_string()).and_then(|zip| crate::unpack::apply(&zip, home));
+            match swapped {
+                // RUNNING stays set: the app is on its way out
+                Ok(()) => {
+                    RESTART.store(true, SeqCst);
+                    news();
+                }
+                Err(e) => {
+                    RUNNING.store(false, SeqCst);
+                    set(State::Failed(e), &news);
+                }
+            }
             return;
         }
         let file = wide(&file_of(&r).to_string_lossy());
@@ -344,6 +387,10 @@ mod tests {
         // no checksum, or an address outside the project: nothing is offered
         assert!(parse(&json.replace(&format!("\"sha256:{good}\""), "null"), "0.1.0").is_err());
         assert!(parse(&json.replace("Evilenor/Dictagram/releases", "someone/else/releases"), "0.1.0").is_err());
+        // a portable copy takes the zip of the same release, and says so when there is none
+        let zip = parse_for(&json.replace("x.zip", "Dictagram-Portable.zip"), "0.1.0", "Dictagram-Portable.zip").unwrap().unwrap();
+        assert_eq!((zip.url, zip.sha256), (format!("{base}/Dictagram-Portable.zip"), "b".repeat(64)));
+        assert!(parse_for(&json, "0.1.0", "Dictagram-Portable.zip").unwrap_err().contains("no Dictagram-Portable.zip"));
     }
 
     #[test]

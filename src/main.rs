@@ -3,6 +3,7 @@
 //! Dictagram: hold the key, speak, and the text lands where you were typing.
 mod audio;
 mod canvas;
+mod changelog;
 mod appicon;
 mod download;
 mod edit;
@@ -21,7 +22,9 @@ mod popup;
 mod render;
 mod settings;
 mod sys;
+mod unpack;
 mod update;
+mod words;
 mod worker;
 
 use std::cell::RefCell;
@@ -227,6 +230,7 @@ struct App {
     entered: Instant,
     onboard: Option<settings::onboard::Onboard>,
     query: String,
+    words: words::Sheet,
     board: downloads::Board,
     history: Vec<history::Entry>,
     /// When something was last heard, and how long the text was then (for stop after silence).
@@ -1252,6 +1256,9 @@ impl App {
     }
 
     fn show_page(&mut self) {
+        if self.tab == Tab::About && settings::NEWS.load(Ordering::SeqCst) {
+            sys::news_read(env!("CARGO_PKG_VERSION"));
+        }
         self.entered = Instant::now();
         if self.tab == Tab::Agents {
             self.look_agents();
@@ -1524,6 +1531,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_FIELD | WM_ENGINE => {
             if msg == WM_ENGINE {
                 NEWS.store(false, Ordering::SeqCst);
+                // a portable copy has its new files in place and only has to start again
+                if update::restart_wanted() {
+                    unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+                }
             }
             if APP.with(|a| a.try_borrow_mut().is_err()) {
                 unsafe { SetTimer(hwnd, RETRY, 100, None) };
@@ -1663,15 +1674,29 @@ fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let (class, page_class, popup_class) = (wide("DictagramMain"), wide("DictagramSettings"), wide("DictagramMenu"));
-        CreateMutexW(null(), 0, wide(&format!("Local\\{}", sys::APP)).as_ptr());
+        let mutex = CreateMutexW(null(), 0, wide(&format!("Local\\{}", sys::APP)).as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let running = FindWindowW(class.as_ptr(), null());
-            if !running.is_null() {
-                PostMessageW(running, WM_SHOW, 0, 0);
+            // Windows starting a second copy at sign-in opens nothing
+            if !running.is_null() && !std::env::args_os().any(|a| a == "--startup") {
+                match dictagram::portable().and_then(|_| sys::other_copy(running)) {
+                    Some(other) => sys::tell(&format!("Dictagram is already running from\n{other}\n\nQuit it from its tray icon, then start this copy.")),
+                    None => _ = PostMessageW(running, WM_SHOW, 0, 0),
+                }
             }
             return;
         }
-        sys::heal_autostart(Config::load().autostart);
+        if let Some(home) = dictagram::portable() {
+            let trial = sys::data_dir().join("write.test");
+            if std::fs::write(&trial, b"").is_err() {
+                sys::tell(&format!("Dictagram cannot write in\n{}\n\nMove the whole folder to a place you can write to, such as Documents or a USB drive.", home.display()));
+                return;
+            }
+            let _ = std::fs::remove_file(trial);
+            unpack::sweep(home);
+            dictagram::agents::skill_beside(home);
+        }
+        sys::heal_autostart();
         let instance = GetModuleHandleW(null());
         let icon = LoadIconW(instance, 1 as *const u16);
         for (name, proc) in [(&class, main_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (&page_class, page::page_proc), (&popup_class, popup_proc)] {
@@ -1706,12 +1731,15 @@ fn main() {
             heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, capturing_again: false, last: String::new(), page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
-            onboard: None, listed: Default::default(), agents: Vec::new(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
+            onboard: None, listed: Default::default(), agents: Vec::new(), query: String::new(), words: Default::default(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();
         mute::heal();
         // the installer works silently, so say that it did
-        if sys::updated_from(env!("CARGO_PKG_VERSION")) {
+        let (updated, since) = sys::versions_seen(env!("CARGO_PKG_VERSION"), dictagram::portable().is_none() && !sys::installed().is_empty());
+        changelog::came_from(since);
+        if updated {
+            app.tab = Tab::About;
             settings::NEWS.store(true, Ordering::SeqCst);
             app.balloon(concat!("Dictagram was updated to version ", env!("CARGO_PKG_VERSION"), ". Click to see what is new."));
             UPDATE_NOTICE.store(true, Ordering::SeqCst);
@@ -1740,5 +1768,10 @@ fn main() {
         }
         mute::back_now(); // never leave the speakers silent behind
         Shell_NotifyIconW(NIM_DELETE, &tray_data(main));
+        // a portable copy that has just been updated comes back as the new one
+        if update::restart_wanted() && let Some(home) = dictagram::portable() {
+            CloseHandle(mutex); // or the new one would find us still here
+            let _ = std::process::Command::new(home.join("Dictagram.exe")).spawn();
+        }
     }
 }

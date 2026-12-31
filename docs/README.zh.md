@@ -41,6 +41,8 @@ Dictagram 正在积极开发中，并会不断进化：每个版本都带来修�
 
 下载并运行 `Dictagram-Setup.exe`。安装程序未签名，如出现 SmartScreen 提示，请选择 **More info → Run anyway**。首次运行时，向导会根据您的键盘布局推荐语言、下载模型，并演示如何听写。
 
+**便携版，无需安装：**下载 [`Dictagram-Portable.zip`](https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Portable.zip)，解压到可写入的文件夹（如“文档”或 U 盘），运行 `Dictagram.exe`。设置、历史记录、录音、您的词语和模型都保存在该文件夹中，换到另一台电脑时无需重新下载模型。它同样会自动更新。
+
 ## 使用方法
 
 按一下右 Ctrl 进入免提模式（再按一下结束）；按住说话，松开即可。如果键盘没有右 Ctrl，可以选择其他按键。按键和触发方式可在设置中更改。

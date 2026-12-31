@@ -21,6 +21,14 @@ const TOOLS: &str = r#"[
 {"name":"list_languages","title":"List installed languages","description":"The speech models installed on this PC. Only these languages can be transcribed.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}
 ]"#;
 
+/// Switched off on Dictagram's AI agents page. Read on every request, so it applies at once to
+/// agents that are already running.
+fn off() -> bool {
+    !cfg!(test) && super::setting(&super::app_file("settings.txt"), "agent_server") == "false"
+}
+
+const OFF: &str = "Dictagram's agent server is switched off. The person can turn it on in Dictagram, under AI agents.";
+
 pub fn serve() -> i32 {
     let (send, lines) = channel();
     std::thread::spawn(move || {
@@ -86,7 +94,7 @@ fn handle(line: &str, lines: &Receiver<String>, waiting: &mut VecDeque<String>) 
         let comma = if modern && !body.is_empty() { "," } else { "" };
         Some(reply(id, &format!("{{{kind}{comma}{body}}}")))
     };
-    let cache = if modern { ",\"ttlMs\":3600000,\"cacheScope\":\"public\"" } else { "" };
+    let cache = if modern { ",\"ttlMs\":60000,\"cacheScope\":\"public\"" } else { "" };
     match method {
         "initialize" => {
             let asked = params.and_then(|p| p.get("protocolVersion")).and_then(Node::text);
@@ -99,7 +107,9 @@ fn handle(line: &str, lines: &Receiver<String>, waiting: &mut VecDeque<String>) 
             quote(ABOUT)
         ))),
         "ping" => done(""),
+        "tools/list" if off() => done(&format!("\"tools\":[]{cache}")),
         "tools/list" => done(&format!("\"tools\":{}{cache}", TOOLS.replace('\n', ""))),
+        "tools/call" if off() => done(&format!("\"content\":[{{\"type\":\"text\",\"text\":{}}}],\"isError\":true", quote(OFF))),
         "tools/call" => {
             let name = params.and_then(|p| p.get("name")).and_then(Node::text).unwrap_or_default();
             let arguments = params.and_then(|p| p.get("arguments"));

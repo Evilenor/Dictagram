@@ -13,33 +13,25 @@ pub mod onboard;
 #[path = "about.rs"]
 mod about;
 
+#[path = "words_ui.rs"]
+mod words_ui;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab { Dictation, Files, Languages, Models, History, About, Agents }
 
-/// The first line is the version these notes belong to; a test holds it to the build's.
-const NOTES: &str = include_str!("../assets/whatsnew.txt");
-/// The release notes are floating over the window.
+/// About shows every release instead of itself.
 pub static NEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(test)]
-mod news_tests {
-    #[test]
-    fn notes_belong_to_this_version() {
-        let mut lines = super::NOTES.lines();
-        assert_eq!(lines.next(), Some(env!("CARGO_PKG_VERSION")));
-        assert!(lines.all(|l| l.split_once('|').is_some()));
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, Commands,
+pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands,
     Tab(Tab), Subs(Style), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
-    News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, AgainKey(u32), AgainCapture, Redo, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
-    Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Sheet, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
+    News, Release(u8), Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, AgainKey(u32), AgainCapture, Redo, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
+    Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
+    WordsBack, WordsOpenFile, WordsFilter(u8), WordAdd(bool), WordEdit(usize, u8), WordBox(u8), WordSave, WordDrop, WordDel(usize), WordsExamples,
 }
 
 /// The part of the Dictation page that is open.
@@ -193,6 +185,7 @@ pub struct Model {
     pub no_period: bool,
     pub latin_digits: bool,
     pub voice_commands: bool,
+    pub agent_server: bool,
     pub agents: Vec<(u8, dictagram::agents::State)>,
     pub keep_ready: u32,
     pub out_dir: String,
@@ -227,6 +220,7 @@ pub struct Model {
     pub history: Vec<(String, String, Option<u32>, bool, String)>,
     pub languages: Vec<Lang>,
     pub query: String,
+    pub words: crate::words::Sheet,
     pub status: String,
     pub hover: Option<Item>,
     /// The switch that is moving, and how far it got (0..1).
@@ -993,6 +987,15 @@ impl Page<'_> {
         let (s, x, w) = (self.s, self.x, self.w);
         let here: Vec<(u8, Link)> = m.agents.iter().copied().filter(|a| a.1 != Link::Missing).collect();
         self.wiring(&here);
+        let y = self.y;
+        self.card([x, y, w, 62.0 * s], 16.0);
+        self.text("Agent server", x + 18.0 * s, y + 10.0 * s, w - 90.0 * s, 14.0, WHITE, true, None);
+        let note = if m.agent_server { "Connected agents can transcribe on this PC" } else { "Off: no tools are offered, nothing is loaded" };
+        let note = self.fit(note, w - 90.0 * s, 12.0);
+        self.text(&note, x + 18.0 * s, y + 33.0 * s, w - 90.0 * s, 12.0, GREY, false, None);
+        self.switch(x + w - 56.0 * s, y + 20.0 * s, m.agent_server, Some(Item::AgentServer));
+        self.hits.push(([x, y, w, 62.0 * s], Item::AgentServer));
+        self.y += 72.0 * s;
 
         if here.is_empty() {
             const MAIN: [(u8, &str); 5] = [(0, "Anthropic's chat app"), (1, "Anthropic's agent in the terminal"), (2, "OpenAI's coding agent"), (3, "An editor built around AI"), (4, "A code editor with an agent mode")];
@@ -1646,6 +1649,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
     match m.tab {
+        Tab::Dictation if m.words.open => g.words_page(&m.words),
         Tab::Dictation => {
             g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode), 108.0, Page::paint_hero);
             let section = SECTION.load(std::sync::atomic::Ordering::SeqCst);
@@ -1799,8 +1803,8 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     if matches!(m.update, crate::update::State::Found(_) | crate::update::State::Ready(_)) {
         g.update_dot(m.entered);
     }
-    let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
-    let a = [g.x, 16.0 * s, (name.len() as f32 * 8.4 + 34.0) * s, 30.0 * s];
+    let name = match m.tab { Tab::Dictation if m.words.open => "My words", Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About if NEWS.load(std::sync::atomic::Ordering::SeqCst) => "What\u{2019}s new", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
+    let a = [g.x, 16.0 * s, (name.chars().count() as f32 * 8.4 + 34.0) * s, 30.0 * s];
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));
     // the window buttons float together, on the popup's own surface
@@ -1815,7 +1819,6 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         g.p.glyph(&mut g.pix, ['\u{E921}', '\u{E922}', '\u{E8BB}'][n as usize], cx, cy, 10.0 * s, WHITE);
         g.hits.push((a, Item::Win(n)));
     }
-    g.notes_sheet();
     // a backdrop under the pieces, so clicks never fall through to the apps behind
     underlay(&mut g.pix, s);
     onboard::leave(&mut g.pix);

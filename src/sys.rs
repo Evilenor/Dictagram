@@ -57,6 +57,8 @@ pub struct Config {
     pub latin_digits: bool,
     /// Say "comma" or "new line" and get the mark, not the words.
     pub voice_commands: bool,
+    /// Off: connected agents are offered no tools and nothing is loaded.
+    pub agent_server: bool,
     /// Seconds the models stay in memory when unused; 0 keeps them.
     pub keep_ready: u32,
     /// Folder for subtitles; empty: next to each file.
@@ -83,13 +85,25 @@ pub struct Config {
     pub keep_audio: u32,
 }
 
-pub fn updated_from(now: &str) -> bool {
-    let file = data_dir().join("version.txt");
-    let before = std::fs::read_to_string(&file).unwrap_or_default();
-    if before.trim() != now {
-        let _ = std::fs::write(&file, now);
+/// Whether this launch follows an update, and the version you came from while its news is unread.
+/// Updates nobody looked at add up, so a long jump lists everything in between.
+pub fn versions_seen(now: &str, used_before: bool) -> (bool, String) {
+    let dir = data_dir();
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default().trim().to_string();
+    let (mut before, unread) = (read("version.txt"), read("news.txt"));
+    let _ = std::fs::write(dir.join("version.txt"), now);
+    // before 0.1.5 the version was not written down
+    if before.is_empty() {
+        before = if used_before { "0.1.4" } else { now }.into();
     }
-    crate::update::newer(now, before.trim())
+    let updated = crate::update::newer(now, &before);
+    let since = if unread.is_empty() { before } else { unread };
+    let _ = std::fs::write(dir.join("news.txt"), &since);
+    (updated, since)
+}
+
+pub fn news_read(now: &str) {
+    let _ = std::fs::write(data_dir().join("news.txt"), now);
 }
 
 /// A drawn picture as a Windows icon; the caller destroys it.
@@ -114,7 +128,7 @@ pub fn icon_from(pix: &tiny_skia::Pixmap) -> windows_sys::Win32::UI::WindowsAndM
 }
 
 pub fn data_dir() -> PathBuf {
-    let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Dictagram");
+    let d = dictagram::data_dir();
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -122,7 +136,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
+        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: false, agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
     }
 
     pub fn load() -> Config {
@@ -163,6 +177,7 @@ impl Config {
                 "no_period" => c.no_period = v == "true",
                 "latin_digits" => c.latin_digits = v == "true",
                 "voice_commands" => c.voice_commands = v == "true",
+                "agent_server" => c.agent_server = v != "false",
                 "keep_ready" => c.keep_ready = v.parse().unwrap_or(c.keep_ready),
                 "out_dir" => c.out_dir = v.to_string(),
                 "panel_style" if PANEL_STYLES.contains(&v) => c.panel_style = v.to_string(),
@@ -199,8 +214,8 @@ impl Config {
     pub fn save(&self) {
         let c = self;
         let text = format!(
-            "lang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\ntalk_mode={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nvoice_commands={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\n",
-            c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.voice_commands, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
+            "lang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\ntalk_mode={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nvoice_commands={}\nagent_server={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\n",
+            c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.voice_commands, c.agent_server, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let more = format!(
             "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nmute_set=1\n",
@@ -668,35 +683,90 @@ fn nudge() {
 
 const APPROVED: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
+/// The portable copy has its own line in the startup list, so it never takes the installed one's.
+fn run_name() -> Vec<u16> {
+    if dictagram::portable().is_some() { wide(&format!("{APP} Portable")) } else { wide(APP) }
+}
+
 /// True when Task Manager's Startup page has switched us off.
 pub fn autostart_blocked() -> bool {
     use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_BINARY};
     let (mut data, mut len) = ([0u8; 12], 12u32);
-    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), wide(APP).as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), data.as_mut_ptr() as _, &mut len) };
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), run_name().as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), data.as_mut_ptr() as _, &mut len) };
     read == 0 && data[0] & 1 == 1
 }
 
-/// Writes the startup entry again when the switch is on: the program may have moved, or the entry been cleared.
-pub fn heal_autostart(wanted: bool) {
-    if wanted && !autostart_blocked() {
+const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/// True when this PC's startup list has our line.
+fn registered() -> bool {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), run_name().as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) == 0 }
+}
+
+/// Writes the startup entry again when the switch is on: the program may have moved, or the entry
+/// been cleared. A portable copy only follows an entry this PC already has, so carrying the
+/// folder to another computer never adds it to that computer's startup.
+pub fn heal_autostart() {
+    let mut cfg = Config::load();
+    if !cfg.autostart || autostart_blocked() {
+        return;
+    }
+    if dictagram::portable().is_some() && !registered() {
+        cfg.autostart = false;
+        cfg.save();
+    } else {
         set_autostart(true);
     }
 }
 
 pub fn set_autostart(on: bool) {
-    let sub = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    let name = wide(APP);
+    let sub = wide(RUN);
+    let name = run_name();
     unsafe {
         if on {
             // switching it on here also lifts a Task Manager block
             RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), name.as_ptr());
             let exe = std::env::current_exe().unwrap_or_default();
-            let cmd = wide(&format!("\"{}\"", exe.display()));
+            let cmd = wide(&format!("\"{}\" --startup", exe.display()));
             RegSetKeyValueW(HKEY_CURRENT_USER, sub.as_ptr(), name.as_ptr(), REG_SZ, cmd.as_ptr() as _, (cmd.len() * 2) as u32);
         } else {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, sub.as_ptr(), name.as_ptr());
         }
     }
+}
+
+/// The program behind `window`, when it is another copy than this one.
+pub fn other_copy(window: HWND) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let (mut pid, mut name, mut len) = (0u32, [0u16; 1024], 1024u32);
+    unsafe {
+        GetWindowThreadProcessId(window, &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let read = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if read == 0 {
+            return None;
+        }
+    }
+    let other = String::from_utf16_lossy(&name[..len as usize]);
+    let mine = std::env::current_exe().ok()?.to_string_lossy().to_lowercase();
+    (other.to_lowercase() != mine).then_some(other)
+}
+
+/// A plain Windows message, for what has to be said before there is any window of ours.
+pub fn tell(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_SETFOREGROUND, MessageBoxW};
+    #[cfg(feature = "uitest")]
+    if true {
+        return probe("told.txt", text);
+    }
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Dictagram").as_ptr(), MB_ICONINFORMATION | MB_SETFOREGROUND) };
 }
 
 static TARGET: AtomicIsize = AtomicIsize::new(0);
