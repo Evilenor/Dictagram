@@ -22,7 +22,7 @@
 - Yeniden dinlenebilen geçmiş (ses yalnızca bilgisayarınızda kalır, kapatılabilir), konuşurken diğer seslerin kapatılması, iptal tuşu (`Esc`), panel ve yapıştırma seçenekleri.
 - **Right Ctrl + ←** son dikteyi bulunduğunuz yere yeniden yapıştırır.
 - Yapay zekâ ajanları için komut satırı: programla birlikte kurulan `dictagram-cli` ve `SKILL.md`, dosyaları çevrimdışı çözümler ve altyazı yazar.
-- Sesli noktalama (varsayılan olarak kapalı): “nokta”, “virgül”, “soru işareti” veya “yeni satır” deyin; İngilizce ve Farsça komutlar da çalışır. **Dictation → Text** altından açın.
+- 73 dilin tamamında sesli noktalama (varsayılan olarak kapalı): kendi dilinizde “virgül”, “soru işareti”, “yeni satır” veya “kelimeyi sil” deyin. **Dictation → Text** altından açın. **What you can say** sayfası ifadeleri sizin dilinizde gösterir; **Show it as you speak** (varsayılan olarak kapalı) ise her komutu siz konuşurken panelde uygular. Bazı dillerde henüz tüm komutlar yok, listede bu belirtilir.
 - Tek tıkla yapay zekâ ajanları: **AI agents** sayfası Dictagram’ı MCP sunucusu olarak Claude, Codex, Cursor, VS Code ve diğerlerine bağlar.
 - **My words**: önem verdiğiniz adları ve “duyulan = yazılan” düzeltmelerini uygulamanın içinde ekleyin. **About** sayfası her sürümde neler geldiğini gösterir.
 

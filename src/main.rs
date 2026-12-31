@@ -174,6 +174,12 @@ struct App {
     regrab: Option<Instant>,
     /// The language recognised last (automatic mode).
     heard: String,
+    /// The spoken commands of this dictation's languages.
+    commands: dictagram::asr::Spoken,
+    /// The language whose commands Settings lists.
+    /// "What you can say" is open, and its list of languages.
+    say_open: bool,
+    say_picking: bool,
     /// The language in the pill: (the one before, the one now).
     pill: (String, String),
     swapped: Instant,
@@ -367,6 +373,7 @@ impl App {
             s.lang.clear();
             (s.sure, s.polishing, s.words_of) = (false, false, self.utterance);
         }
+        self.commands = dictagram::asr::Spoken::new(&self.cfg.command_langs());
         let _ = self.tx.send(Cmd::Start { id: self.utterance, forced: self.forced(), mixed: self.cfg.mixed, paragraphs: self.cfg.paragraphs, words: sys::phrases(), langs: self.cfg.usable() });
         self.message.clear();
         self.heard_at = (Instant::now(), 0);
@@ -667,13 +674,21 @@ impl App {
             self.swapped = Instant::now();
         }
         let is_paused = paused(&self.mic);
+        // spoken commands, carried out while you are still talking
+        let live = if self.cfg.voice_commands && self.cfg.live_commands {
+            dictagram::asr::live(&words, self.cfg.latin_digits, &self.commands)
+        } else {
+            dictagram::asr::Live { words, ..Default::default() }
+        };
         let view = overlay::View {
+            made: live.made,
+            commands: live.commands,
             language: self.pill.1.clone(),
             was: self.pill.0.clone(),
             swap: if self.cfg.motion { (self.swapped.elapsed().as_secs_f32() / 0.35).min(1.0) } else { 1.0 },
             age: self.born.elapsed().as_secs_f32(),
             copied: self.copied.is_some_and(|t| t.elapsed() < Duration::from_millis(1400)),
-            words,
+            words: live.words,
             ms: if self.finishing || is_paused { self.spoken.as_millis() } else { (self.spoken + self.since.elapsed()).as_millis() },
             level: f32::from_bits(audio::LEVEL.load(Ordering::Relaxed)),
             paused: is_paused,
@@ -722,6 +737,7 @@ impl App {
         self.cfg.lang = code;
         self.cfg.save();
         if self.visible {
+            self.commands = dictagram::asr::Spoken::new(&self.cfg.command_langs());
             let _ = self.tx.send(Cmd::Language(self.forced()));
             self.paint();
         }
@@ -758,9 +774,14 @@ impl App {
         }
     }
 
+    fn tidy(&self, text: &str) -> String {
+        let commands = self.cfg.voice_commands.then(|| dictagram::asr::Spoken::new(&self.cfg.command_langs()));
+        dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits, commands.as_ref())
+    }
+
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
     fn deliver(&mut self, id: u64, target: HWND, text: &str, audio: &str) -> bool {
-        let tidied = dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits, self.cfg.voice_commands);
+        let tidied = self.tidy(text);
         let text = tidied.as_str();
         if self.cfg.history && (!text.is_empty() || !audio.is_empty()) {
             history::add(&mut self.history, text, audio, self.cfg.keep_audio as usize);
@@ -1232,7 +1253,7 @@ impl App {
             }
             Hit::Copy => {
                 let heard = jobs::plain(&self.shared.lock().unwrap().words);
-                let text = dictagram::asr::tidy(&heard, self.cfg.no_period, self.cfg.latin_digits, self.cfg.voice_commands);
+                let text = self.tidy(&heard);
                 if sys::deliver(self.main, &text, false, false) {
                     self.copied = Some(Instant::now());
                 }
@@ -1728,7 +1749,7 @@ fn main() {
             main, page, popup, painter: Painter::new(), cfg: Config::load(), shared, tx, files, staged: Vec::new(), status: String::new(),
             mic: None, visible: false, finishing: false, utterance: 0, pending: HashMap::new(), target: null_mut(), since: now, spoken: Duration::ZERO,
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
-            heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
+            heard: String::new(), commands: Default::default(), say_open: false, say_picking: false, pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, capturing_again: false, last: String::new(), page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
             onboard: None, listed: Default::default(), agents: Vec::new(), query: String::new(), words: Default::default(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,

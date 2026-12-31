@@ -1,0 +1,76 @@
+# Spoken commands. One line per language:
+# code|full stop|comma|question|exclamation|colon|semicolon|(|)|open quote|close quote|new line|new paragraph|delete word|delete sentence|delete line
+# "/" separates ways of saying the same thing. Punctuation names are the everyday spoken ones, checked against Unicode CLDR. Corrections from native speakers are welcome.
+af|punt|komma|vraagteken|uitroepteken|dubbelpunt|kommapunt|hakie oop/hakies oop|hakie toe/hakies toe|aanhalingstekens oop|aanhalingstekens toe|nuwe reël|nuwe paragraaf|vee woord uit|vee sin uit|vee reël uit
+am|ነጥብ|ነጠላ ሰረዝ|ጥያቄ ምልክት|ቃል አጋኖ ምልክት|ሁለት ነጥብ|ድርብ ዘረዝ|ቅንፍ ክፈት|ቅንፍ ዝጋ|ጥቅስ ክፈት|ጥቅስ ዝጋ|አዲስ መስመር|አዲስ አንቀጽ|ቃል ሰርዝ|ዓረፍተ ነገር ሰርዝ|መስመር ሰርዝ
+ar|نقطة|فاصلة|علامة استفهام|علامة تعجّب|نقطتان|فاصلة منقوطة|فتح قوس|إغلاق قوس|فتح علامة تنصيص|إغلاق علامة تنصيص|سطر جديد|فقرة جديدة|احذف الكلمة|احذف الجملة|احذف السطر
+as|দাৰি|ক’মা|প্ৰশ্নবোধক চিহ্ন|ভাৱবোধক চিহ্ন|ক’লন|চেমিক’লন|বন্ধনী খোলক|বন্ধনী বন্ধ কৰক|উদ্ধৃতি আৰম্ভ|উদ্ধৃতি সমাপ্ত|নতুন শাৰী|নতুন অনুচ্ছেদ|শব্দ মচক|বাক্য মচক|শাৰী মচক
+az|nöqtə|vergül|sual işarəsi|nida işarəsi|iki nöqtə|nöqtəli vergül|mötərizə aç|mötərizə bağla|dırnaq aç|dırnaq bağla|yeni sətir|yeni abzas|sözü sil|cümləni sil|sətri sil
+ba|нөктә|өтөр|һорау билдәһе|өндәү билдәһе|ике нөктә|нөктәле өтөр|йәйә ас|йәйә яп|тырнаҡ ас|тырнаҡ яп|яңы юл|яңы абзац|һүҙҙе юй|һөйләмде юй|юлды юй
+be|кропка|коска|знак пытальніка|клічнік|двукроп’е|кропка з коскай|адкрыць дужку|закрыць дужку|адкрыць двукоссе|закрыць двукоссе|новы радок|новы абзац|выдаліць слова|выдаліць сказ|выдаліць радок
+bg|точка|запетая|въпросителен знак|удивителен знак|двоеточие|точка и запетая|отвори скоба|затвори скоба|отвори кавички|затвори кавички|нов ред|нов абзац|изтрий дума|изтрий изречение|изтрий ред
+bn|ফুল স্টপ/দাঁড়ি|কমা|প্রশ্ন চিহ্ন|এক্সক্লামেশন মার্ক|কোলোন|সেমিকোলোন|ব্র্যাকেট শুরু/বন্ধনী শুরু|ব্র্যাকেট শেষ/বন্ধনী শেষ|উদ্ধৃতি শুরু|উদ্ধৃতি শেষ|নতুন লাইন|নতুন অনুচ্ছেদ/নতুন প্যারাগ্রাফ|শব্দ মুছুন|বাক্য মুছুন|লাইন মুছুন
+bs|tačka|zarez|upitnik|uzvičnik|dvotačka|tačka zarez|otvori zagradu|zatvori zagradu|otvori navodnike|zatvori navodnike|novi red|novi pasus|izbriši riječ|izbriši rečenicu|izbriši red
+cs|tečka|čárka|otazník|vykřičník|dvojtečka|středník|otevřít závorku|zavřít závorku|otevřít uvozovky/uvozovky dole|zavřít uvozovky/uvozovky nahoře|nový řádek|nový odstavec|smazat slovo|smazat větu|smazat řádek
+da|punktum|komma|spørgsmålstegn|udråbstegn|kolon|semikolon|venstre parentes|højre parentes|citat start/anførselstegn start|citat slut/anførselstegn slut|ny linje|nyt afsnit|slet ord|slet sætning|slet linje
+de|Punkt|Komma|Fragezeichen|Ausrufezeichen|Doppelpunkt|Semikolon|klammer auf|klammer zu|anführungszeichen auf|anführungszeichen zu|neue zeile|neuer absatz|wort löschen|satz löschen|zeile löschen
+el|τελεία|κόμμα|ερωτηματικό|θαυμαστικό|διπλή τελεία/άνω και κάτω τελεία|άνω τελεία|άνοιγμα παρένθεσης|κλείσιμο παρένθεσης|άνοιγμα εισαγωγικών|κλείσιμο εισαγωγικών|νέα γραμμή|νέα παράγραφος|διαγραφή λέξης|διαγραφή πρότασης|διαγραφή γραμμής
+en|period/full stop|comma|question mark|exclamation mark/exclamation point|colon|semicolon|open parenthesis|close parenthesis|open quote/open quotes|close quote/close quotes|new line/newline|new paragraph|delete word|delete sentence|delete line
+es|punto|coma|signo de interrogación/interrogación|signo de exclamación|dos puntos|punto y coma|abrir paréntesis|cerrar paréntesis|abrir comillas|cerrar comillas|nueva línea|nuevo párrafo/punto y aparte|borrar palabra|borrar frase|borrar línea
+et|punkt|koma|küsimärk|hüüumärk|koolon|semikoolon|sulg lahti|sulg kinni|jutumärgid lahti|jutumärgid kinni|uus rida|uus lõik|kustuta sõna|kustuta lause|kustuta rida
+fa|نقطه|ویرگول/کاما|علامت سوال/علامت سؤال|علامت تعجب|دو نقطه|نقطه ویرگول/نقطه‌ویرگول|پرانتز باز|پرانتز بسته|نقل قول باز/گیومه باز|نقل قول بسته/گیومه بسته|خط بعد/سطر بعد/خط جدید|پاراگراف جدید|کلمه رو پاک کن/کلمه را پاک کن/پاک کردن کلمه|جمله رو پاک کن/جمله را پاک کن/پاک کردن جمله|خط رو پاک کن/خط را پاک کن/پاک کردن خط
+fi|piste|pilkku|kysymysmerkki|huutomerkki|kaksoispiste|puolipiste|sulku auki|sulku kiinni|lainaus alkaa|lainaus loppuu|uusi rivi|uusi kappale|poista sana|poista lause|poista rivi
+fr|point/point final|virgule|point d’interrogation|point d’exclamation|deux-points|point-virgule|ouvrir la parenthèse|fermer la parenthèse|ouvrir les guillemets|fermer les guillemets|à la ligne/nouvelle ligne|nouveau paragraphe|supprimer le mot|supprimer la phrase|supprimer la ligne
+gu|પૂર્ણવિરામ|અલ્પવિરામ|પ્રશ્નાર્થ ચિહ્ન|આશ્ચર્ય ચિહ્ન|મહાવિરામ|અર્ધવિરામ|કૌંસ શરૂ|કૌંસ બંધ|અવતરણ શરૂ|અવતરણ બંધ|નવી લીટી|નવો ફકરો|શબ્દ કાઢી નાખો|વાક્ય કાઢી નાખો|લીટી કાઢી નાખો
+he|נקודה|פסיק|סימן שאלה|סימן קריאה|נקודתיים|נקודה פסיק|פתח סוגריים|סגור סוגריים|פתח מרכאות|סגור מרכאות|שורה חדשה|פסקה חדשה|מחק מילה|מחק משפט|מחק שורה
+hi|पूर्ण विराम/पूर्णविराम|कॉमा|प्रश्नवाचक चिह्न|विस्मयादिबोधक चिह्न|कोलन|सेमीकोलन|कोष्ठक खोलें|कोष्ठक बंद करें|उद्धरण शुरू/कोट शुरू|उद्धरण बंद/कोट बंद|नई लाइन/नई पंक्ति|नया पैराग्राफ/नया अनुच्छेद|शब्द हटाओ|वाक्य हटाओ|लाइन हटाओ
+hr|točka|zarez|upitnik|uskličnik|dvotočka|točka sa zarezom|otvori zagradu|zatvori zagradu|otvori navodnike|zatvori navodnike|novi red|novi odlomak|izbriši riječ|izbriši rečenicu|izbriši redak
+hu|pont|vessző|kérdőjel|felkiáltójel|kettőspont|pontosvessző|zárójel nyitása|zárójel bezárása|idézőjel nyitása|idézőjel zárása|új sor|új bekezdés|szó törlése|mondat törlése|sor törlése
+hy|միջակետ|ստորակետ|հարցի նշան|բացականչության նշան|վերջակետ|կետ-ստորակետ|բացել փակագիծը|փակել փակագիծը|բացել չակերտները|փակել չակերտները|նոր տող|նոր պարբերություն|ջնջել բառը|ջնջել նախադասությունը|ջնջել տողը
+id|titik|koma|tanda tanya|tanda seru|titik dua|titik koma|buka kurung|tutup kurung|buka petik|tutup petik|baris baru|paragraf baru|hapus kata|hapus kalimat|hapus baris
+is|punktur|komma|spurningarmerki|upphrópunarmerki|tvípunktur|semíkomma|opna sviga|loka sviga|opna gæsalappir|loka gæsalappir|ný lína|ný málsgrein|eyða orði|eyða setningu|eyða línu
+it|punto|virgola|punto interrogativo|punto esclamativo|due punti|punto e virgola|aperta parentesi|chiusa parentesi|aperte virgolette|chiuse virgolette|a capo/nuova riga|nuovo paragrafo|cancella parola|cancella frase|cancella riga
+ja|ピリオド/句点|カンマ/読点|疑問符/クエスチョンマーク|感嘆符|コロン|セミコロン|括弧開く/かっこ開く|括弧閉じる/かっこ閉じる|かぎ括弧開く/かぎかっこ開く|かぎ括弧閉じる/かぎかっこ閉じる|改行|新しい段落|単語を削除/単語削除|文を削除|行を削除
+ka|წერტილი|მძიმე|კითხვის ნიშანი|ძახილის ნიშანი|ორწერტილი|წერტილმძიმე|ფრჩხილი გახსენი|ფრჩხილი დახურე|ბრჭყალები გახსენი|ბრჭყალები დახურე|ახალი ხაზი|ახალი აბზაცი|წაშალე სიტყვა|წაშალე წინადადება|წაშალე ხაზი
+kk|нүкте|үтір|сұрақ белгісі|лептік белгісі|қос нүкте|нүктелі үтір|жақшаны ашу|жақшаны жабу|тырнақшаны ашу|тырнақшаны жабу|жаңа жол|жаңа абзац|сөзді жою|сөйлемді жою|жолды жою
+km|សញ្ញាខណ្ឌ|ក្បៀស|សញ្ញាសួរ|ឧទានសញ្ញា|ចុចពីរ|ចំណុចក្បៀស|បើកវង់ក្រចក/បើករង្វង់ក្រចក|បិទវង់ក្រចក/បិទរង្វង់ក្រចក|បើកសញ្ញាសម្រង់|បិទសញ្ញាសម្រង់|ចុះបន្ទាត់|កថាខណ្ឌថ្មី|លុបពាក្យ|លុបប្រយោគ|លុបបន្ទាត់
+kn|ಪೂರ್ಣವಿರಾಮ/ಪೂರ್ಣ ವಿರಾಮ|ಅಲ್ಪ ವಿರಾಮ/ಅಲ್ಪವಿರಾಮ|ಪ್ರಶ್ನಾರ್ಥಕ ಗುರುತು|ಆಶ್ಚರ್ಯಸೂಚಕ|ವಿವರಣ ಸೂಚಿ|ಅರ್ಧ ವಿರಾಮ/ಅರ್ಧವಿರಾಮ|ಆವರಣ ತೆರೆಯಿರಿ/ಬ್ರಾಕೆಟ್ ತೆರೆಯಿರಿ|ಆವರಣ ಮುಚ್ಚಿ/ಬ್ರಾಕೆಟ್ ಮುಚ್ಚಿ|ಉದ್ಧರಣ ತೆರೆಯಿರಿ|ಉದ್ಧರಣ ಮುಚ್ಚಿ|ಹೊಸ ಸಾಲು|ಹೊಸ ಪ್ಯಾರಾಗ್ರಾಫ್|ಪದ ಅಳಿಸಿ|ವಾಕ್ಯ ಅಳಿಸಿ|ಸಾಲು ಅಳಿಸಿ
+ko|마침표|쉼표|물음표|느낌표|콜론|세미콜론|괄호 열고|괄호 닫고|따옴표 열고|따옴표 닫고|새 줄/줄 바꿈|새 단락|단어 삭제|문장 삭제|줄 삭제
+ku|xal|vîrgul|nîşana pirsê|nîşana baneşanê|du xal|xalbihnok|kevanekê veke|kevanekê bigire|dunikê veke|dunikê bigire|rêza nû|paragrafa nû|peyvê jê bibe|hevokê jê bibe|rêzê jê bibe
+ky|чекит|үтүр|суроо белгиси|илеп белгиси|кош чекит|үтүрлүү чекит|кашаны ачуу|кашаны жабуу|тырмакчаны ачуу|тырмакчаны жабуу|жаңы сап|жаңы абзац|сөздү өчүр|сүйлөмдү өчүр|сапты өчүр
+lo|ຈ້ຳເມັດ|ໝາຍຈຸດ|ໝາຍຖາມ|ໝາຍທ້ວງ|ສອງຈ້ຳ|ຈ້ຳຈຸດ|ເປີດວົງເລັບ|ປິດວົງເລັບ|ເປີດໝາຍຢືມ|ປິດໝາຍຢືມ|ແຖວໃໝ່|ວັກໃໝ່|ລຶບຄຳ|ລຶບປະໂຫຍກ|ລຶບແຖວ
+lt|taškas|kablelis|klaustukas|šauktukas|dvitaškis|kabliataškis|atidaryti skliaustus|uždaryti skliaustus|atidaryti kabutes|uždaryti kabutes|nauja eilutė|nauja pastraipa|ištrinti žodį|ištrinti sakinį|ištrinti eilutę
+lv|punkts|komats|jautājumzīme|izsaukumzīme|kols|semikols|atvērt iekavas|aizvērt iekavas|atvērt pēdiņas|aizvērt pēdiņas|jauna rinda|jauna rindkopa|dzēst vārdu|dzēst teikumu|dzēst rindu
+mk|точка|запирка|прашалник|извичник|две точки|точка и запирка|отвори заграда|затвори заграда|отвори наводници|затвори наводници|нов ред|нов пасус|избриши збор|избриши реченица|избриши ред
+ml|കുത്ത്|അങ്കുശചിഹ്നം|ചോദ്യചിഹ്നം|വിക്ഷേപിണി|കോളൺ|അർദ്ധവിരാമം|ബ്രാക്കറ്റ് തുറക്കുക|ബ്രാക്കറ്റ് അടയ്ക്കുക|ഉദ്ധരണി തുറക്കുക|ഉദ്ധരണി അടയ്ക്കുക|പുതിയ വരി|പുതിയ ഖണ്ഡിക|വാക്ക് മായ്ക്കുക|വാക്യം മായ്ക്കുക|വരി മായ്ക്കുക
+mn|цэг|таслал|асуултын тэмдэг|анхаарлын тэмдэг|давхар цэг|цэгтэй таслал|хаалт нээх|хаалт хаах|хашилт нээх|хашилт хаах|шинэ мөр|шинэ догол мөр|үг устга|өгүүлбэр устга|мөр устга
+mr|पूर्णविराम|स्वल्पविराम|प्रश्नार्थक चिन्ह|उद्गारचिन्ह|अपूर्ण विराम|अर्धविराम|कंस सुरू|कंस बंद|अवतरण सुरू|अवतरण बंद|नवीन ओळ|नवीन परिच्छेद|शब्द हटवा|वाक्य हटवा|ओळ हटवा
+ms|noktah|koma|tanda soalan|tanda seru|noktah bertindih|koma bernoktah|buka kurungan|tutup kurungan|buka petikan|tutup petikan|baris baharu/baris baru|perenggan baharu|padam perkataan|padam ayat|padam baris
+my|ပုဒ်မ|ပုဒ်ဖြတ်/ကော်မာ|မေးခွန်းအမှတ်အသား|အာမေဍိတ်အမှတ်အသား|ကော်လံ|ဆီမီးကော်လံ|ကွင်းဖွင့်|ကွင်းပိတ်|မျက်တောင်ဖွင့်|မျက်တောင်ပိတ်|စာကြောင်းအသစ်|စာပိုဒ်အသစ်|စကားလုံးဖျက်|ဝါကျဖျက်|စာကြောင်းဖျက်
+nl|punt|komma|vraagteken|uitroepteken|dubbele punt|puntkomma|haakje openen|haakje sluiten|aanhalingstekens openen|aanhalingstekens sluiten|nieuwe regel|nieuwe alinea|woord verwijderen|zin verwijderen|regel verwijderen
+no|punktum|komma|spørsmålstegn|utropstegn|kolon|semikolon|venstre parentes|høyre parentes|sitat start/anførselstegn start|sitat slutt/anførselstegn slutt|ny linje|nytt avsnitt|slett ord|slett setning|slett linje
+or|ପୂର୍ଣ୍ଣଚ୍ଛେଦ|କମା|ପ୍ରଶ୍ନବାଚକ ଚିହ୍|ବିସ୍ମୟ ଚିହ୍ନ|କୋଲନ୍|ସେମିକଲନ୍|ବନ୍ଧନୀ ଖୋଲନ୍ତୁ|ବନ୍ଧନୀ ବନ୍ଦ କରନ୍ତୁ|ଉଦ୍ଧୃତି ଆରମ୍ଭ|ଉଦ୍ଧୃତି ଶେଷ|ନୂଆ ଧାଡି|ନୂଆ ଅନୁଚ୍ଛେଦ|ଶବ୍ଦ ଲିଭାନ୍ତୁ|ବାକ୍ୟ ଲିଭାନ୍ତୁ|ଧାଡି ଲିଭାନ୍ତୁ
+pa|ਪੀਰੀਅਡ/ਡੰਡੀ|ਕਾਮਾ|ਪ੍ਰਸ਼ਨ ਚਿੰਨ੍ਹ|ਹੈਰਾਨੀਵਾਚਕ ਚਿੰਨ੍ਹ|ਕਾਲਨ|ਸੈਮੀਕਾਲਨ|ਬਰੈਕਟ ਖੋਲ੍ਹੋ|ਬਰੈਕਟ ਬੰਦ ਕਰੋ|ਹਵਾਲਾ ਸ਼ੁਰੂ|ਹਵਾਲਾ ਖਤਮ|ਨਵੀਂ ਲਾਈਨ|ਨਵਾਂ ਪੈਰਾ|ਸ਼ਬਦ ਮਿਟਾਓ|ਵਾਕ ਮਿਟਾਓ|ਲਾਈਨ ਮਿਟਾਓ
+pl|kropka|przecinek|znak zapytania|wykrzyknik|dwukropek|średnik|otwórz nawias|zamknij nawias|otwórz cudzysłów|zamknij cudzysłów|nowa linia/nowy wiersz|nowy akapit|usuń słowo|usuń zdanie|usuń linię
+pt|ponto final|vírgula|ponto de interrogação|ponto de exclamação|dois pontos|ponto e vírgula|abrir parênteses|fechar parênteses|abrir aspas|fechar aspas|nova linha|novo parágrafo|apagar palavra|apagar frase|apagar linha
+ro|punct|virgulă|semn de întrebare|semn de exclamare|două puncte|punct și virgulă|deschide paranteza|închide paranteza|deschide ghilimele|închide ghilimele|rând nou|paragraf nou|șterge cuvântul|șterge propoziția|șterge rândul
+ru|точка|запятая|вопросительный знак/знак вопроса|восклицательный знак|двоеточие|точка с запятой|открыть скобку|закрыть скобку|открыть кавычки|закрыть кавычки|новая строка/с новой строки|новый абзац|удалить слово|удалить предложение|удалить строку
+si|නැවතීමේ තිත|කොමාව|ප්‍රශ්නාර්ථ ලකුණ|විශ්මයාර්ථ ලකුණ|දෙතිත|තිත් කොමාව|වරහන් අරින්න|වරහන් වසන්න|උද්ධෘත අරින්න|උද්ධෘත වසන්න|නව පේළිය|නව ඡේදය|වචනය මකන්න|වාක්‍යය මකන්න|පේළිය මකන්න
+sk|bodka|čiarka|otáznik|výkričník|dvojbodka|bodkočiarka|otvoriť zátvorku|zatvoriť zátvorku|otvoriť úvodzovky|zatvoriť úvodzovky|nový riadok|nový odsek|vymazať slovo|vymazať vetu|vymazať riadok
+sl|pika|vejica|vprašaj|klicaj|dvopičje|podpičje|odpri oklepaj|zapri oklepaj/zapri zaklepaj|odpri narekovaje|zapri narekovaje|nova vrstica|nov odstavek|izbriši besedo|izbriši stavek|izbriši vrstico
+sq|pikë fundore|presje|shenja e pikëpyetjes|pikëçuditje|dy pika|pikëpresje|hap kllapën|mbyll kllapën|hap thonjëzat|mbyll thonjëzat|rresht i ri|paragraf i ri|fshi fjalën|fshi fjalinë|fshi rreshtin
+sr|тачка|зарез|знак питања|знак узвика|две тачке|тачка и зарез|отвори заграду|затвори заграду|отвори наводнике|затвори наводнике|нови ред|нови пасус|обриши реч|обриши реченицу|обриши ред
+sv|punkt|kommatecken|frågetecken|utropstecken|kolon|semikolon|vänster parentes|höger parentes|börja citat|slut citat|ny rad|nytt stycke|ta bort ord|ta bort mening|ta bort rad
+ta|முற்றுப்புள்ளி|காற்புள்ளி|கேள்விக் குறி|ஆச்சரியக்குறி|முக்காற்புள்ளி|அரைப்புள்ளி|அடைப்புக்குறி திற|அடைப்புக்குறி மூடு|மேற்கோள் திற|மேற்கோள் மூடு|புதிய வரி|புதிய பத்தி|சொல்லை நீக்கு|வாக்கியத்தை நீக்கு|வரியை நீக்கு
+te|పీరియడ్|కామా|ప్రశ్న గుర్తు|ఆశ్చర్యార్థక గుర్తు|కొలన్|సెమీకొలన్|బ్రాకెట్ తెరవండి|బ్రాకెట్ మూసివేయండి|కొటేషన్ తెరవండి|కొటేషన్ మూసివేయండి|కొత్త లైన్|కొత్త పేరా|పదం తొలగించు|వాక్యం తొలగించు|లైన్ తొలగించు
+tg|нуқта|вергул|аломати савол|аломати хитоб|ду нуқта|нуқтавергул|қавс кушода|қавс баста|нохунак кушода|нохунак баста|сатри нав|банди нав|калимаро нест кун|ҷумларо нест кун|сатрро нест кун
+th|มหัพภาค|จุลภาค|เครื่องหมายปรัศนี|เครื่องหมายอัศเจรีย์|ทวิภาค|อัฒภาค|วงเล็บเปิด|วงเล็บปิด|เปิดคำพูด|ปิดคำพูด|ขึ้นบรรทัดใหม่|ย่อหน้าใหม่|ลบคำ|ลบประโยค|ลบบรรทัด
+tk|nokat|otur|sorag alamaty|ýüzlenme alamaty|iki nokat|nokatly otur|ýaý aç|ýaý ýap|dyrnak aç|dyrnak ýap|täze setir|täze abzas|sözi poz|sözlemi poz|setiri poz
+tr|nokta|virgül|soru işareti|ünlem işareti|iki nokta|noktalı virgül|parantez aç|parantez kapat|tırnak aç|tırnak kapat|yeni satır|yeni paragraf|kelimeyi sil|cümleyi sil|satırı sil
+tt|нокта|өтер|сорау билгесе|өндәү билгесе|ике нокта|нокталы өтер|җәя ач|җәя яп|куштырнак ач|куштырнак яп|яңа юл|яңа абзац|сүзне бетер|җөмләне бетер|юлны бетер
+uk|крапка|кома|знак питання|знак оклику|двокрапка|крапка з комою|відкрити дужку|закрити дужку|відкрити лапки|закрити лапки|новий рядок|новий абзац|видалити слово|видалити речення|видалити рядок
+ur|فل سٹاپ/ختمہ|کوما|سوالیہ نشان/سوالیہ|علامت استعجاب|کولن|سیمی کولن|قوسین کھولیں/بریکٹ کھولیں|قوسین بند کریں/بریکٹ بند کریں|اقتباس شروع|اقتباس ختم|نئی لائن|نیا پیراگراف|لفظ مٹائیں|جملہ مٹائیں|لائن مٹائیں
+uz|nuqta|vergul|soʻroq belgisi|Undov belgisi|ikki nuqta|nuqtali vergul|qavs ochish|qavs yopish|qoʻshtirnoq ochish|qoʻshtirnoq yopish|yangi qator|yangi xatboshi|soʻzni oʻchirish|gapni oʻchirish|qatorni oʻchirish
+vi|dấu chấm|dấu phẩy|dấu hỏi|dấu chấm than|dấu hai chấm|dấu chấm phẩy|mở ngoặc|đóng ngoặc|mở ngoặc kép|đóng ngoặc kép|xuống dòng/dòng mới|đoạn mới|xóa từ|xóa câu|xóa dòng
+yue|句號|逗號|問號|感嘆號|冒號|分號|左括號|右括號|左引號|右引號|換行|新段落|刪除詞語|刪除句子|刪除呢行
+zh|句点/句号|逗号|问号|感叹号|冒号|分号|左括号|右括号|左引号|右引号|换行/另起一行|新段落|删除词语|删除句子|删除这一行

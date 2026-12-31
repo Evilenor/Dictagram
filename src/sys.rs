@@ -57,6 +57,10 @@ pub struct Config {
     pub latin_digits: bool,
     /// Say "comma" or "new line" and get the mark, not the words.
     pub voice_commands: bool,
+    /// Carry those out in the panel too, while still speaking.
+    pub live_commands: bool,
+    /// Whose commands "What you can say" lists; empty: picked automatically.
+    pub say_lang: String,
     /// Off: connected agents are offered no tools and nothing is loaded.
     pub agent_server: bool,
     /// Seconds the models stay in memory when unused; 0 keeps them.
@@ -136,7 +140,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: false, agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
+        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: false, live_commands: false, say_lang: String::new(), agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
     }
 
     pub fn load() -> Config {
@@ -177,6 +181,8 @@ impl Config {
                 "no_period" => c.no_period = v == "true",
                 "latin_digits" => c.latin_digits = v == "true",
                 "voice_commands" => c.voice_commands = v == "true",
+                    "live_commands" => c.live_commands = v == "true",
+                "say_lang" => c.say_lang = v.to_string(),
                 "agent_server" => c.agent_server = v != "false",
                 "keep_ready" => c.keep_ready = v.parse().unwrap_or(c.keep_ready),
                 "out_dir" => c.out_dir = v.to_string(),
@@ -218,8 +224,8 @@ impl Config {
             c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.voice_commands, c.agent_server, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let more = format!(
-            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nmute_set=1\n",
-            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods
+            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nlive_commands={}\nsay_lang={}\nmute_set=1\n",
+            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods, c.live_commands, c.say_lang
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
     }
@@ -590,14 +596,24 @@ pub fn put(owner: HWND, text: &str, way: &str, keep: bool, enter: bool, landed: 
 /// A moment after a paste, the clipboard gets back what it held, unless the words did not land
 /// or something else has been copied since.
 fn give_back(owner: isize, had: Held, landed: fn() -> u32) {
-    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
-    let (ours, missed) = (unsafe { GetClipboardSequenceNumber() }, landed());
+    let (ours, missed) = (clipboard_turn(), landed());
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(1600));
-        if landed() == missed && unsafe { GetClipboardSequenceNumber() } == ours {
+        if landed() == missed && clipboard_turn() == ours {
             give_back_now(owner as HWND, &had);
         }
     });
+}
+
+/// A number that changes each time anything is copied.
+fn clipboard_turn() -> u32 {
+    // the test build writes no clipboard, so what you copy while it runs must not fail it
+    #[cfg(feature = "uitest")]
+    return 0;
+    #[cfg(not(feature = "uitest"))]
+    unsafe {
+        windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber()
+    }
 }
 
 /// The name this copy goes by. A test build keeps to its own, so it never touches yours.
@@ -1364,6 +1380,16 @@ impl Config {
         let all = languages();
         let on: Vec<String> = all.iter().filter(|c| !self.parked(c)).cloned().collect();
         if on.is_empty() { all } else { on }
+    }
+
+    /// Languages whose spoken commands are heard: the one picked, else the active ones, and always
+    /// English. The one you have a keyboard for comes last, so it wins a phrase two languages share.
+    pub fn command_langs(&self) -> Vec<String> {
+        let mut list = if self.lang.is_empty() { self.active() } else { vec![self.lang.clone()] };
+        list.retain(|l| l != "en");
+        list.push("en".into());
+        list.reverse();
+        list
     }
 
     /// The active ones, and the one chosen by hand even if it is archived.

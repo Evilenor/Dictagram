@@ -48,6 +48,18 @@ pub(crate) type Listing = (Vec<Lang>, Vec<settings::Pack>, String);
 
 impl App {
     /// Every language the recogniser has, as the Languages page lists them.
+    /// The language whose commands are listed, and whether nobody chose it: the one you picked for
+    /// the list, else the first of your own that is heard, else your keyboard's, else English.
+    fn said_in(&self) -> (&'static str, bool) {
+        use dictagram::lexicon::code;
+        if let Some(c) = code(&self.cfg.say_lang) {
+            return (c, false);
+        }
+        let heard = self.cfg.command_langs().iter().rev().filter(|c| *c != "en").find_map(|c| code(c));
+        let keys = || sys::keyboard_languages().into_iter().filter(|k| *k != "en").find_map(code);
+        (heard.or_else(keys).unwrap_or("en"), true)
+    }
+
     fn languages(&self) -> Vec<Lang> {
         let dir = models_dir();
         let keys = sys::keyboard_languages();
@@ -146,7 +158,7 @@ impl App {
     }
 
     fn model(&self) -> settings::Model {
-        let (languages, packs, space) = if matches!(self.tab, Tab::Languages | Tab::Models) || self.onboard.is_some() { self.listing() } else { Listing::default() };
+        let (languages, packs, space) = if matches!(self.tab, Tab::Languages | Tab::Models) || self.say_open || self.onboard.is_some() { self.listing() } else { Listing::default() };
         // one lock, released here: a second `lock()` inside the struct below would wait on the first forever
         let (job, queue) = {
             let s = self.shared.lock().unwrap();
@@ -174,6 +186,11 @@ impl App {
             sounds: self.cfg.sounds,
             no_period: self.cfg.no_period,
             voice_commands: self.cfg.voice_commands,
+            live_commands: self.cfg.live_commands,
+            say_open: self.say_open,
+            say_picking: self.say_picking,
+            say_in: self.said_in().0,
+            say_auto: self.said_in().1,
             agent_server: self.cfg.agent_server,
             agents: self.agents.clone(),
             latin_digits: self.cfg.latin_digits,
@@ -276,7 +293,7 @@ impl App {
         }
         let target = if self.tab == Tab::Dictation && self.words.open && self.onboard.is_none() {
             &mut self.words.query
-        } else if matches!(self.tab, Tab::Languages | Tab::History) && self.onboard.is_none() {
+        } else if (matches!(self.tab, Tab::Languages | Tab::History) || self.say_picking) && self.onboard.is_none() {
             &mut self.query
         } else {
             return;
@@ -355,6 +372,7 @@ impl App {
             Item::NoPeriod => self.cfg.no_period = !self.cfg.no_period,
             Item::Digits => self.cfg.latin_digits = !self.cfg.latin_digits,
             Item::Commands => self.cfg.voice_commands = !self.cfg.voice_commands,
+            Item::LiveCommands => self.cfg.live_commands = !self.cfg.live_commands,
             Item::AgentServer => self.cfg.agent_server = !self.cfg.agent_server,
             Item::Autostart => {
                 self.cfg.autostart = !(self.cfg.autostart && !sys::autostart_blocked());
@@ -432,7 +450,7 @@ impl App {
                     self.menu_from = Some(item);
                 }
             }
-            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Commands | Item::AgentServer | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard => self.toggle(item),
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Commands | Item::LiveCommands | Item::AgentServer | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard => self.toggle(item),
             Item::PickBox(big) => self.cfg.largest_box = big,
             Item::TalkKey(name) => {
                 self.cfg.talk_key = name.into();
@@ -576,6 +594,7 @@ impl App {
             Item::Tab(t) => {
                 (self.tab, self.scroll, self.entered) = (t, 0.0, Instant::now());
                 self.query.clear();
+                (self.say_open, self.say_picking) = (false, false);
                 if t == Tab::Agents {
                     self.look_agents();
                 }
@@ -617,6 +636,25 @@ impl App {
                 self.refresh();
             }
             Item::Auto => self.set_language(String::new()),
+            Item::SayOpen | Item::SayBack | Item::SayPick => {
+                // back leaves the list of languages first, then the page
+                if item == Item::SayBack && !self.say_picking {
+                    self.say_open = false;
+                } else {
+                    (self.say_open, self.say_picking) = (true, item == Item::SayPick);
+                }
+                (self.scroll, self.entered) = (0.0, Instant::now());
+                self.query.clear();
+                self.animate();
+                self.refresh();
+            }
+            Item::SayIn(code) => {
+                self.cfg.say_lang = code.into();
+                self.cfg.save();
+                (self.say_picking, self.scroll) = (false, 0.0);
+                self.query.clear();
+                self.refresh();
+            }
             Item::Archive(code) => self.archive(code),
             Item::Select(code) => self.set_language(code.to_string()),
             Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
@@ -1008,6 +1046,11 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 a.capture(wp as u16);
             } else if a.tab == Tab::Dictation && a.words.open {
                 a.words_escape();
+            } else if a.tab == Tab::Dictation && a.say_open {
+                (a.say_open, a.say_picking) = (a.say_picking, false);
+                a.scroll = 0.0;
+                a.query.clear();
+                a.refresh();
             } else if a.query.is_empty() {
                 unsafe { PostMessageW(a.page, WM_CLOSE, 0, 0) };
             } else {

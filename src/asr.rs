@@ -2,6 +2,7 @@
 //! Speech is handled one sentence at a time, each with its own language. Where you speak a language
 //! not written in Latin letters (Persian), its model also tells languages apart: it writes that
 //! language in its own script and English in Latin letters, far surer than guessing by ear.
+use crate::lexicon::{self, Said};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -187,7 +188,16 @@ impl Engine {
         lid.set_vad(&vad).map_err(|e| format!("silero_vad.onnx: {e}"))?;
         let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 4));
         lid.set_threads(threads);
-        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, missed: false, home: "fa".into() })
+        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, missed: false, home: String::new() })
+    }
+
+    /// Your languages, best first: until speech says otherwise, the first not in Latin letters judges.
+    pub fn prefer(&mut self, order: &[&str]) {
+        if self.home.is_empty()
+            && let Some(l) = order.iter().find(|l| !latin_script(l))
+        {
+            self.home = l.to_string();
+        }
     }
 
     pub fn set_paragraphs(&mut self, on: bool) {
@@ -261,6 +271,15 @@ impl Engine {
         all
     }
 
+    /// Where automatic mode starts when all your languages are in Latin letters: the last one used,
+    /// else your first (`only` lists your keyboards' languages first).
+    fn opening(&self, last: &str) -> Option<String> {
+        let allowed = self.allowed();
+        let last = last.to_string();
+        let found = std::iter::once(&last).chain(&self.only).find(|l| allowed.contains(l)).cloned();
+        found.or_else(|| allowed.first().cloned()).or_else(|| self.langs().first().cloned())
+    }
+
     fn detect_among(&self, audio: &[f32], langs: &[&str]) -> Option<(String, f32)> {
         self.lid.detect(&audio[..audio.len().min(RATE * 60)], langs)
     }
@@ -320,18 +339,20 @@ impl Engine {
     /// the ear leans to English, however slightly, and the English reading of the same audio is nearly
     /// as full and nearly as sure. On 40 English and 30 Persian clips no Persian one passed.
     fn english_after_all(&mut self, audio: &[f32], judge: &str) -> Result<bool, String> {
-        if judge != "fa" || self.detect(audio).is_none_or(|(l, _)| l != "en") {
+        if latin_script(judge) || self.detect(audio).is_none_or(|(l, _)| l != "en") {
             return Ok(false);
         }
         let packs = self.packs();
         let named = |n: &str| packs.iter().find(|p| p.0 == n).map(|p| p.1.clone());
-        let (Some(own), Some(english)) = (named(judge), named("en-fa").or_else(|| self.pack("en"))) else { return Ok(false) };
+        // Persian has a bilingual model to read its English with; everyone else has their English pick
+        let english = named("en-fa").filter(|_| judge == "fa").or_else(|| self.pack("en"));
+        let (Some(own), Some(english)) = (named(judge).or_else(|| self.pack(judge)), english) else { return Ok(false) };
         let (en, sure_en) = self.scored(audio, "en", english)?;
         if letters(&en) < 4 {
             return Ok(false);
         }
-        let (fa, sure_fa) = self.scored(audio, judge, own)?;
-        Ok(letters(&en) * 10 >= letters(&fa) * 7 && sure_en - sure_fa >= -0.3)
+        let (mine, sure_mine) = self.scored(audio, judge, own)?;
+        Ok(letters(&en) * 10 >= letters(&mine) * 7 && sure_en - sure_mine >= -0.3)
     }
 
     fn read(&mut self, audio: &[f32], lang: &str, pack: PathBuf) -> Result<Vec<Word>, String> {
@@ -600,11 +621,7 @@ impl Dictation {
         let lang = match forced {
             Some(l) => l.to_string(),
             // the judge shows both its own speech and English from the first word
-            None => match e.judge() {
-                Some(j) => j,
-                None if e.pack(first).is_some() => first.to_string(),
-                None => e.langs().first().cloned().ok_or("No language model installed")?,
-            },
+            None => e.judge().or_else(|| e.opening(first)).ok_or("No language model installed")?,
         };
         let mut d = Dictation {
             audio: Vec::new(), offset: 0.0, session: None, model: None, lang: String::new(), forced: forced.is_some(), sure: false,
@@ -904,9 +921,9 @@ impl Dictation {
             self.heard_as_own(e, &lang, ms)
         };
         // your model writes an accented "please call" in your own letters, so ask both models
-        if doubted && lang == "en" && self.lang == "fa" && ms < 6000 && self.audio.len() >= self.asked_at + RATE {
+        if doubted && lang == "en" && !latin_script(&self.lang) && ms < 6000 && self.audio.len() >= self.asked_at + RATE {
             self.asked_at = self.audio.len();
-            doubted = !e.english_after_all(&self.audio, "fa")?;
+            doubted = !e.english_after_all(&self.audio, &self.lang)?;
         }
         if doubted {
             return Ok(());
@@ -963,164 +980,335 @@ impl Dictation {
     }
 }
 
-/// What a spoken command does.
-#[derive(Clone, Copy)]
-enum Said {
-    Mark(&'static str),
-    Open(&'static str),
-    Break(&'static str),
-    DropWord,
-    DropSentence,
-    DropLine,
+/// The spoken commands of some languages, ready to be listened for.
+#[derive(Default)]
+pub struct Spoken {
+    /// Each way of saying one: its words as `plain` reads them, the phrase, what it does, its language.
+    phrases: Vec<(Vec<String>, &'static str, Said, &'static str)>,
+    /// Phrases of scripts written without spaces: found inside a run of text.
+    inside: Vec<&'static str>,
+    articles: Vec<String>,
 }
 
-/// Punctuation and small edits said aloud, written the way `plain` reads them.
-const SPOKEN: &[(&str, Said)] = {
-    use Said::*;
-    &[
-        ("period", Mark(".")), ("full stop", Mark(".")), ("comma", Mark(",")), ("question mark", Mark("?")),
-        ("exclamation mark", Mark("!")), ("exclamation point", Mark("!")), ("colon", Mark(":")), ("semicolon", Mark(";")),
-        ("new line", Break("\n")), ("newline", Break("\n")), ("new paragraph", Break("\n\n")),
-        ("open parenthesis", Open("(")), ("close parenthesis", Mark(")")), ("open quote", Open("“")), ("close quote", Mark("”")),
-        ("open quotes", Open("“")), ("close quotes", Mark("”")),
-        ("delete word", DropWord), ("delete sentence", DropSentence), ("delete line", DropLine),
-        ("نقطه", Mark(".")), ("ویرگول", Mark("،")), ("نقطه ویرگول", Mark("؛")), ("دو نقطه", Mark(":")),
-        ("علامت سوال", Mark("؟")), ("علامت سؤال", Mark("؟")), ("علامت تعجب", Mark("!")),
-        ("خط بعد", Break("\n")), ("سطر بعد", Break("\n")), ("خط جدید", Break("\n")), ("پاراگراف جدید", Break("\n\n")),
-        ("پرانتز باز", Open("(")), ("پرانتز بسته", Mark(")")), ("گیومه باز", Open("«")), ("گیومه بسته", Mark("»")),
-        ("نقل قول باز", Open("«")), ("نقل قول بسته", Mark("»")),
-        ("کلمه رو پاک کن", DropWord), ("کلمه را پاک کن", DropWord), ("پاک کردن کلمه", DropWord),
-        ("جمله رو پاک کن", DropSentence), ("جمله را پاک کن", DropSentence), ("پاک کردن جمله", DropSentence),
-        ("خط رو پاک کن", DropLine), ("خط را پاک کن", DropLine), ("پاک کردن خط", DropLine),
-        ("nokta", Mark(".")), ("virgül", Mark(",")), ("soru işareti", Mark("?")), ("ünlem işareti", Mark("!")),
-        ("yeni satır", Break("\n")), ("yeni paragraf", Break("\n\n")),
-        ("nöqtə", Mark(".")), ("vergül", Mark(",")), ("sual işarəsi", Mark("?")), ("nida işarəsi", Mark("!")), ("yeni sətir", Break("\n")),
-    ]
-};
+impl Spoken {
+    /// When two languages share a phrase, the later one decides what it writes.
+    pub fn new(langs: &[String]) -> Spoken {
+        let mut s = Spoken::default();
+        for (phrase, what, code) in lexicon::phrases(langs) {
+            if lexicon::unspaced(code) {
+                s.inside.push(phrase);
+            }
+            let whole: Vec<String> = phrase.split(' ').map(plain).collect();
+            // "deux-points" may be heard as two words
+            let apart = phrase.contains('-').then(|| phrase.split([' ', '-']).map(plain).collect());
+            for keys in std::iter::once(whole).chain(apart) {
+                if keys.iter().all(|k| !k.is_empty()) {
+                    s.phrases.push((keys, phrase, what, code));
+                }
+            }
+        }
+        s.articles = langs.iter().flat_map(|l| lexicon::articles(l).split_whitespace()).map(plain).collect();
+        s
+    }
+}
 
-/// The list Settings shows: what you get, then what to say in English and in Persian.
-pub const COMMAND_LIST: [(&str, &str, &str); 15] = [
-    (".", "period", "نقطه"),
-    (",", "comma", "ویرگول"),
-    ("?", "question mark", "علامت سوال"),
-    ("!", "exclamation mark", "علامت تعجب"),
-    (":", "colon", "دو نقطه"),
-    (";", "semicolon", "نقطه ویرگول"),
-    ("(", "open parenthesis", "پرانتز باز"),
-    (")", "close parenthesis", "پرانتز بسته"),
-    ("“  «", "open quote", "نقل قول باز"),
-    ("”  »", "close quote", "نقل قول بسته"),
-    ("↵", "new line", "خط بعد"),
-    ("¶", "new paragraph", "پاراگراف جدید"),
-    ("⌫", "delete word", "کلمه رو پاک کن"),
-    ("⌫", "delete sentence", "جمله رو پاک کن"),
-    ("⌫", "delete line", "خط رو پاک کن"),
+/// Words after which "point" and its kin are meant as themselves: weak point, point of view.
+const AFTER_POINT: [(&str, &[&str]); 6] = [
+    ("period", &["of"]),
+    ("point", &["of", "de"]),
+    ("punto", &["de", "di", "del"]),
+    ("ponto", &["de"]),
+    ("نقطه", &["ضعف", "قوت", "نظر", "عطف", "شروع", "پایان", "مقابل", "اوج", "کور", "مشترک"]),
+    ("نقطة", &["ضعف", "قوة", "تحول", "انطلاق", "النهاية", "البداية"]),
 ];
 
-/// Nobody ends a sentence with these, so a command word after one is meant as a word.
-const ARTICLES: [&str; 13] = ["a", "an", "the", "each", "یک", "یه", "هر", "چند", "این", "اون", "آن", "همین", "bir"];
-/// What makes "نقطه" a point rather than a full stop: weak point, strong point, point of view.
-const AFTER_POINT: [&str; 10] = ["ضعف", "قوت", "نظر", "عطف", "شروع", "پایان", "مقابل", "اوج", "کور", "مشترک"];
-
-fn meant_as_a_word(phrase: &str, before: Option<&str>, after: Option<&str>) -> bool {
-    before.is_some_and(|w| ARTICLES.contains(&w) || (matches!(w, "this" | "that") && after.is_some()))
-        || (phrase.ends_with("نقطه") && after.is_some_and(|w| AFTER_POINT.iter().any(|p| w.starts_with(p))))
-        || (phrase == "period" && after == Some("of"))
+fn meant_as_a_word(articles: &[String], phrase: &str, before: Option<&str>, after: Option<&str>) -> bool {
+    before.is_some_and(|w| articles.iter().any(|a| a == w) || (matches!(w, "this" | "that") && after.is_some()))
+        || after.is_some_and(|w| {
+            AFTER_POINT.iter().any(|(point, next)| {
+                if point.is_ascii() {
+                    phrase == *point && next.contains(&w)
+                } else {
+                    phrase.ends_with(point) && next.iter().any(|n| w.starts_with(n))
+                }
+            })
+        })
 }
 
-const STOPS: [char; 9] = ['.', ',', ';', ':', '!', '?', '\u{60C}', '\u{61B}', '\u{61F}'];
+/// Chinese, Japanese, Thai, Lao, Khmer and Burmese letters: no space marks where a word ends.
+fn run_on(c: char) -> bool {
+    matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
+}
+
+/// Where the last word of `text` starts, by the dictionaries of Windows' own ICU, loaded
+/// only when such a word is deleted. None: this Windows has no ICU.
+fn last_word(text: &str) -> Option<usize> {
+    use std::ffi::{CStr, c_void};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    type Open = unsafe extern "C" fn(i32, *const u8, *const u16, i32, *mut i32) -> *mut c_void;
+    type Step = unsafe extern "C" fn(*mut c_void) -> i32;
+    type Close = unsafe extern "C" fn(*mut c_void);
+    static ICU: std::sync::OnceLock<Option<(Open, Step, Step, Close)>> = std::sync::OnceLock::new();
+    let (open, last, previous, close) = (*ICU.get_or_init(|| unsafe {
+        let dll: Vec<u16> = "icu.dll\0".encode_utf16().collect();
+        let module = LoadLibraryExW(dll.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if module.is_null() {
+            return None;
+        }
+        let find = |name: &CStr| GetProcAddress(module, name.as_ptr().cast());
+        Some((
+            std::mem::transmute::<_, Open>(find(c"ubrk_open")?),
+            std::mem::transmute::<_, Step>(find(c"ubrk_last")?),
+            std::mem::transmute::<_, Step>(find(c"ubrk_previous")?),
+            std::mem::transmute::<_, Close>(find(c"ubrk_close")?),
+        ))
+    }))?;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut status = 0;
+    let at = unsafe {
+        const WORDS: i32 = 1;
+        let it = open(WORDS, c"".as_ptr().cast(), units.as_ptr(), units.len() as i32, &mut status);
+        if it.is_null() {
+            return None;
+        }
+        last(it);
+        let at = previous(it);
+        close(it);
+        usize::try_from(at).ok()?
+    };
+    let mut seen = 0;
+    text.char_indices().find(|&(_, c)| {
+        let here = seen == at;
+        seen += c.len_utf16();
+        here
+    })
+    .map(|(i, _)| i)
+}
+
+/// The full-width punctuation of Chinese and Japanese: no space goes beside it.
+fn wide(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{303F}' | '\u{FF00}'..='\u{FF65}')
+}
+
+fn sentence_end(c: char) -> bool {
+    matches!(c, '.' | '!' | '?' | '\u{61F}' | '\u{6D4}' | '\u{964}' | '\u{965}' | '\u{589}' | '\u{1362}' | '\u{1367}' | '\u{104B}' | '\u{17D4}' | '\u{3002}' | '\u{FF01}' | '\u{FF1F}')
+}
+
+/// A command carried out: what was said, what it gave and what it took away.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Command {
+    pub said: &'static str,
+    pub got: &'static str,
+    pub removed: String,
+}
+
+/// A run of the result: its bytes there, the byte of the source it was heard at,
+/// and whether a command wrote it.
+struct Span {
+    start: usize,
+    end: usize,
+    from: usize,
+    made: bool,
+}
+
+/// A word of what was heard: where it starts, and whether a space came before it.
+struct Token<'a> {
+    text: &'a str,
+    from: usize,
+    spaced: bool,
+}
+
+/// Cuts a run written without spaces at the commands inside it. A command keeps the
+/// recognizer's punctuation after it.
+fn cut_run<'a>(run: &'a str, from: usize, spaced: bool, inside: &[&str], out: &mut Vec<Token<'a>>) {
+    let hit = inside.iter().filter_map(|p| run.find(p).map(|at| (at, p.len()))).min_by_key(|&(at, len)| (at, usize::MAX - len));
+    let Some((at, len)) = hit else {
+        out.push(Token { text: run, from, spaced });
+        return;
+    };
+    let rest = &run[at + len..];
+    let end = at + len + rest.len() - rest.trim_start_matches(lexicon::STOPS).len();
+    if at > 0 {
+        out.push(Token { text: &run[..at], from, spaced });
+    }
+    out.push(Token { text: &run[at..end], from: from + at, spaced: spaced && at == 0 });
+    if end < run.len() {
+        cut_run(&run[end..], from + end, false, inside, out);
+    }
+}
+
+fn put(out: &mut String, spans: &mut Vec<Span>, text: &str, from: usize, made: bool) {
+    spans.push(Span { start: out.len(), end: out.len() + text.len(), from, made });
+    out.push_str(text);
+}
+
+/// Cuts the result back to `at`, forgetting what no longer exists.
+fn cut(out: &mut String, spans: &mut Vec<Span>, at: usize) {
+    out.truncate(at);
+    spans.retain_mut(|s| {
+        s.end = s.end.min(at);
+        s.start < s.end
+    });
+}
 
 /// Turns spoken commands into what they ask for, within this one dictation.
-fn spoken(text: &str) -> String {
+fn carry_out(text: &str, spoken: &Spoken) -> (String, Vec<Span>, Vec<Command>) {
     let mut tokens = Vec::new();
+    let mut line_start = 0;
     for (n, line) in text.split('\n').enumerate() {
         if n > 0 {
-            tokens.push("\n");
+            tokens.push(Token { text: "\n", from: line_start - 1, spaced: false });
         }
-        tokens.extend(line.split(' ').filter(|t| !t.is_empty()));
+        let mut at = line_start;
+        for token in line.split(' ') {
+            if !token.is_empty() {
+                cut_run(token, at, true, &spoken.inside, &mut tokens);
+            }
+            at += token.len() + 1;
+        }
+        line_start += line.len() + 1;
     }
-    let keys: Vec<String> = tokens.iter().map(|t| plain(t)).collect();
-    // glue: the next word follows without a space; cap: it starts a sentence you ended aloud
-    let (mut out, mut i, mut glue, mut cap) = (String::new(), 0, true, false);
+    let keys: Vec<String> = tokens.iter().map(|t| plain(t.text)).collect();
+    // glue: the next word follows without a space; cap: it starts a sentence you ended aloud, in that language
+    let (mut out, mut i, mut glue, mut cap) = (String::new(), 0, true, None::<&str>);
+    let (mut spans, mut done) = (Vec::new(), Vec::new());
     while i < tokens.len() {
-        let hit = SPOKEN
+        let hit = spoken
+            .phrases
             .iter()
-            .filter_map(|(phrase, said)| {
-                let n = phrase.split(' ').count();
-                let heard = keys.get(i..i + n).is_some_and(|k| k.iter().map(String::as_str).eq(phrase.split(' ')));
-                let word = heard && matches!(said, Said::Mark(_)) && meant_as_a_word(phrase, i.checked_sub(1).map(|p| keys[p].as_str()), keys.get(i + n).map(String::as_str));
-                (heard && !word).then_some((n, *said))
+            .filter_map(|(words, phrase, said, code)| {
+                let n = words.len();
+                let heard = keys.get(i..i + n).is_some_and(|k| k == words.as_slice());
+                let word = heard
+                    && matches!(said, Said::Mark(_) | Said::End(_))
+                    && meant_as_a_word(&spoken.articles, phrase, i.checked_sub(1).map(|p| keys[p].as_str()), keys.get(i + n).map(String::as_str));
+                (heard && !word).then_some((n, *phrase, *said, *code))
             })
             .max_by_key(|h| h.0);
-        let Some((n, said)) = hit else {
-            let token = tokens[i];
-            if !glue && token != "\n" {
+        let Some((n, phrase, said, code)) = hit else {
+            let t = &tokens[i];
+            if !glue && t.spaced && !out.ends_with(wide) {
                 out.push(' ');
             }
-            match token.chars().next() {
-                Some(c) if cap && c.is_ascii_lowercase() => {
-                    out.push(c.to_ascii_uppercase());
-                    out.push_str(&token[1..]);
-                }
-                _ => out.push_str(token),
-            }
-            (glue, cap) = (token == "\n", false);
+            let capital = t.text.chars().next().zip(cap).and_then(|(c, lang)| lexicon::capital(c, matches!(lang, "tr" | "az")).map(|up| format!("{up}{}", &t.text[c.len_utf8()..])));
+            put(&mut out, &mut spans, capital.as_deref().unwrap_or(t.text), t.from, false);
+            (glue, cap) = (t.text == "\n", None);
             i += 1;
             continue;
         };
+        // a mark is as settled as the last word of its command
+        let from = tokens[i + n - 1].from;
+        let spaced = tokens[i].spaced;
         i += n;
-        match said {
-            Said::Mark(m) => {
+        let mut removed = String::new();
+        let got = match said {
+            Said::Mark(m) | Said::End(m) => {
                 // the recognizer's own mark gives way to the one you named
-                if m.starts_with(STOPS) {
-                    out.truncate(out.trim_end_matches(STOPS).len());
+                if m.starts_with(lexicon::STOPS) {
+                    let at = out.trim_end_matches(lexicon::STOPS).len();
+                    cut(&mut out, &mut spans, at);
                 }
-                out.push_str(m);
-                (glue, cap) = (false, matches!(m, "." | "?" | "!" | "\u{61F}"));
-                continue;
+                put(&mut out, &mut spans, m, from, true);
+                (glue, cap) = (false, matches!(said, Said::End(_)).then_some(code));
+                m
             }
             Said::Open(m) => {
-                if !glue {
+                if !glue && spaced && !out.ends_with(wide) && !m.starts_with(wide) {
                     out.push(' ');
                 }
-                out.push_str(m);
+                put(&mut out, &mut spans, m, from, true);
                 glue = true;
-                continue;
+                m
             }
             Said::Break(b) => {
-                out.truncate(out.trim_end_matches(' ').len());
-                out.push_str(b);
-                (glue, cap) = (true, true);
-                continue;
+                let at = out.trim_end_matches(' ').len();
+                cut(&mut out, &mut spans, at);
+                put(&mut out, &mut spans, b, from, true);
+                (glue, cap) = (true, Some(code));
+                if b.len() > 1 { "\u{b6}" } else { "\u{21b5}" }
             }
-            Said::DropWord => {
+            Said::DropWord | Said::DropSentence | Said::DropLine => {
                 let kept = out.trim_end();
-                let at = kept.rfind([' ', '\n']).map_or(0, |p| if kept[p..].starts_with('\n') { p + 1 } else { p });
-                out.truncate(at);
+                let at = match said {
+                    Said::DropWord => {
+                        let bare = kept.trim_end_matches(lexicon::STOPS);
+                        match bare.ends_with(run_on).then(|| last_word(bare)).flatten() {
+                            Some(at) => bare[..at].trim_end_matches(' ').len(),
+                            None => kept.rfind([' ', '\n']).map_or(0, |p| if kept[p..].starts_with('\n') { p + 1 } else { p }),
+                        }
+                    }
+                    Said::DropSentence => {
+                        let kept = kept.trim_end_matches(lexicon::STOPS);
+                        // a full stop counts only before a space, so 3.5 stays one number
+                        kept.char_indices()
+                            .rev()
+                            .find(|&(p, c)| c == '\n' || (sentence_end(c) && (wide(c) || kept[p + c.len_utf8()..].starts_with([' ', '\n']))))
+                            .map_or(0, |(p, c)| p + c.len_utf8())
+                    }
+                    _ => kept.rfind('\n').map_or(0, |p| p + 1),
+                };
+                removed = out[at..].trim().to_string();
+                cut(&mut out, &mut spans, at);
+                glue = out.is_empty() || out.ends_with(['\n', '(', '«', '“', '„', '「', '（']);
+                "\u{232b}"
             }
-            Said::DropSentence => {
-                let kept = out.trim_end().trim_end_matches(STOPS);
-                // a full stop counts only before a space, so 3.5 stays one number
-                let at = kept
-                    .char_indices()
-                    .rev()
-                    .find(|&(p, c)| c == '\n' || (matches!(c, '.' | '!' | '?' | '\u{61F}') && kept[p + c.len_utf8()..].starts_with([' ', '\n'])))
-                    .map_or(0, |(p, c)| p + c.len_utf8());
-                out.truncate(at);
-            }
-            Said::DropLine => {
-                let at = out.trim_end().rfind('\n').map_or(0, |p| p + 1);
-                out.truncate(at);
+        };
+        done.push(Command { said: phrase, got, removed });
+    }
+    (out, spans, done)
+}
+
+/// A mark, or a run of them such as ")." , that sits against the word before it.
+fn hugs_left(token: &str) -> bool {
+    !token.is_empty() && token.chars().all(|c| lexicon::STOPS.contains(&c) || matches!(c, ')' | '»' | '”' | '」' | '）'))
+}
+
+/// The panel's words with the spoken commands already carried out, as `tidy` will paste them.
+#[derive(Default)]
+pub struct Live {
+    pub words: Vec<(String, Kind, bool)>,
+    /// Which of `words` a command wrote.
+    pub made: Vec<bool>,
+    pub commands: Vec<Command>,
+}
+
+pub fn live(words: &[(String, Kind, bool)], latin_digits: bool, spoken: &Spoken) -> Live {
+    let mut text = String::new();
+    let mut starts = Vec::with_capacity(words.len());
+    for (word, _, join) in words {
+        if !text.is_empty() && !join && !word.starts_with('\n') && !text.ends_with('\n') {
+            text.push(' ');
+        }
+        starts.push(text.len());
+        if latin_digits {
+            text.extend(word.chars().map(lexicon::latin_digit));
+        } else {
+            text.push_str(word);
+        }
+    }
+    let (out, spans, commands) = carry_out(&text, spoken);
+    let mut live = Live { commands, ..Default::default() };
+    // open: no space before the next run
+    let (mut end, mut open) = (0, false);
+    for span in spans {
+        let piece = &out[span.start..span.end];
+        let kind = words[starts.partition_point(|&s| s <= span.from).saturating_sub(1)].1;
+        let join = !live.words.is_empty() && (open || span.start == end || hugs_left(piece) || piece.starts_with('\n'));
+        match live.words.last_mut() {
+            Some(last) if piece.starts_with('\n') && last.0.ends_with('\n') => last.0.push_str(piece),
+            _ => {
+                live.words.push((piece.to_string(), kind, join));
+                live.made.push(span.made);
             }
         }
-        glue = out.is_empty() || out.ends_with(['\n', '(', '«', '“']);
+        end = span.end;
+        open = matches!(piece, "(" | "«" | "“" | "„" | "「" | "（") || piece.ends_with('\n');
     }
-    out
+    live
 }
 
 /// No space before a mark that stands alone, none after an opening one.
 fn snug(text: &str) -> String {
-    const CLOSING: [&str; 12] = [",", ".", ";", ":", "!", "?", "\u{60C}", "\u{61B}", "\u{61F}", ")", "»", "”"];
     let mut out = String::with_capacity(text.len());
     for (n, line) in text.split('\n').enumerate() {
         if n > 0 {
@@ -1128,7 +1316,7 @@ fn snug(text: &str) -> String {
         }
         let mut open = true;
         for token in line.split(' ') {
-            if !open && !CLOSING.contains(&token) {
+            if !open && !hugs_left(token) {
                 out.push(' ');
             }
             out.push_str(token);
@@ -1138,30 +1326,19 @@ fn snug(text: &str) -> String {
     out
 }
 
-/// What is pasted, after the choices in Settings: without the last full stop, with 0-9 for numbers.
-pub fn tidy(text: &str, no_period: bool, latin_digits: bool, commands: bool) -> String {
-    let mut out: String = if latin_digits {
-        text.chars()
-            .map(|c| match c {
-                '\u{6F0}'..='\u{6F9}' => (b'0' + (c as u32 - 0x6F0) as u8) as char,
-                '\u{660}'..='\u{669}' => (b'0' + (c as u32 - 0x660) as u8) as char,
-                '\u{66B}' => '.',
-                '\u{66C}' => ',',
-                c => c,
-            })
-            .collect()
-    } else {
-        text.to_string()
-    };
+/// What is pasted, after the choices in Settings: without the last full stop, with 0-9 for numbers,
+/// and with the spoken commands of `commands` carried out.
+pub fn tidy(text: &str, no_period: bool, latin_digits: bool, commands: Option<&Spoken>) -> String {
+    let mut out: String = if latin_digits { text.chars().map(lexicon::latin_digit).collect() } else { text.to_string() };
     if no_period {
         let end = out.trim_end();
-        if end.ends_with(['.', '\u{6D4}', '\u{3002}']) && !end.ends_with("..") {
+        if end.ends_with(['.', '\u{6D4}', '\u{3002}', '\u{964}', '\u{589}', '\u{1362}', '\u{104B}', '\u{17D4}']) && !end.ends_with("..") {
             let keep = end.len() - end.chars().next_back().map_or(0, char::len_utf8);
             out.truncate(keep);
         }
     }
-    if commands {
-        out = spoken(&out);
+    if let Some(spoken) = commands {
+        out = carry_out(&out, spoken).0;
     }
     snug(&out)
 }
@@ -1176,15 +1353,15 @@ mod tests {
 
     #[test]
     fn tidy_follows_the_choices() {
-        assert_eq!(tidy("\u{633}\u{627}\u{644} \u{6F1}\u{6F9}\u{6F6}\u{6F7}.", true, true, false), "\u{633}\u{627}\u{644} 1967");
-        assert_eq!(tidy("Wait...", true, false, false), "Wait...");
-        assert_eq!(tidy("Why?", true, false, false), "Why?");
-        assert_eq!(tidy("Done.", false, false, false), "Done.");
+        assert_eq!(tidy("\u{633}\u{627}\u{644} \u{6F1}\u{6F9}\u{6F6}\u{6F7}.", true, true, None), "\u{633}\u{627}\u{644} 1967");
+        assert_eq!(tidy("Wait...", true, false, None), "Wait...");
+        assert_eq!(tidy("Why?", true, false, None), "Why?");
+        assert_eq!(tidy("Done.", false, false, None), "Done.");
     }
 
     #[test]
     fn spoken_punctuation_and_edits() {
-        let say = |t: &str| tidy(t, false, false, true);
+        let say = |t: &str| tidy(t, false, false, Some(&ours()));
         assert_eq!(say("Hello, comma world period"), "Hello, world.");
         assert_eq!(say("سلام ویرگول خوبی علامت سوال"), "سلام، خوبی؟");
         assert_eq!(say("first line new line second"), "first line\nSecond");
@@ -1193,7 +1370,7 @@ mod tests {
         assert_eq!(say("version 3.5 is out delete sentence"), "");
         assert_eq!(say("پرانتز باز مثلا پرانتز بسته"), "(مثلا)");
         assert_eq!(say("one\n\ntwo"), "one\n\ntwo");
-        assert_eq!(tidy("the trial period", false, false, false), "the trial period");
+        assert_eq!(tidy("the trial period", false, false, None), "the trial period");
         assert_eq!(say("این نقطه ضعف ماست"), "این نقطه ضعف ماست");
         assert_eq!(say("دو نقطه قوتش همینه نقطه"), "دو نقطه قوتش همینه.");
         assert_eq!(say("it was a period of calm period"), "it was a period of calm.");
@@ -1201,14 +1378,31 @@ mod tests {
         assert_eq!(say("I want that period"), "I want that.");
     }
 
+    fn of(langs: &[&str]) -> Spoken {
+        Spoken::new(&langs.iter().map(|l| l.to_string()).collect::<Vec<_>>())
+    }
+
+    fn ours() -> Spoken {
+        of(&["en", "az", "tr", "fa"])
+    }
+
     #[test]
     fn every_listed_command_works() {
-        for (_, english, persian) in COMMAND_LIST {
-            for phrase in [english, persian] {
-                assert!(SPOKEN.iter().any(|s| s.0 == phrase), "{phrase} is listed but not heard");
+        for line in include_str!("../assets/commands.txt").lines().filter(|l| !l.starts_with('#')) {
+            let code = line.split('|').next().unwrap();
+            let spoken = of(&[code]);
+            for (phrase, what, _) in lexicon::phrases(&[code.to_string()]) {
+                let done = carry_out(&format!("xx {phrase} yy"), &spoken).2;
+                let want = match what {
+                    Said::Mark(m) | Said::End(m) | Said::Open(m) => m,
+                    Said::Break(b) if b.len() > 1 => "\u{b6}",
+                    Said::Break(_) => "\u{21b5}",
+                    _ => "\u{232b}",
+                };
+                assert_eq!(done.iter().map(|c| c.got).collect::<Vec<_>>(), [want], "{code}: {phrase}");
             }
         }
-        let say = |t: &str| tidy(t, false, false, true);
+        let say = |t: &str| tidy(t, false, false, Some(&ours()));
         assert_eq!(say("گفت نقل قول باز سلام نقل قول بسته"), "گفت «سلام»");
         assert_eq!(say("سلام خط بعد دنیا پاک کردن خط"), "سلام\n");
         // the recognizer's own comma gives way to the one you asked for
@@ -1216,10 +1410,122 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_shows_what_will_be_pasted() {
+        for said in [
+            "Hello, comma world period",
+            "سلام ویرگول خوبی علامت سوال",
+            "first line new line second",
+            "one two delete word three",
+            "Keep this. Drop all that delete sentence",
+            "پرانتز باز مثلا پرانتز بسته",
+            "open the .env file ( now ) period",
+            "گفت نقل قول باز سلام نقل قول بسته",
+            "سلام خط بعد دنیا پاک کردن خط",
+            "سال ۱۴۰۵ نقطه پاراگراف جدید تمام",
+            "one \n\n two comma new line new line three",
+        ] {
+            let words: Vec<_> = said.split(' ').filter(|w| !w.is_empty()).map(|w| (w.to_string(), Kind::Open, false)).collect();
+            let mut heard = String::new();
+            for (t, _, _) in &words {
+                if !heard.is_empty() && !t.starts_with('\n') && !heard.ends_with('\n') {
+                    heard.push(' ');
+                }
+                heard.push_str(t);
+            }
+            for latin in [false, true] {
+                let shown = live(&words, latin, &ours());
+                assert_eq!(shown.words.len(), shown.made.len());
+                let mut text = String::new();
+                for (t, _, join) in &shown.words {
+                    if !text.is_empty() && !join && !t.starts_with('\n') && !text.ends_with('\n') {
+                        text.push(' ');
+                    }
+                    text.push_str(t);
+                }
+                assert_eq!(text, tidy(&heard, false, latin, Some(&ours())), "{said}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_live_command_is_reported_with_what_it_took_away() {
+        let heard = [("one", Kind::Final), ("two", Kind::Open), ("delete", Kind::Tail), ("word", Kind::Tail), ("comma", Kind::Tail)];
+        let shown = live(&heard.map(|(t, k)| (t.to_string(), k, false)), false, &ours());
+        assert_eq!(shown.words, [("one".to_string(), Kind::Final, false), (",".to_string(), Kind::Tail, true)]);
+        assert_eq!(shown.made, [false, true]);
+        assert_eq!(shown.commands, [
+            Command { said: "delete word", got: "\u{232b}", removed: "two".into() },
+            Command { said: "comma", got: ",", removed: String::new() },
+        ]);
+        assert!(live(&[], true, &ours()).words.is_empty());
+    }
+
+    #[test]
     fn a_mark_on_its_own_sits_against_its_word() {
-        let t = |t: &str| tidy(t, false, false, false);
+        let t = |t: &str| tidy(t, false, false, None);
         assert_eq!(t("سلام ، خوبی"), "سلام، خوبی");
         assert_eq!(t("open the .env file ( now )"), "open the .env file (now)");
+        assert_eq!(t("( now ) ."), "(now).");
+        assert_eq!(tidy("( now ) period", false, false, Some(&ours())), "(now).");
+    }
+
+    #[test]
+    fn every_language_writes_its_own_marks() {
+        let say = |lang: &str, t: &str| tidy(t, false, false, Some(&of(&["en", lang])));
+        assert_eq!(say("zh", "你好逗号世界句号"), "你好，世界。");
+        assert_eq!(say("zh", "你好，逗号世界"), "你好，世界");
+        assert_eq!(say("ja", "今日は読点いい天気です句点"), "今日は、いい天気です。");
+        assert_eq!(say("ru", "привет запятая мир точка как дела вопросительный знак"), "привет, мир. Как дела?");
+        assert_eq!(say("de", "hallo komma welt punkt neue zeile danke"), "hallo, welt.\nDanke");
+        assert_eq!(say("es", "hola coma mundo punto"), "hola, mundo.");
+        assert_eq!(say("es", "desde mi punto de vista"), "desde mi punto de vista");
+        assert_eq!(say("fr", "bonjour virgule le monde point"), "bonjour, le monde.");
+        assert_eq!(say("tr", "tamam nokta istanbul güzel"), "tamam. İstanbul güzel");
+        assert_eq!(say("hi", "नमस्ते पूर्ण विराम"), "नमस्ते।");
+        assert_eq!(say("ar", "مرحبا فاصلة كيف الحال علامة استفهام"), "مرحبا، كيف الحال؟");
+        assert_eq!(tidy("१२ ১২ ๑๒", false, true, None), "12 12 12");
+        assert_eq!(tidy("नमस्ते।", true, false, None), "नमस्ते");
+    }
+
+    #[test]
+    fn delete_word_finds_the_word_where_none_are_spaced() {
+        let say = |lang: &str, t: &str| tidy(t, false, false, Some(&of(&[lang])));
+        assert_eq!(say("zh", "今天天气很好删除词语"), "今天天气");
+        assert_eq!(say("zh", "我们去公园。删除词语"), "我们去");
+        assert_eq!(say("yue", "今日天氣好好刪除詞語"), "今日天氣");
+        assert_eq!(say("ja", "公園へ行きます単語を削除"), "公園へ行き");
+        assert_eq!(say("th", "วันนี้อากาศดีมากลบคำ"), "วันนี้อากาศดี");
+        assert_eq!(say("lo", "ມື້ນີ້ອາກາດດີຫຼາຍລຶບຄຳ"), "ມື້ນີ້ອາກາດດີ");
+        assert_eq!(say("km", "ថ្ងៃនេះអាកាសធាតុល្អណាស់លុបពាក្យ"), "ថ្ងៃនេះអាកាសធាតុល្អ");
+        assert_eq!(say("my", "ဒီနေ့ရာသီဥတုကောင်းတယ်စကားလုံးဖျက်"), "ဒီနေ့ရာသီဥတုကောင်း");
+    }
+
+    /// Every phrase the Settings page lists, in every language, has to be carried out.
+    #[test]
+    fn every_listed_command_is_carried_out_in_every_language() {
+        let mut dead = Vec::new();
+        for code in crate::lexicon::codes() {
+            let spoken = Spoken::new(&[code.to_string()]);
+            let gap = if crate::lexicon::unspaced(code) { "" } else { " " };
+            for (phrase, _, _) in crate::lexicon::phrases(&[code.to_string()]) {
+                // bare, capitalised-by-sentence and with the recognizer's own full stop
+                for heard in [format!("xx{gap}{phrase}"), format!("xx{gap}{phrase}.")] {
+                    let out = tidy(&heard, false, false, Some(&spoken));
+                    if out == heard || out.contains(phrase) {
+                        dead.push(format!("{code}: {phrase:?} gave {out:?}"));
+                    }
+                }
+            }
+        }
+        assert!(dead.is_empty(), "{} not carried out:\n{}", dead.len(), dead.join("\n"));
+    }
+
+    /// What the recognizer wrote when Windows' own voice said these commands.
+    #[test]
+    fn commands_survive_the_recognizers_own_punctuation() {
+        let say = |t: &str| tidy(t, false, false, Some(&ours()));
+        assert_eq!(say("Hello, comma, how are you question mark? I will call you tomorrow, period."), "Hello, how are you? I will call you tomorrow.");
+        assert_eq!(say("First item: new line, second item exclamation mark."), "First item:\nSecond item!");
     }
 
     #[test]

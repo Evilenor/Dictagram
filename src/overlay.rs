@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
-use dictagram::asr::Kind;
+use dictagram::asr::{Command, Kind};
 
 use crate::canvas::*;
 use crate::glow;
@@ -22,6 +22,10 @@ pub struct View {
     pub age: f32,
     pub copied: bool,
     pub words: Vec<(String, Kind, bool)>,
+    /// Which words a spoken command wrote, and the commands carried out so far (both empty
+    /// unless commands are shown live).
+    pub made: Vec<bool>,
+    pub commands: Vec<Command>,
     pub ms: u128,
     pub level: f32,
     pub paused: bool,
@@ -72,6 +76,10 @@ const WHITE: Rgba = [255, 255, 255, 255];
 /// Telegram's blue, as on the app icon.
 const ACCENT: Rgba = [65, 156, 255, 255];
 const GREY: Rgba = [142, 145, 152, 255];
+/// What a spoken command wrote.
+const GOLD: Rgba = [255, 196, 92, 255];
+/// Seconds the note about a command stays.
+const NOTED: f32 = 2.2;
 const PILL: [u8; 3] = [12, 12, 15];
 const BAR: [u8; 3] = [12, 12, 15];
 const FIELD: [u8; 3] = [12, 12, 15];
@@ -79,9 +87,12 @@ const NOTE: Glass = Glass { tint: [12, 12, 15], body: 0.95, shadow: 0.2 };
 
 struct Word { text: String, born: Instant, pops: bool, sparked: bool, draft: bool, settled: Option<Instant> }
 
-struct Motion { words: Vec<Word>, send: Option<Instant>, height: f32, level: f32, last: Instant, trail: Vec<f32>, stepped: Instant }
+struct Motion { words: Vec<Word>, send: Option<Instant>, height: f32, level: f32, last: Instant, trail: Vec<f32>, stepped: Instant,
+    commands: Vec<Command>, noted: Option<(Command, Instant)>,
+    /// Where the last words stood (from the text's left and the field's bottom), and those a command took.
+    places: Vec<(usize, String, Area)>, ghosts: Vec<(String, Area, Instant)> }
 
-static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), send: None, height: 0.0, level: 0.0, last: Instant::now(), trail: Vec::new(), stepped: Instant::now() }));
+static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), send: None, height: 0.0, level: 0.0, last: Instant::now(), trail: Vec::new(), stepped: Instant::now(), commands: Vec::new(), noted: None, places: Vec::new(), ghosts: Vec::new() }));
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn ease_out(t: f32) -> f32 {
@@ -161,6 +172,29 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     m.level += (loud - m.level) * (1.0 - (-dt.min(0.1) / tau).exp());
     let level = m.level;
 
+    // a command just carried out is said once; what it removed lifts off the page
+    if v.age < 0.05 {
+        (m.noted, m.commands) = (None, Vec::new());
+        m.ghosts.clear();
+    }
+    let count = |list: &[Command], said: &str| list.iter().filter(|c| c.said == said).count();
+    if let Some(command) = v.commands.iter().rev().find(|c| count(&v.commands, c.said) > count(&m.commands, c.said)) {
+        if !command.removed.is_empty() {
+            let kept = m.words.iter().zip(&v.words).take_while(|(was, is)| was.text == is.0).count();
+            m.ghosts = m.places.iter()
+                .filter(|(i, word, _)| *i >= kept && command.removed.split_whitespace().any(|r| r == word.as_str()))
+                .take(8)
+                .map(|(_, word, at)| (word.clone(), *at, now))
+                .collect();
+        }
+        m.noted = Some((command.clone(), now));
+    }
+    m.commands.clone_from(&v.commands);
+    let noting = m.noted.as_ref().map_or(0.0, |(_, at)| {
+        let age = at.elapsed().as_secs_f32();
+        ease_out(age / 0.18).min(ease_out((NOTED - age) / 0.3))
+    });
+
     // new words form one after another; a revised word only turns blue again
     if v.words.is_empty() { m.words.clear(); }
     m.words.truncate(v.words.len());
@@ -200,7 +234,8 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
             match age {
                 None => colour[3] = 0,
                 Some(age) => {
-                    colour = blend(ACCENT, WHITE, ease_in_out((age - 0.45) / 0.75));
+                    let made = v.made.get(i) == Some(&true);
+                    colour = if made { blend(GOLD, WHITE, ease_in_out((age - 0.9) / 0.9)) } else { blend(ACCENT, WHITE, ease_in_out((age - 0.45) / 0.75)) };
                     let mut alpha = if w.pops { ease_out(age / 0.2) } else { 1.0 };
                     if w.draft {
                         alpha *= 0.5;
@@ -209,6 +244,8 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
                     }
                     colour[3] = (255.0 * alpha) as u8;
                     if w.pops && age < 0.32 { size = 0.6 + 0.4 * ease_back(age / 0.32); }
+                    // a mark you asked for lands large
+                    if made && age < 0.45 { size = 1.0 + 0.9 * (1.0 - ease_out(age / 0.45)); }
                 }
             }
             looks.push((colour, size));
@@ -270,9 +307,15 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         let hue = if n < 0.5 { blend([84, 214, 236, 255], [88, 168, 243, 255], n * 2.0) } else { blend([88, 168, 243, 255], [162, 124, 255, 255], n * 2.0 - 1.0) };
         for j in -4i32..=4 {
             let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
-            let c = if lit { [hue[0], hue[1], hue[2], (90.0 + 165.0 * n) as u8] } else { [255, 255, 255, 14] };
+            // the voice steps back while the note about a command is up
+            let dim = 1.0 - 0.95 * noting;
+            let c = if lit { [hue[0], hue[1], hue[2], ((90.0 + 165.0 * n) * dim) as u8] } else { [255, 255, 255, (14.0 * dim) as u8] };
             disc(&mut pix, left + k(134.0 + 3.45 * i as f32), mid + k(3.2 * j as f32), k(1.15), c);
         }
+    }
+
+    if let Some((command, _)) = m.noted.as_ref().filter(|_| noting > 0.0) {
+        note_command(p, &mut pix, command, noting, left + k(226.0), mid + k(7.0) * (1.0 - noting), s);
     }
 
     if !voice {
@@ -308,6 +351,30 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         c
     };
     p.put_fx(&mut pix, &text, text_x, text_y, box_y + k(3.0), box_y + box_h - k(3.0), &paint, &|i| looks[i].1);
+
+    // only the last words can be taken back by a command, so only theirs are remembered
+    m.places.clear();
+    if !v.made.is_empty() && v.message.is_empty() {
+        let floor = box_y + box_h;
+        for (i, (word, ..)) in v.words.iter().enumerate().skip(v.words.len().saturating_sub(24)) {
+            if let Some([x, y, w, h]) = Painter::place(&text, i) {
+                m.places.push((i, word.clone(), [x, text_y + y - floor, w, h]));
+            }
+        }
+    }
+    m.ghosts.retain(|g| g.2.elapsed().as_secs_f32() < 0.8);
+    for (word, [x, y, w, h], at) in &m.ghosts {
+        let age = at.elapsed().as_secs_f32() / 0.8;
+        let red = [255, 112, 102, (255.0 * (1.0 - ease_in_out(age))) as u8];
+        let (x, y) = (text_x + x, box_y + box_h + y - k(16.0) * ease_out(age));
+        let block = p.lines(&[(word.clone(), WHITE)], k(18.0), k(LINE), k(FIELD_WIDE - 34.0));
+        // right-to-left words sit against the far side of their block
+        let own = Painter::place(&block, 0).map_or(0.0, |a| a[0]);
+        p.put_fx(&mut pix, &block, x - own, y, box_y + k(3.0), box_y + box_h - k(3.0), &|_, _| red, &|_| 1.0);
+        if y > box_y && y + h < box_y + box_h {
+            line(&mut pix, (x, y + h * 0.56), (x + w, y + h * 0.56), red, k(1.5));
+        }
+    }
 
     // gear
     let gx = left + k(20.0);
@@ -411,6 +478,42 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     let open = if chosen(STILL) { 1.0 } else { (0.2 + v.age / 0.18).min(1.0) }; // the panel fades in
     if open < 1.0 { for b in pix.data_mut() { *b = (*b as f32 * open) as u8; } }
     (pix, hits)
+}
+
+/// What a spoken command just did: its mark, the words that asked for it, and what it removed.
+#[allow(clippy::too_many_arguments)]
+fn note_command(p: &mut Painter, pix: &mut Pixmap, c: &Command, alpha: f32, centre: f32, y: f32, s: f32) {
+    let k = |x: f32| x * s;
+    let fade = |v: f32| (v * alpha) as u8;
+    let said = p.rich(&[(c.said.to_string(), WHITE)], k(13.5), k(320.0), true, None);
+    let mut gone: String = c.removed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if gone.chars().count() > 12 {
+        gone = gone.chars().take(11).chain(['\u{2026}']).collect();
+    }
+    let gone = (!gone.is_empty()).then(|| p.rich(&[(gone, WHITE)], k(13.0), k(320.0), false, None));
+    let extent = |b: &Block| Painter::place(b, 0).map_or((0.0, b.width), |a| (a[0], a[2]));
+    let (said_at, said_w) = extent(&said);
+    let gone_w = gone.as_ref().map(|b| extent(b).1 + k(8.0)).filter(|w| k(44.0) + said_w + w <= k(194.0));
+    let wide = k(44.0) + said_w + gone_w.unwrap_or(0.0);
+    let x = (centre - wide / 2.0).round();
+    fill(pix, [x, y - k(14.0), wide, k(28.0)], k(14.0), [255, 255, 255, fade(22.0)]);
+    let cx = x + k(15.0);
+    disc(pix, cx, y, k(10.5), [GOLD[0], GOLD[1], GOLD[2], fade(255.0)]);
+    let bottom = pix.height() as f32;
+    let mark = p.rich(&[(c.got.to_string(), WHITE)], k(15.0), k(60.0), true, None);
+    let (mark_at, mark_w) = extent(&mark);
+    // full stops and commas sit on the baseline: lift them to the middle of the coin
+    let lift = if matches!(c.got, "." | "," | "\u{60C}") { k(4.0) } else { 0.0 };
+    let ink = [28, 20, 4, fade(255.0)];
+    p.put_fx(pix, &mark, cx - mark_w / 2.0 - mark_at, y - mark.height / 2.0 - lift, 0.0, bottom, &|_, _| ink, &|_| 1.0);
+    let white = [255, 255, 255, fade(255.0)];
+    p.put_fx(pix, &said, x + k(32.0) - said_at, y - said.height / 2.0, 0.0, bottom, &|_, _| white, &|_| 1.0);
+    if let (Some(block), Some(w)) = (gone, gone_w) {
+        let red = [255, 128, 118, fade(230.0)];
+        let gx = x + k(32.0) + said_w + k(8.0);
+        p.put_fx(pix, &block, gx - extent(&block).0, y - block.height / 2.0, 0.0, bottom, &|_, _| red, &|_| 1.0);
+        line(pix, (gx, y + k(1.0)), (gx + w - k(8.0), y + k(1.0)), red, k(1.2));
+    }
 }
 
 /// The small note that says where the text went.

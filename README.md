@@ -36,7 +36,7 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Cancel key**: Esc throws a dictation away. Pick another key or switch it off.
 - **Paste it again**: Right Ctrl + ← pastes your last dictation wherever you are now. Use your own keys or switch it off.
 - **My words**: add names to favour and “heard = written” fixes right inside the app.
-- **Spoken punctuation** (off by default): say “comma”, “question mark”, “new line” or “delete word”, in English or Persian. Turn it on under **Dictation → Text**, where the full list is.
+- **Spoken punctuation in all 73 languages** (off by default): say “comma”, “question mark”, “new line” or “delete word” in your own language. Turn it on under **Dictation → Text**. **What you can say** lists the phrases, opening in your language; **Show it as you speak** (off by default) carries each command out on the panel while you talk. Some languages do not have every command yet, and the list says which. Corrections from native speakers are welcome.
 - **Works with AI agents**: one click on the **AI agents** page connects Dictagram to Claude, Codex, Cursor, VS Code, Gemini CLI and more as an MCP server. `dictagram-cli` does the same job from a terminal.
 - **Your panel, your way**: show the words, only your voice, or nothing at all, and choose how text is pasted.
 - **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away. **About** keeps the history of what every release brought.

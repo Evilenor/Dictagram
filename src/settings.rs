@@ -16,6 +16,9 @@ mod about;
 #[path = "words_ui.rs"]
 mod words_ui;
 
+#[path = "say_ui.rs"]
+mod say_ui;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab { Dictation, Files, Languages, Models, History, About, Agents }
 
@@ -23,7 +26,7 @@ pub enum Tab { Dictation, Files, Languages, Models, History, About, Agents }
 pub static NEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands,
+pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, LiveCommands, SayIn(&'static str), SayOpen, SayBack, SayPick,
     Tab(Tab), Subs(Style), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
@@ -185,6 +188,12 @@ pub struct Model {
     pub no_period: bool,
     pub latin_digits: bool,
     pub voice_commands: bool,
+    pub live_commands: bool,
+    /// "What you can say": open, choosing a language, the one listed, and whether that was automatic.
+    pub say_open: bool,
+    pub say_picking: bool,
+    pub say_in: &'static str,
+    pub say_auto: bool,
     pub agent_server: bool,
     pub agents: Vec<(u8, dictagram::agents::State)>,
     pub keep_ready: u32,
@@ -296,11 +305,11 @@ enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power,
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
         Item::TalkCapture => Icon::Key, Item::Language | Item::FileLangs => Icon::Globe, Item::Mixed => Icon::Swap,
-        Item::Paragraphs => Icon::Lines, Item::AgainKey(_) | Item::AgainCapture => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
+        Item::Paragraphs => Icon::Lines, Item::AgainKey(_) | Item::AgainCapture => Icon::Lines, Item::Words => Icon::Pen, Item::SayOpen => Icon::Note, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
-        Item::Commands => Icon::Pen, Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
+        Item::Commands => Icon::Pen, Item::LiveCommands => Icon::Lines, Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
         Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::Motion => Icon::Swap, Item::News => Icon::Lines,
         _ => return None,
     })
@@ -371,27 +380,6 @@ impl Page<'_> {
         crate::canvas::ring(&mut self.pix, cx, cy, 7.3 * s, c, 1.15 * s);
         disc(&mut self.pix, cx, cy - 3.4 * s, 1.0 * s, c);
         crate::canvas::line(&mut self.pix, (cx, cy - 0.6 * s), (cx, cy + 3.5 * s), c, 1.45 * s);
-    }
-
-    /// What can be said while Spoken punctuation is on.
-    fn command_list(&mut self) {
-        let (s, x, w) = (self.s, self.x, self.w);
-        let list = dictagram::asr::COMMAND_LIST;
-        self.title("What you can say");
-        self.heading();
-        let (y, row) = (self.y, 28.0 * s);
-        let tall = row * list.len() as f32 + 46.0 * s;
-        self.card([x, y, w, tall], 14.0);
-        let (first, second, third) = (x + 20.0 * s, x + w * 0.34, x + w - 20.0 * s - w * 0.32);
-        for (i, (gives, english, persian)) in list.into_iter().enumerate() {
-            let at = y + 10.0 * s + row * i as f32;
-            self.text(gives, first, at + 2.0 * s, w * 0.30, 16.0, WHITE, true, Some(Align::Left));
-            self.text(english, second, at + 4.0 * s, w * 0.32, 13.0, WHITE, false, Some(Align::Left));
-            self.text(persian, third, at + 4.0 * s, w * 0.32, 13.0, WHITE, false, Some(Align::Right));
-        }
-        let at = y + 14.0 * s + row * list.len() as f32;
-        self.text("Turkish and Azerbaijani marks work too. Deleting reaches only this dictation.", first, at, w - 40.0 * s, 11.5, GREY, false, Some(Align::Left));
-        self.y += tall + 10.0 * s;
     }
 
     /// A sheet with a sound wave on it: a recording that becomes text.
@@ -572,7 +560,7 @@ impl Page<'_> {
                     fill(&mut self.pix, [a[0], a[1], (a[2] * *pc as f32 / 100.0).max(30.0 * s), a[3]], 15.0 * s, [255, 255, 255, 100]);
                     self.text(&format!("{pc}%"), a[0], a[1] + 5.0 * s, a[2], 13.0, [255, 255, 255, 255], true, Some(Align::Center));
                 }
-                Right::Nothing => if r.item == Some(Item::Words) { self.p.glyph(&mut self.pix, '\u{E76C}', x + w - 24.0 * s, y + h / 2.0, 10.0 * s, GREY); }
+                Right::Nothing => if matches!(r.item, Some(Item::Words | Item::SayOpen)) { self.p.glyph(&mut self.pix, '\u{E76C}', x + w - 24.0 * s, y + h / 2.0, 10.0 * s, GREY); }
             }
             let waits = match r.item { Some(Item::Reset) => Some(ARM_RESET), Some(Item::ClearHistory) => Some(ARM_CLEAR), _ => None };
             if let Some(code) = waits.filter(|_| !over) {
@@ -1679,6 +1667,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     }
     match m.tab {
         Tab::Dictation if m.words.open => g.words_page(&m.words),
+        Tab::Dictation if m.say_open => g.say_page(m),
         Tab::Dictation => {
             g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode), 108.0, Page::paint_hero);
             let section = SECTION.load(std::sync::atomic::Ordering::SeqCst);
@@ -1741,16 +1730,21 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             }
             if section == 2 {
             
-            g.group(vec![
+            let mut rows = vec![
                 row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
                 row("Drop the last full stop", "For chat messages and search boxes", Right::Switch(m.no_period), Item::NoPeriod),
-                row("Numbers as 0-9", "Instead of Persian or Arabic digits", Right::Switch(m.latin_digits), Item::Digits),
-                row("Spoken punctuation", "Say marks and edits, in English or Persian", Right::Switch(m.voice_commands), Item::Commands),
-                row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
-            ]);
+                row("Numbers as 0-9", "Instead of your script's own digits", Right::Switch(m.latin_digits), Item::Digits),
+                row("Spoken punctuation", "Say marks and edits, in your own languages", Right::Switch(m.voice_commands), Item::Commands),
+            ];
             if m.voice_commands {
-                g.command_list();
+                rows.push(row("Show it as you speak", "The panel carries out each command while you talk", Right::Switch(m.live_commands), Item::LiveCommands));
             }
+            rows.push(row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words));
+            let say = format!("{}, {}", dictagram::asr::native_name(m.say_in), if m.say_auto { "picked automatically" } else { "picked by you" });
+            if m.voice_commands {
+                rows.push(row("What you can say", &say, Right::Nothing, Item::SayOpen));
+            }
+            g.group(rows);
             }
             if section == 3 {
             g.title("After you speak");
@@ -1835,7 +1829,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     if matches!(m.update, crate::update::State::Found(_) | crate::update::State::Ready(_)) {
         g.update_dot(m.entered);
     }
-    let name = match m.tab { Tab::Dictation if m.words.open => "My words", Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About if NEWS.load(std::sync::atomic::Ordering::SeqCst) => "What\u{2019}s new", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
+    let name = match m.tab { Tab::Dictation if m.words.open => "My words", Tab::Dictation if m.say_open => "Commands", Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About if NEWS.load(std::sync::atomic::Ordering::SeqCst) => "What\u{2019}s new", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
     let a = [g.x, 16.0 * s, (name.chars().count() as f32 * 8.4 + 34.0) * s, 30.0 * s];
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));

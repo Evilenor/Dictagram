@@ -1,3 +1,8 @@
+@0.1.8|2026-12-31|Spoken commands in every language, live
+new|Every language|Punctuation commands in all 73 languages
+new|Show it as you speak|Watch each command happen (off by default)
+new|What you can say|Any of 73 languages, picked for you or by you
+better|Scripts|Capitals, digits and marks follow each one
 @0.1.7|2026-12-31|AI agents, your words and version history
 new|AI agents|One click connects Claude, Codex, Cursor and more
 new|Agent switch|Turn the agent server off when you do not use it
