@@ -96,10 +96,16 @@ class Learned {
             val pair = "$language\t$previous\t$word"
             pairs[pair] = (pairs[pair] ?: 0) + times
         }
-        // what was typed only once goes first when there is too much
-        if (words.size > MOST) words.values.removeAll { it < 2 }
-        if (pairs.size > MOST * 2) pairs.values.removeAll { it < 2 }
+        trim(words, MOST, key)
+        trim(pairs, MOST * 2, "$language\t$previous\t$word")
         dirty = true
+    }
+
+    /** Too much is kept: the least used quarter goes, so that new words have room to be typed again. */
+    private fun trim(map: HashMap<String, Int>, most: Int, newest: String) {
+        if (map.size <= most) return
+        map.entries.filter { it.key != newest }.sortedBy { it.value }.take(map.size - most * 3 / 4)
+            .map { it.key }.forEach { map.remove(it) }
     }
 
     @Synchronized

@@ -120,7 +120,8 @@ tap "Start" || { echo "the Files page did not offer Start"; exit 1; }
 finished=0
 for _ in $(seq 40); do
   # Android 13 and later ask for notifications when the work starts: answer it like a person would
-  if look "send you notifications"; then tap "Allow"; sleep 2; continue; fi
+  # (the dialog may still be moving and refuse the dump: an unanswered tap must not end the test, the next round asks again)
+  if look "send you notifications"; then tap "Allow" || true; sleep 2; continue; fi
   if look "Save as"; then finished=1; break; fi
   if look "could not be read\|No speech\|Download a language\|did not let"; then break; fi
   sleep 4

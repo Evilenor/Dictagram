@@ -129,6 +129,15 @@ class SuggestTest {
     }
 
     @Test
+    fun a_full_memory_still_takes_new_words() {
+        val learned = Learned()
+        repeat(6100) { learned.add("en", "", "word$it", 2) }
+        learned.add("en", "", "newest")
+        learned.add("en", "", "newest")
+        assertEquals(2, learned.count("en", "newest"))
+    }
+
+    @Test
     fun the_word_at_the_cursor() {
         assertEquals("wor", Suggest.word("hello wor"))
         assertEquals("می‌خو", Suggest.word("من می‌خو"))

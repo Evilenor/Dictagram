@@ -1,5 +1,6 @@
 package io.github.evilenor.dictagram
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -43,7 +44,11 @@ object Dictionaries {
     val progress = ConcurrentHashMap<String, Int>()
 
     private val main = Handler(Looper.getMainLooper())
-    @Volatile private var loaded: Pair<String, Lexicon>? = null
+    /**
+     * The lists in memory, the one used longest ago first, so that changing between two languages does not
+     * read them again. Touched on the main thread only.
+     */
+    private val loaded = LinkedHashMap<String, Lexicon>(4, 0.75f, true)
     private var loading: String? = null
     private var own: Learned? = null
     private val saving = Any()
@@ -54,7 +59,7 @@ object Dictionaries {
 
     fun delete(c: Context, code: String) {
         file(c, code).delete()
-        if (loaded?.first == code) loaded = null
+        loaded.remove(code)
     }
 
     fun download(c: Context, code: String) {
@@ -84,10 +89,12 @@ object Dictionaries {
     /** The words of [board]'s language if they are in memory; if not they are read, and [ready] is called. */
     fun lexicon(c: Context, board: Board, ready: () -> Unit): Lexicon? {
         val code = board.code
-        loaded?.let { if (it.first == code) return it.second }
+        loaded[code]?.let { return it }
         if (loading == code || !has(c, code)) return null
         loading = code
         val from = file(c, code)
+        // a phone that is short of memory holds one list only
+        val keep = if ((c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice) 1 else 3
         Thread {
             var made: Lexicon? = null
             val start = System.currentTimeMillis()
@@ -99,7 +106,8 @@ object Dictionaries {
             main.post {
                 if (loading == code) loading = null
                 val words = made ?: return@post
-                loaded = code to words
+                loaded[code] = words
+                while (loaded.size > keep) loaded.remove(loaded.keys.first())
                 Log.i("Dictagram", "dictionary $code: ${words.size} words in ${System.currentTimeMillis() - start} ms")
                 ready()
             }
@@ -107,9 +115,9 @@ object Dictionaries {
         return null
     }
 
-    /** gives the memory back; the next word typed reads the list again */
+    /** gives the memory back; the next word typed reads its list again */
     fun drop() {
-        loaded = null
+        loaded.clear()
     }
 
     private fun learnedFile(c: Context) = File(c.filesDir, "learned.tsv")

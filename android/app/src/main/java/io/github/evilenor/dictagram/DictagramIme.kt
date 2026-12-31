@@ -254,7 +254,8 @@ class DictagramIme : InputMethodService() {
         super.onTrimMemory(level)
         if (panel?.visibility != View.VISIBLE) voice.drop()
         translator.drop()
-        if (!visible) Dictionaries.drop()    }
+        if (!visible) Dictionaries.drop()
+    }
 
     override fun onDestroy() {
         Models.prefs(this).unregisterOnSharedPreferenceChangeListener(changed)
