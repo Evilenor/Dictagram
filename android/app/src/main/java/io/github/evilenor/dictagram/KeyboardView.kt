@@ -343,6 +343,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                     val hint = if (shifted() && key.hint.length == 1) cell.hintUpper else cell.hint
                     write(c, hint, cx, box.top + 14 * dp, 12f, soft)
                 }
+                // the half space has no letter to show: it gets a mark, not its code name
+                if (key.label == "zwnj") return icons.draw(c, "zwnj", cx, cy + 4 * dp, 22 * dp, color)
                 when {
                     text.length > 2 -> write(c, text, cx, box.bottom - 6 * dp, 12f, color)
                     key.hint.isEmpty() -> middle(c, text, cx, cy, size, color)

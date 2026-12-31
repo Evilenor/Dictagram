@@ -7,6 +7,7 @@ import android.graphics.RectF
 
 /** Thin line icons drawn in code (no image files). Coordinates are on a 24 x 24 grid. */
 class Icons {
+    private val TOOTH_ANGLE = doubleArrayOf(-15.0, -9.0, 9.0, 15.0)
     private val path = Path()
     private val oval = RectF()
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -80,14 +81,18 @@ class Icons {
             }
             "gear" -> {
                 circle(12f, 12f, 3f)
-                circle(12f, 12f, 7f)
-                for (i in 0 until 8) {
-                    val a = Math.PI * i / 4
-                    val dx = Math.cos(a).toFloat()
-                    val dy = Math.sin(a).toFloat()
-                    line(12f + 7f * dx, 12f + 7f * dy, 12f + 10f * dx, 12f + 10f * dy)
+                // one outline with eight flat teeth: spokes on a ring read as a sun
+                for (i in 0 until 32) {
+                    val a = Math.toRadians(45.0 * (i / 4) + TOOTH_ANGLE[i % 4])
+                    val r = if (i % 4 == 1 || i % 4 == 2) 10f else 7.6f
+                    val px = 12f + r * Math.cos(a).toFloat()
+                    val py = 12f + r * Math.sin(a).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
                 }
+                path.close()
             }
+            // the half space of Persian: a space bar mark split in the middle
+            "zwnj" -> { line(5f, 11f, 5f, 16f, 19f, 16f, 19f, 11f); line(12f, 7f, 12f, 16f) }
             "up" -> line(6f, 15f, 12f, 9f, 18f, 15f)
             "down" -> line(6f, 9f, 12f, 15f, 18f, 9f)
             "left" -> line(15f, 6f, 9f, 12f, 15f, 18f)

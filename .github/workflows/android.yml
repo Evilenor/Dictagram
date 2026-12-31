@@ -90,6 +90,9 @@ jobs:
           arch: x86_64
           # the keyboard's own animations are part of what is tested
           disable-animations: false
+          # the Galaxy A20's screen, built into the virtual device: smoke.sh taps by position
+          pre-emulator-launch-script: printf 'hw.lcd.width=720\nhw.lcd.height=1560\nhw.lcd.density=280\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 720x1560
           script: bash android/smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()

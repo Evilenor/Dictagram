@@ -3,9 +3,10 @@
 set -euo pipefail
 P=io.github.evilenor.dictagram
 mkdir -p shots
-# the screen of the phone the keyboard was measured on (Galaxy A20)
-adb shell wm size 720x1560
-adb shell wm density 280
+# The screen of the phone the keyboard was measured on (Galaxy A20) is built into the emulator by the workflow:
+# `wm size` at run time never reached Android 6, and the taps below then missed its 320x640 screen.
+adb shell wm size; adb shell wm density
+[[ $(adb shell wm size) == *720x1560* && $(adb shell wm density) == *280* ]] || { echo "the emulator does not have the A20's screen"; exit 1; }
 adb install -r apk/emulator-x86_64.apk
 adb logcat -c
 # Android 14 takes a moment to list a freshly installed keyboard
@@ -15,8 +16,6 @@ adb shell am start -W -n $P/.SettingsActivity
 sleep 10
 # the page opens at the top: the dictation panel drawn by the Rust code is there
 adb exec-out screencap -p > shots/settings.png
-# the first window after the screen size changes can miss injected touches (seen on Android 6): open it afresh
-adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity; sleep 5
 adb shell input swipe 360 1300 360 500 300; sleep 2
 adb exec-out screencap -p > shots/settings-cards.png
 for _ in $(seq 8); do adb shell input swipe 360 1300 360 250 100; sleep 1; done
