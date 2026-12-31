@@ -22,6 +22,10 @@ object Native {
     external fun translate(translator: Long, text: String, beam: Int): String
     external fun translatorClose(translator: Long)
     external fun panelNew(): Long
-    external fun panelDraw(panel: Long, state: String, message: String, level: Float, age: Float, paused: Boolean, finishing: Boolean, scale: Float, bitmap: Bitmap)
+    external fun panelDraw(
+        panel: Long, state: String, message: String, level: Float, age: Float, ms: Int, paused: Boolean, finishing: Boolean,
+        copied: Boolean, motion: Boolean, scale: Float, width: Float, lines: Float, into: String, code: String,
+        translated: String, bitmap: Bitmap,
+    ): Int
     external fun panelHit(panel: Long, x: Float, y: Float): Int
 }

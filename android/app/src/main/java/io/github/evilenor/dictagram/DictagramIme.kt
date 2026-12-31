@@ -117,19 +117,17 @@ class DictagramIme : InputMethodService() {
                 insets
             }
         }
-        // dictation lies over the keys: its lowest part takes the toolbar's place, the rest floats over the app,
-        // which is not pushed up for it
+        // the popup floats above the keys, which stay as they are; only the empty room under its bar
+        // reaches down over the toolbar. The app behind is not pushed up for it
         dictation.elevation = 1f   // drawn, and touched, before the keys under it
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            clipChildren = false   // the voice swells past the bar
+            clipChildren = false
             addView(dictation, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = -row() })
+                .apply { bottomMargin = -dictation.overlap })
             addView(body, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
     }
-
-    private fun row() = (toolbarDp(this) * resources.displayMetrics.density).toInt()
 
     /** The app ends where the keys begin; of the popup above them, only what is drawn takes touches. */
     override fun onComputeInsets(out: Insets) {
@@ -518,13 +516,10 @@ class DictagramIme : InputMethodService() {
         input.setSelection(maxOf(0, wordsEnd - wordsPicked), wordsEnd)
     }
 
-    /** As high as the keys. While dictating, the recording bar lies over the first row, so it starts below that. */
+    /** As high as the keys, in their place. */
     private fun under(view: View) {
         val tall = keys?.height ?: return
-        view.layoutParams = (view.layoutParams as LinearLayout.LayoutParams).apply {
-            height = tall
-            topMargin = if (panel?.visibility == View.VISIBLE) row() else 0
-        }
+        view.layoutParams = (view.layoutParams as LinearLayout.LayoutParams).apply { height = tall }
     }
 
     private fun openEmoji() {

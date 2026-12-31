@@ -167,7 +167,7 @@ adb shell input tap 250 $((top + 78 * 175 / 100))
 sleep 2; adb exec-out screencap -p > shots/clips-pasted.png
 has "$field" || { echo "the copy from the history did not reach the field"; exit 1; }
 adb logcat -d > shots/logcat-clips.txt
-# dictation: the toolbar turns into the recording bar and the words float above the keys
+# dictation: the popup floats above the keys, which stay as they are
 adb shell pm grant $P android.permission.RECORD_AUDIO
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
@@ -189,8 +189,8 @@ moved=$({ cmp -l shots/band-before.raw shots/band-popup.raw || true; } | wc -l)
 rm shots/band-*.raw
 echo "bytes of the app that changed behind the popup: $moved"
 (( moved < 20000 )) || { echo "the app behind the popup moved"; exit 1; }
-# Cancel, in the middle of the bar, gives the toolbar back
-adb shell input tap 360 $bar
+# Cancel, at the left end of the popup's bar: 29 dp across, and 34 dp above the keys
+adb shell input tap 51 $((top - 60))
 shot popup-closed
 adb logcat -d > shots/logcat-popup.txt
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)

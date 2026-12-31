@@ -288,18 +288,19 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelNew(mut env
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelDraw<'a>(
     mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, state: JString<'a>, message: JString<'a>, level: jfloat, age: jfloat,
-    paused: jboolean, finishing: jboolean, scale: jfloat, bitmap: JObject<'a>,
-) {
-    guard(&mut env, (), |env| {
+    ms: jint, paused: jboolean, finishing: jboolean, copied: jboolean, motion: jboolean, scale: jfloat, width: jfloat,
+    lines: jfloat, into: JString<'a>, code: JString<'a>, translated: JString<'a>, bitmap: JObject<'a>,
+) -> jint {
+    guard(&mut env, 0, |env| {
         let (language, words) = decode(&read(env, &state)?);
         let view = overlay::View {
             language: if language.is_empty() { "Detecting\u{2026}".into() } else { language },
             was: String::new(),
             swap: 1.0,
             age,
-            copied: false,
+            copied: copied != 0,
             words,
-            ms: 0,
+            ms: ms.max(0) as _,
             level,
             paused: paused != 0,
             finishing: finishing != 0,
@@ -308,14 +309,23 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelDraw<'a>(
             message: read(env, &message)?,
             update: false,
         };
+        let phone = overlay::Phone {
+            width,
+            lines,
+            into: read(env, &into)?,
+            code: read(env, &code)?,
+            translated: read(env, &translated)?,
+        };
+        overlay::look("", false, motion != 0);
         let p: &mut Panel = at(h)?;
-        let (pix, mut hits) = overlay::draw(&mut p.painter, &view, scale, None);
+        let (pix, mut hits) = overlay::draw_phone(&mut p.painter, &view, scale, &phone);
         let top = blit(env, &bitmap, &pix)?;
         for (a, _) in &mut hits {
             a[1] += top;
         }
         p.hits = hits;
-        Ok(())
+        // the highest thing drawn is the row of pills, 8 dp down the picture
+        Ok((top + 8.0 * scale) as jint)
     })
 }
 
