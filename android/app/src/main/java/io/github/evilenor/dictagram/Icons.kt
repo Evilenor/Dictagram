@@ -91,8 +91,8 @@ class Icons {
                 }
                 path.close()
             }
-            // the half space of Persian: a space bar mark split in the middle
-            "zwnj" -> { line(5f, 11f, 5f, 16f, 19f, 16f, 19f, 11f); line(12f, 7f, 12f, 16f) }
+            // the half space of Persian: the space bar mark, split in two
+            "zwnj" -> { line(3f, 11f, 3f, 16f, 9.5f, 16f); line(14.5f, 16f, 21f, 16f, 21f, 11f) }
             "up" -> line(6f, 15f, 12f, 9f, 18f, 15f)
             "down" -> line(6f, 9f, 12f, 15f, 18f, 9f)
             "left" -> line(15f, 6f, 9f, 12f, 15f, 18f)
