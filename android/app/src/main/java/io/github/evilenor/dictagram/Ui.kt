@@ -98,6 +98,9 @@ class Ui(val context: Context) {
         val words = column()
         val name = label(title, 15.5f)
         val under = label(hint, 12.5f, Palette.GREY)
+        // a name in Persian or Arabic keeps its letters' order but starts where the other rows start
+        name.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        under.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         words.addView(name)
         words.addView(under)
         if (hint.isEmpty()) under.visibility = View.GONE

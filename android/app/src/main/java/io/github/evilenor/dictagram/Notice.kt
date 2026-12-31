@@ -15,6 +15,8 @@ import android.widget.TextView
  */
 class Notice(context: Context, private val shown: (Boolean) -> Unit) : LinearLayout(context) {
     private val dp = resources.displayMetrics.density
+    // the card stays inside the toolbar's strip, so the keys under it stay whole
+    private val high = ((toolbarDp(context) - 4) * dp).toInt()
     private val dot = View(context)
     private val words = TextView(context)
     private val button = TextView(context)
@@ -24,9 +26,10 @@ class Notice(context: Context, private val shown: (Boolean) -> Unit) : LinearLay
     init {
         gravity = Gravity.CENTER_VERTICAL
         visibility = GONE
-        minimumHeight = px(48)
-        setPadding(px(14), px(4), px(4), px(4))
-        words.textSize = 14f
+        minimumHeight = high
+        setPadding(px(14), 0, px(4), 0)
+        words.textSize = 13f
+        words.includeFontPadding = false
         words.maxLines = 2
         words.setPadding(px(10), 0, px(8), 0)
         words.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -41,7 +44,7 @@ class Notice(context: Context, private val shown: (Boolean) -> Unit) : LinearLay
         }
         addView(dot, px(8), px(8))
         addView(words, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        addView(button, LayoutParams.WRAP_CONTENT, px(40))
+        addView(button, LayoutParams.WRAP_CONTENT, high)
         setOnClickListener { hide() }
     }
 
