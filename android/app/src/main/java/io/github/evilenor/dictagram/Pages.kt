@@ -329,9 +329,10 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     }
     ui.option(page, "clock", "Update automatically", "Looks once a day", "autoUpdate", true) { Updater.schedule(this) }
     if (Build.VERSION.SDK_INT >= 26 && !Updater.allowed(this)) {
-        ui.card(page, "download", "Allow updates to install", "Android asks this once") {
+        val allow = ui.card(page, "download", "Allow updates to install", "Android asks this once")
+        ui.actions(allow.body, listOf("Allow" to {
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-        }
+        }))
     }
 
     val privacy = ui.card(page, "shield", "Private by design")
@@ -380,7 +381,8 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
         "Apache-2.0" to { notice("Apache License 2.0", "apache-2.0.txt") },
         "Third party" to { notice("Third party", "third-party.txt") },
     ))
-    ui.card(page, "globe", "Source code", "On GitHub") { open("https://github.com/Evilenor/Dictagram") }
+    val source = ui.card(page, "globe", "Source code", "Free to read and build")
+    ui.actions(source.body, listOf("Open on GitHub" to { open("https://github.com/Evilenor/Dictagram") }))
     ui.note(page, "An independent project, not made by or affiliated with Telegram.")
 }
 

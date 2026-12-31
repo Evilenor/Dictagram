@@ -25,16 +25,22 @@ internal object Tones {
         "🙅 🙆 💁 🙋 🤦 🤷 💃 🕺 🚶 🏃 🏂 🏋 🏊 🚴").split(' ').toSet()
     private val range = 0x1F3FB..0x1F3FF
 
-    /** [face] without its tone: what a choice is filed under. */
-    fun base(face: String): String =
-        if (face.length > 2 && face.codePointBefore(face.length) in range) face.dropLast(2) else face
+    // these three are drawn as black and white signs unless they ask to be emoji
+    private val thin = setOf("\u270C", "\u261D", "\u270D")
 
-    fun takes(face: String) = base(face) in people
+    /** [face] without its tone: what tone 0 shows, and what a choice is filed under. */
+    fun base(face: String): String {
+        val bare = if (face.length > 2 && face.codePointBefore(face.length) in range) face.dropLast(2) else face
+        return if (bare in thin) bare + "\uFE0F" else bare
+    }
+
+    fun takes(face: String) = base(face).removeSuffix("\uFE0F") in people
 
     /** [face] in tone 1 to 5; 0 is the plain one, and what takes no tone stays as it is. */
     fun of(face: String, tone: Int): String {
         val plain = base(face)
-        return if (tone !in 1..5 || plain !in people) plain else plain + String(Character.toChars(range.first + tone - 1))
+        return if (tone !in 1..5 || !takes(face)) plain
+        else plain.removeSuffix("\uFE0F") + String(Character.toChars(range.first + tone - 1))
     }
 }
 
@@ -59,7 +65,7 @@ class EmojiView(
     private val kinds = listOf(
         "🕘" to "",
         "😀" to "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😲 😳 🥺 😦 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 💩 🤡 👻 👽 🤖 🙈 🙉 🙊",
-        "👍" to "👍 👎 👌 ✌ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝ ✋ 🖖 👋 ✊ 👊 👏 🙌 👐 🤲 🤝 🙏 ✍ 💪 👀 👅 👄 👶 👦 👧 👨 👩 👴 👵 🙅 🙆 💁 🙋 🤦 🤷 💃 🕺 🚶 🏃 👫 👪",
+        "👍" to "👍 👎 👌 ✌\uFE0F 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝\uFE0F ✋ 🖖 👋 ✊ 👊 👏 🙌 👐 🤲 🤝 🙏 ✍\uFE0F 💪 👀 👅 👄 👶 👦 👧 👨 👩 👴 👵 🙅 🙆 💁 🙋 🤦 🤷 💃 🕺 🚶 🏃 👫 👪",
         "❤" to "❤ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💞 💓 💗 💖 💘 💝 💯 ✅ ❌ ❓ ❗ ⚠ 🔥 ✨ ⭐ 🌟 💫 💥 💦 💤 🎵 ➕ ➖ ✔ 🔴 🟢 🔵 ⚫ ⚪ 🇮🇷",
         "🐻" to "🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦅 🦉 🐺 🐴 🦄 🐝 🦋 🐌 🐞 🐢 🐍 🐙 🐠 🐬 🐳 🦈 🐘 🐪 🐈 🌵 🎄 🌳 🌴 🌱 🍀 🍁 🌷 🌹 🥀 🌺 🌸 🌻 🌞 🌙 🌍 ⚡ ❄ 🌈 ☁ 🌧 🌊",
         "🍔" to "🍏 🍎 🍊 🍋 🍌 🍉 🍇 🍓 🍒 🍑 🥭 🍍 🥝 🍅 🍆 🥑 🥒 🌶 🌽 🥕 🥔 🍞 🧀 🍳 🥓 🥩 🍗 🌭 🍔 🍟 🍕 🌮 🥗 🍝 🍜 🍲 🍛 🍣 🍚 🍦 🍰 🎂 🍭 🍫 🍿 🍩 🍪 ☕ 🍵 🥤 🍺 🍻 🥂 🍷 🍹",

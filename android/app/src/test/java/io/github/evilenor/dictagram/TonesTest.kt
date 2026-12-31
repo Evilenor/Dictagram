@@ -17,7 +17,10 @@ class TonesTest {
             assertEquals(hand + tone(n), Tones.of(hand, n))
             assertEquals(hand, Tones.base(hand + tone(n)))
             assertEquals(victory + tone(n), Tones.of(victory, n))
-            assertEquals(victory, Tones.base(victory + tone(n)))
+            // unless it asks to be an emoji, a plain victory hand is drawn as a black and white sign
+            assertEquals(victory + "\uFE0F", Tones.base(victory + tone(n)))
+            assertEquals(victory + tone(n), Tones.of(victory + "\uFE0F", n))
+            assertEquals(victory + "\uFE0F", Tones.of(victory + tone(n), 0))
         }
     }
 
