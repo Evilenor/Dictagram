@@ -88,6 +88,8 @@ const PILL: [u8; 3] = [12, 12, 15];
 const BAR: [u8; 3] = [12, 12, 15];
 const FIELD: [u8; 3] = [12, 12, 15];
 const NOTE: Glass = Glass { tint: [12, 12, 15], body: 0.95, shadow: 0.2 };
+/// How opaque a surface is. A phone's popup lies over another app's words, which must not read through it.
+const SOLID: u8 = if cfg!(target_os = "android") { 255 } else { 244 };
 
 struct Word { text: String, born: Instant, pops: bool, sparked: bool, draft: bool, settled: Option<Instant> }
 
@@ -141,7 +143,7 @@ fn paint_slab(pix: &mut Pixmap, a: Area, r: f32, tint: [u8; 3], shadow: bool, s:
             fill(pix, [a[0] - g, a[1] - g + 2.0 * s, a[2] + 2.0 * g, a[3] + 2.0 * g], r + g, [0, 0, 0, alpha]);
         }
     }
-    fill(pix, a, r, [tint[0], tint[1], tint[2], 244]);
+    fill(pix, a, r, [tint[0], tint[1], tint[2], SOLID]);
     let w = s.floor().max(1.0);
     outline(pix, [a[0] + w / 2.0, a[1] + w / 2.0, a[2] - w, a[3] - w], r - w / 2.0, [255, 255, 255, 30], w);
 }
