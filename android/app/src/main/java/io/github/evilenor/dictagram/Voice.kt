@@ -18,16 +18,21 @@ import java.util.Locale
 import kotlin.math.sqrt
 
 /**
- * How a dictation is read. A slow phone takes one guess at a time and keeps what it wrote while you
- * spoke; a fast one reads every sentence a second, more careful time.
+ * How a dictation is read, chosen for each phone from the time its own dictations take. [CAREFUL] reads
+ * every sentence a second time; [QUICK] takes one guess at a time and keeps what it wrote while you spoke;
+ * [LIGHT] also leaves out the word-by-word pass, so words arrive a phrase at a time for much less work.
  */
 object Pace {
-    fun quick(c: Context): Boolean {
+    const val CAREFUL = 0
+    const val QUICK = 1
+    const val LIGHT = 2
+
+    fun level(c: Context): Int {
         val prefs = Models.prefs(c)
         return when (prefs.getString("speed", "auto")) {
-            "fast" -> true
-            "careful" -> false
-            else -> prefs.getBoolean("slowPhone", small(c))
+            "fast" -> LIGHT
+            "careful" -> CAREFUL
+            else -> prefs.getInt("pace", if (small(c)) LIGHT else CAREFUL)
         }
     }
 
@@ -38,13 +43,31 @@ object Pace {
         return Build.SUPPORTED_64_BIT_ABIS.isEmpty() || memory.totalMem < 4_500_000_000L
     }
 
-    /** [work] ms of recognizing went into [speech] ms of sound */
-    fun timed(c: Context, quick: Boolean, work: Long, speech: Long) {
-        if (speech < 4000) return
+    /**
+     * The level to use after [work] ms of recognizing went into [speech] ms of sound at [level]. [vote] is what
+     * the dictation before asked for (1 slower phone, -1 faster, 0 neither). Returns the level and the new vote.
+     */
+    fun next(level: Int, vote: Int, work: Long, speech: Long): Pair<Int, Int> {
+        if (speech < 4000) return level to vote
         val share = work.toFloat() / speech
-        // far apart, so that a phone does not swing from one way to the other
-        val slow = if (!quick && share > 0.6f) true else if (quick && share < 0.2f) false else return
-        Models.prefs(c).edit().putBoolean("slowPhone", slow).apply()
+        // far apart, so that a phone does not swing from one level to the other
+        val wanted = when {
+            share > 0.6f && level < LIGHT -> 1
+            share < 0.25f && level > CAREFUL -> -1
+            else -> 0
+        }
+        // one dictation may be slowed by something else (a model loading, a hot phone): two in a row move it
+        if (wanted == 0 || wanted != vote) return level to wanted
+        // one that cannot even keep up with speech goes straight to the lightest way
+        return if (wanted > 0 && share > 1f) LIGHT to 0 else level + wanted to 0
+    }
+
+    /** remembers how the last dictation went, while the choice is left to the phone */
+    fun timed(c: Context, level: Int, work: Long, speech: Long) {
+        val prefs = Models.prefs(c)
+        if (prefs.getString("speed", "auto") != "auto") return
+        val (next, vote) = next(level, prefs.getInt("paceVote", 0), work, speech)
+        prefs.edit().putInt("pace", next).putInt("paceVote", vote).apply()
     }
 }
 
@@ -81,7 +104,7 @@ class Voice(
     @Volatile private var interrupted = 0
     private var samples = 0 // speech thread only
     private var work = 0L // speech thread only: ms spent recognizing
-    private var quick = false // speech thread only
+    private var pace = Pace.CAREFUL // speech thread only
     /** sound the recognizer has not taken yet: on a slow phone several pieces go in as one */
     private val waiting = ArrayDeque<ShortArray>()
     var born = 0L
@@ -151,8 +174,9 @@ class Voice(
             work = 0L
             if (speech == 0L) speech = Native.open(Models.dir(context).path)
             val prefs = prefs()
-            quick = Pace.quick(context)
-            Native.configure(speech, Words.read(context), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), quick)
+            pace = Pace.level(context)
+            Native.configure(speech, Words.read(context), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true),
+                pace != Pace.CAREFUL, pace != Pace.LIGHT)
             // automatic detection leans to the language of the keyboard in use
             Native.start(speech, prefs.getString("speech", "") ?: "", prefs.getString("board", null) ?: Locale.getDefault().language)
         }
@@ -306,8 +330,8 @@ class Voice(
         val done = Native.finish(speech, prefs().getBoolean("noPeriod", false), prefs().getBoolean("latinDigits", false))
         // numbers only, never the words: how fast this phone is
         val last = SystemClock.uptimeMillis() - before
-        Log.i("Dictagram", "speech: ${samples / 16} ms of audio, $work ms recognizing, $last ms to finish${if (quick) ", quick" else ""}")
-        Pace.timed(context, quick, work + last, samples / 16L)
+        Log.i("Dictagram", "speech: ${samples / 16} ms of audio, $work ms recognizing, $last ms to finish, pace $pace")
+        Pace.timed(context, pace, work + last, samples / 16L)
         rest()
         val text = done.substringAfter('\u001f')
         val language = done.substringBefore('\u001f')

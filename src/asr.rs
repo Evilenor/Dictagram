@@ -2,6 +2,7 @@
 //! Speech is handled one sentence at a time, each with its own language. Where you speak a language
 //! not written in Latin letters (Persian), its model also tells languages apart: it writes that
 //! language in its own script and English in Latin letters, far surer than guessing by ear.
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -142,6 +143,11 @@ pub struct Engine {
     /// For a slow processor: one guess at a time instead of four, no second careful reading of a
     /// sentence whose language is already certain, and fewer looks at the language.
     pub quick: bool,
+    /// The word-by-word pass of the live text; off, the sentence being said is read again instead.
+    pub stream: bool,
+    /// Seconds of work: speech detector, language ear, streaming pass, re-reads, end of turn, accurate pass
+    /// (the last one holds some of the first two).
+    spent: Cell<[f64; 6]>,
     /// Long text is split into paragraphs.
     paragraphs: bool,
     /// The accurate pass failed somewhere and the live words were kept: worth telling the person.
@@ -190,7 +196,7 @@ impl Engine {
         lid.set_vad(&vad).map_err(|e| format!("silero_vad.onnx: {e}"))?;
         let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 4));
         lid.set_threads(threads);
-        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, missed: false, home: "fa".into(), quick: false })
+        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, missed: false, home: "fa".into(), quick: false, stream: true, spent: Cell::default() })
     }
 
     /// How many threads the models run on (by default half the cores, at most 4).
@@ -264,8 +270,28 @@ impl Engine {
         Ok(m)
     }
 
+    /// The work done since the last call, by kind (see `spent`).
+    pub fn take_spent(&self) -> [f64; 6] {
+        self.spent.take()
+    }
+
+    fn add_spent(&self, kind: usize, secs: f64) {
+        let mut all = self.spent.get();
+        all[kind] += secs;
+        self.spent.set(all);
+    }
+
+    fn count(&self, session: &Session) {
+        for (k, secs) in session.spent().into_iter().enumerate() {
+            self.add_spent(2 + k, secs);
+        }
+    }
+
     fn speech_ms(&self, audio: &[f32]) -> usize {
-        self.lid.speech(&audio[..audio.len().min(RATE * 60)]).map_or(0, |s| s.len() / (RATE / 1000))
+        let t = Instant::now();
+        let ms = self.lid.speech(&audio[..audio.len().min(RATE * 60)]).map_or(0, |s| s.len() / (RATE / 1000));
+        self.add_spent(0, t.elapsed().as_secs_f64());
+        ms
     }
 
     fn allowed(&self) -> Vec<String> {
@@ -277,7 +303,10 @@ impl Engine {
     }
 
     fn detect_among(&self, audio: &[f32], langs: &[&str]) -> Option<(String, f32)> {
-        self.lid.detect(&audio[..audio.len().min(RATE * 60)], langs)
+        let t = Instant::now();
+        let heard = self.lid.detect(&audio[..audio.len().min(RATE * 60)], langs);
+        self.add_spent(1, t.elapsed().as_secs_f64());
+        heard
     }
 
     fn detect(&self, audio: &[f32]) -> Option<(String, f32)> {
@@ -634,7 +663,7 @@ impl Dictation {
         let m = e.live(lang, self.forced)?;
         let t0 = Instant::now();
         // the live text searches greedily; the final words come from the accurate pass either way
-        let opt = Options { clock: Some(Box::new(move || t0.elapsed().as_secs_f64())), low_cpu: true, beam: e.beam(), ..Options::default() };
+        let opt = Options { clock: Some(Box::new(move || t0.elapsed().as_secs_f64())), low_cpu: true, beam: e.beam(), stream: e.stream, ..Options::default() };
         // SAFETY: `self.model` holds the Rc for as long as `self.session` borrows from it
         let held: &'static Models = unsafe { &*Rc::as_ptr(&m) };
         let mut s = Session::new(held, lang, opt)?;
@@ -645,6 +674,9 @@ impl Dictation {
         self.open.clear();
         self.tail.clear();
         let replay = s.replay(&self.audio);
+        if let Some(old) = &self.session {
+            e.count(old);
+        }
         self.session = Some(s);
         self.model = Some(m);
         self.apply(replay);
@@ -710,7 +742,9 @@ impl Dictation {
             return false;
         }
         self.listened_at = self.audio.len();
-        e.speech_upto(&self.audio, 1600) >= 1600
+        // without the word-by-word pass the words come a phrase later: give them that long before judging
+        let enough = if e.stream { 1600 } else { 2800 };
+        e.speech_upto(&self.audio, enough) >= enough
     }
 
     /// A Latin-script model writing nothing while speech goes on means your own language is
@@ -853,11 +887,12 @@ impl Dictation {
     /// Ends the live session. On a slow processor its own last reading is the result, so it first
     /// reads the end of the audio.
     fn end_session(&mut self, e: &Engine) {
-        if let Some(mut session) = self.session.take()
-            && e.quick
-        {
-            let events = session.finish();
-            self.apply(events);
+        if let Some(mut session) = self.session.take() {
+            if e.quick {
+                let events = session.finish();
+                self.apply(events);
+            }
+            e.count(&session);
         }
     }
 
@@ -875,7 +910,10 @@ impl Dictation {
             }
             Ok((self.lang.clone(), replaced_words(heard.clone(), &self.rules)))
         } else {
-            e.sentence(head, &self.lang, self.forced, self.sure)
+            let t = Instant::now();
+            let read = e.sentence(head, &self.lang, self.forced, self.sure);
+            e.add_spent(5, t.elapsed().as_secs_f64());
+            read
         };
         let (lang, mut words) = match read {
             Ok(read) => read,

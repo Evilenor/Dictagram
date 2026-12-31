@@ -1,6 +1,7 @@
 //! Developer bench: how the live path keeps up with speech, and what it writes.
 //! cargo run --release --example bench -- <audio folder> [only langs, e.g. fa,en]
-//! BENCH_QUICK=1 reads as a slow processor does, BENCH_PARTS=1 times each model on its own.
+//! BENCH_QUICK=1 reads as a slow processor does, BENCH_NOSTREAM=1 leaves out the word-by-word pass, BENCH_PARTS=1 times
+//! each model on its own.
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -106,6 +107,10 @@ fn parse(t: &str) -> BTreeMap<String, String> {
     strings.chunks_exact(2).map(|p| (p[0].clone(), p[1].clone())).collect()
 }
 
+fn by_kind(s: &[f64; 6]) -> String {
+    format!("vad {:.2} ear {:.2} stream {:.2} reread {:.2} turn {:.2} accurate {:.2}", s[0], s[1], s[2], s[3], s[4], s[5])
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let dir = std::path::PathBuf::from(args.next().expect("audio folder"));
@@ -128,6 +133,8 @@ fn main() {
     let mut e = Engine::open(models_dir()).unwrap();
     e.only = only;
     e.quick = std::env::var_os("BENCH_QUICK").is_some();
+    e.stream = std::env::var_os("BENCH_NOSTREAM").is_none();
+    let mut spent_all = [0.0f64; 6];
     let (mut spoken, mut worked, mut waited) = (0.0f64, 0.0f64, 0.0f64);
     if let Some(n) = std::env::var("BENCH_THREADS").ok().and_then(|n| n.parse().ok()) {
         e.set_threads(n);
@@ -167,11 +174,16 @@ fn main() {
         let t = Instant::now();
         let (lang, w) = d.finish(&mut e).unwrap();
         let finish_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let spent = e.take_spent();
+        for (all, one) in spent_all.iter_mut().zip(spent) {
+            *all += one;
+        }
         let live = join(&w);
         (spoken, worked) = (spoken + secs, worked + busy + finish_ms / 1000.0);
         // how long after the last word the text is ready
         waited += (clock - blocks.len() as f64 * 0.05).max(0.0) + finish_ms / 1000.0;
         let (_, f) = transcribe_file(&mut e, &p, None, &mut |_, _| true).unwrap();
+        e.take_spent(); // the file pass is not part of the live path
         let file = join(&f);
         let group = name.split(['-', '.']).next().unwrap_or("").trim_end_matches(char::is_numeric).to_string();
         let mut score = String::new();
@@ -185,11 +197,13 @@ fn main() {
             }
         }
         println!("{name} {secs:.1}s start {start_ms:.0}ms busy {busy:.2}s worst-lag {worst:.2}s finish {finish_ms:.0}ms lang {}->{lang} {score}\n  live: {live}\n  file: {file}", langs.join(">"));
+        println!("  spent: {}", by_kind(&spent));
     }
     for (k, v) in &wrong {
         println!("WER {k}: {:.1}% ({v}/{})", *v as f64 * 100.0 / total[k] as f64, total[k]);
     }
     println!("speed: {worked:.1} s of work for {spoken:.1} s of speech, {waited:.1} s waited in all");
+    println!("spent in all: {}", by_kind(&spent_all));
     // Linux and Android: the most memory the run held
     if let Ok(status) = std::fs::read_to_string("/proc/self/status")
         && let Some(peak) = status.lines().find(|l| l.starts_with("VmHWM"))

@@ -89,7 +89,7 @@ private fun SettingsActivity.voiceTab(page: LinearLayout) {
     ui.option(page, "mute", "Pause other sound", "Music and videos wait while you speak", "muteOthers", true)
     ui.pick(page, "memory", "Free memory when unused", "Models kept in memory start the next dictation sooner",
         "unload", "120", listOf("30" to "30 s", "120" to "2 min", "300" to "5 min"))
-    ui.pick(page, "go", "Speed", "Automatic times this phone. Fastest reads once, Most careful reads twice",
+    ui.pick(page, "go", "Speed", "Automatic times your dictations and picks for this phone. Fastest shows words a phrase at a time, Most careful reads twice",
         "speed", "auto", listOf("auto" to "Automatic", "fast" to "Fastest", "careful" to "Most careful"))
 }
 
@@ -339,6 +339,17 @@ private val NEWS = listOf(
     "On-device translation of speech and typed text",
 )
 
+// One text, split when shown: written as a list of separate strings it crashed this page on Android 6, where the
+// instruction the build picks for such an array (filled-new-array/range) handed back nothing.
+private const val PRIVACY =
+    "Speech is recognized and translated on this phone. Your words and your voice are never sent anywhere.\n" +
+    "History keeps the sound of your last few dictations on this phone. Choose No audio there to keep none.\n" +
+    "No accounts, no ads, no analytics.\n" +
+    "The internet is used only to download models, word lists and updates.\n" +
+    "In password fields there is no dictation, translation, history, suggestion or key pop-up.\n" +
+    "Copies are not kept when an app marks them as secret, or when made in a private field.\n" +
+    "The app's data is left out of backups and phone-to-phone copies."
+
 internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     val logo = ImageView(this).apply {
         setImageResource(R.drawable.icon)
@@ -372,15 +383,7 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     }
 
     val privacy = ui.card(page, "shield", "Private by design")
-    for (line in listOf(
-        "Speech is recognized and translated on this phone. Your words and your voice are never sent anywhere.",
-        "History keeps the sound of your last few dictations on this phone. Choose No audio there to keep none.",
-        "No accounts, no ads, no analytics.",
-        "The internet is used only to download models, word lists and updates.",
-        "In password fields there is no dictation, translation, history, suggestion or key pop-up.",
-        "Copies are not kept when an app marks them as secret, or when made in a private field.",
-        "The app's data is left out of backups and phone-to-phone copies.",
-    )) ui.add(privacy.body, ui.label("\u2022 $line", 13f, Palette.GREY), 8)
+    for (line in PRIVACY.split('\n')) ui.add(privacy.body, ui.label("\u2022 $line", 13f, Palette.GREY), 8)
     ui.actions(privacy.body, listOf("Clear recent emoji" to {
         prefs().edit().remove("emoji_recent").apply()
         toast("Recent emoji cleared")

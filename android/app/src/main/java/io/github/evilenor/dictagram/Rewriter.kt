@@ -40,7 +40,7 @@ object Rewriter {
             }
             speech = Native.open(Models.dir(c).path)
             val prefs = Models.prefs(c)
-            Native.configure(speech, Words.read(c), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), prefs.getString("speed", "auto") == "fast")
+            Native.configure(speech, Words.read(c), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), prefs.getString("speed", "auto") == "fast", true)
             val forced = prefs.getString("speech", "") ?: ""
             val words = StringBuilder()
             var language = ""
