@@ -19,7 +19,7 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
         val w = MeasureSpec.getSize(widthSpec)
         // 476 x 312 dp on Windows; in landscape never over 45% of the screen
         val small = Models.prefs(context).getString("panelSize", "normal") == "small"
-        scale = minOf(w / 476f, resources.displayMetrics.heightPixels * 0.45f / 312f) * if (small) 0.82f else 1f
+        scale = minOf(w / 476f, resources.displayMetrics.heightPixels * (if (w > resources.displayMetrics.heightPixels) 0.34f else 0.45f) / 312f) * if (small) 0.82f else 1f
         setMeasuredDimension(w, ceil(312 * scale).toInt())
     }
 

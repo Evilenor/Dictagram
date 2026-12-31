@@ -92,20 +92,18 @@ class DictagramIme : InputMethodService() {
         val keyboard = KeyboardView(this, ::key)
         keyboard.switched = ::later
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
-        val faces = EmojiView(this, ::key, ::showKeys) { !incognito }.apply { visibility = View.GONE }
+        val faces = EmojiView(this, ::key, ::backToKeys) { !incognito }.apply { visibility = View.GONE }
         val translation = TranslateBar(this, ::nextTarget).apply { visibility = View.GONE }
-        val copied = ClipView(this, ::insert, ::showKeys).apply { visibility = View.GONE }
+        val copied = ClipView(this, ::insert, ::backToKeys).apply { visibility = View.GONE }
         keys = keyboard
         panel = dictation
         emoji = faces
         bar = translation
         clips = copied
-        return LinearLayout(this).apply {
+        val body = LinearLayout(this).apply {
             root = this
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme(context).back)
-            addView(dictation, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-            addView(translation, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(keyboard, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(faces, LayoutParams.MATCH_PARENT, 0)
             addView(copied, LayoutParams.MATCH_PARENT, 0)
@@ -116,6 +114,27 @@ class DictagramIme : InputMethodService() {
                 insets
             }
         }
+        // dictation floats above the keys, over the app, which is not pushed up for it
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(dictation, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            addView(translation, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            addView(body, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+    }
+
+    /** The app ends where the keys begin; the popup above them only takes touches. */
+    override fun onComputeInsets(out: Insets) {
+        super.onComputeInsets(out)
+        val keyboard = root ?: return
+        val whole = keyboard.parent as? View ?: return
+        if (!isInputViewShown) return
+        val at = IntArray(2)
+        keyboard.getLocationInWindow(at)
+        out.contentTopInsets = at[1]
+        whole.getLocationInWindow(at)
+        out.visibleTopInsets = at[1]
+        out.touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
     }
 
     override fun onEvaluateFullscreenMode() = false
@@ -316,6 +335,15 @@ class DictagramIme : InputMethodService() {
         if (view != null) Motion.enter(view, dp * resources.displayMetrics.density)
     }
 
+    /** From emoji or the clipboard: a dictation that is running stays up. */
+    private fun backToKeys() {
+        emoji?.visibility = View.GONE
+        clips?.visibility = View.GONE
+        keys?.visibility = View.VISIBLE
+        rise(keys, 16)
+        later()
+    }
+
     private fun showKeys() {
         val away = keys?.visibility != View.VISIBLE
         turn++
@@ -428,7 +456,7 @@ class DictagramIme : InputMethodService() {
     private fun insert(text: String) {
         currentInputConnection?.commitText(text, 1)
         Clips.used()
-        showKeys()
+        backToKeys()
     }
 
     private fun paste() {
@@ -459,6 +487,8 @@ class DictagramIme : InputMethodService() {
     private fun tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private fun dictate() {
+        // the mic key again ends the dictation
+        if (panel?.visibility == View.VISIBLE) return button(2)
         if (passwordField()) return tell("Dictation is off in password fields")
         if (checkCallingOrSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             tell("Allow the microphone first")
@@ -468,7 +498,6 @@ class DictagramIme : InputMethodService() {
             tell("Download a language first")
             return settings()
         }
-        keys?.visibility = View.GONE
         panel?.visibility = View.VISIBLE
         panel?.keepScreenOn = true
         rise(panel, 48)
