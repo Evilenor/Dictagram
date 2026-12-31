@@ -786,7 +786,8 @@ impl App {
 
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
     fn deliver(&mut self, id: u64, target: HWND, text: &str, audio: &str) -> bool {
-        let tidied = self.tidy(text);
+        // a translation had its commands applied already, in the language spoken
+        let tidied = if self.cfg.translate_to.is_empty() { self.tidy(text) } else { text.to_owned() };
         let text = tidied.as_str();
         if self.cfg.history && (!text.is_empty() || !audio.is_empty()) {
             history::add(&mut self.history, text, audio, self.cfg.keep_audio as usize);
@@ -1004,6 +1005,17 @@ impl App {
             }
             list.push(popup::separator());
         }
+        if tray {
+            let ready = dictagram::translate::installed(&dictagram::translate::dir());
+            if !ready.is_empty() {
+                list.push(popup::header("Translate to"));
+                list.push(popup::entry(400, "Off", self.cfg.translate_to.is_empty()));
+                for (i, code) in ready.iter().enumerate() {
+                    list.push(popup::entry(401 + i as u32, language_name(code), *code == self.cfg.translate_to));
+                }
+                list.push(popup::separator());
+            }
+        }
         list.push(popup::entry(100, "Auto-Detect", self.cfg.lang.is_empty()));
         let all = sys::languages();
         for parked in [false, true] {
@@ -1124,6 +1136,11 @@ impl App {
                 (self.tab, self.scroll) = (Tab::Files, 0.0);
                 self.show_page();
                 return Some(After::OpenFile);
+            }
+            400..=499 => {
+                let ready = dictagram::translate::installed(&dictagram::translate::dir());
+                self.cfg.translate_to = ready.get((id as usize).wrapping_sub(401)).map_or(String::new(), |c| c.to_string());
+                self.cfg.save();
             }
             3 => self.show_page(),
             7 => match update::waiting() {
