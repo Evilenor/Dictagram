@@ -128,4 +128,4 @@ New ideas are very welcome; the key options above came from a tester's note. Ope
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). The app includes work ported from Telegram for Android (GPL), so it stays under the GPL. The engine and models it uses are Apache-2.0.
+[GPL-3.0-or-later](LICENSE). The app includes work ported from Telegram for Android (GPL), so it stays under the GPL. The engine and models it uses are Apache-2.0. [Added terms](ADDITIONAL-TERMS.md) keep the credit line and reserve the Dictagram and Evilenor names and icon: a changed version needs its own.

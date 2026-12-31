@@ -376,6 +376,22 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
         "FrequencyWords" to { open("https://github.com/hermitdave/FrequencyWords") },
         "Azerbaijani words" to { open("https://huggingface.co/datasets/LocalDoc/azerbaijani_words_frequency") },
     ))
-    ui.card(page, "file", "Source code", "Open source, GPL-3.0") { open("https://github.com/Evilenor/Dictagram") }
+    // the legal notices: the added terms ask every copy to keep this credit line here
+    val legal = ui.card(page, "file", "License", "Free software, GPL-3.0 or later")
+    ui.add(legal.body, ui.label("Based on Dictagram by Evilenor, https://github.com/Evilenor/Dictagram", 13f, Palette.GREY), 8)
+    ui.actions(legal.body, listOf(
+        "GPL-3.0" to { notice("GNU GPL, version 3", "license.txt") },
+        "Added terms" to { notice("Added terms", "added-terms.txt") },
+        "Apache-2.0" to { notice("Apache License 2.0", "apache-2.0.txt") },
+        "Third party" to { notice("Third party", "third-party.txt") },
+    ))
+    ui.card(page, "globe", "Source code", "On GitHub") { open("https://github.com/Evilenor/Dictagram") }
     ui.note(page, "An independent project, not made by or affiliated with Telegram.")
+}
+
+/** A license text that ships inside the APK, readable with no internet. */
+private fun SettingsActivity.notice(title: String, file: String) {
+    val text = assets.open("legal/$file").bufferedReader().use { it.readText() }
+    android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        .setTitle(title).setMessage(text).setPositiveButton("Close", null).show()
 }
