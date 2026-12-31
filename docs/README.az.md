@@ -22,8 +22,8 @@
 - Yenidən dinləmək mümkün olan tarixçə (səs yalnız kompüterinizdə qalır, söndürmək olar), danışarkən digər səslərin kəsilməsi, ləğv düyməsi (`Esc`), panel və yapışdırma seçimləri.
 - **Right Ctrl + ←** son diktəni olduğunuz yerə yenidən yapışdırır.
 - Süni intellekt agentləri üçün əmr sətri: proqramla birlikdə quraşdırılan `dictagram-cli` və `SKILL.md` faylları oflayn transkripsiya edir və subtitr yazır.
-- 73 dilin hamısında səslə durğu işarələri (standart olaraq söndürülü): öz dilinizdə “vergül”, “sual işarəsi”, “yeni sətir” və ya “sözü sil” deyin. **Dictation → Text** bölməsindən açın. **What you can say** səhifəsi ifadələri sizin dilinizdə göstərir, **Show it as you speak** (standart olaraq söndürülü) isə hər əmri siz danışarkən paneldə yerinə yetirir. Bəzi dillərdə hələ bütün əmrlər yoxdur, siyahıda bu göstərilir.
-- Bir kliklə süni intellekt agentləri: **AI agents** səhifəsi Dictagram-ı MCP serveri kimi Claude, Codex, Cursor, VS Code və başqalarına qoşur.
+- 73 dilin hamısında səslə durğu işarələri (standart olaraq açıq): öz dilinizdə “vergül”, “sual işarəsi”, “yeni sətir” və ya “sözü sil” deyin. **Dictation → Text → Voice commands** bölməsindən söndürə bilərsiniz. **What you can say** səhifəsi ifadələri sizin dilinizdə göstərir, **Show it as you speak** (standart olaraq açıq) isə hər əmri siz danışarkən paneldə yerinə yetirir. Bəzi dillərdə hələ bütün əmrlər yoxdur, siyahıda bu göstərilir.
+- Bir kliklə süni intellekt agentləri: **AI agents** səhifəsi Dictagram-ı MCP serveri kimi Claude, Codex, Cursor, VS Code və başqalarına qoşur. Agentin hazırladığı subtitrlər saxlanılmazdan əvvəl yoxlanılır və düzəldilir.
 - **My words**: vacib adları və “eşidilən = yazılan” düzəlişlərini birbaşa proqramın içində əlavə edin. **About** səhifəsi hər versiyada nə gəldiyini göstərir.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>

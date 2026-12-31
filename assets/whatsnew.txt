@@ -1,5 +1,5 @@
 @0.1.8|2026-12-31|Spoken commands in every language, live
-new|Reviewed subtitles|AI agents read and fix every line before saving
+new|Reviewed subtitles|AI agents review the draft before it is saved
 new|Every language|Punctuation commands in all 73 languages
 new|Show it as you speak|Watch each command happen on the panel
 new|What you can say|Any of 73 languages, picked for you or by you
