@@ -35,6 +35,8 @@ object Palette {
     const val LINK = 0xFF419CFF.toInt()
     const val TEXT = 0xFFF4F5F8.toInt()
     const val GREY = 0xFF8E9099.toInt()
+    /** behind "Delete?" once a delete is armed */
+    const val RED = 0xFFE54E46.toInt()
 }
 
 class Card(val root: LinearLayout, val body: LinearLayout, val title: TextView, val hint: TextView)
