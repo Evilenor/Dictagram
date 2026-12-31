@@ -168,8 +168,6 @@ private fun SettingsActivity.panelTab(page: LinearLayout) {
     ui.add(page, PanelView(this, null) {}, 10)
     ui.pick(page, "words", "What the panel shows", "", "panelShows", "live",
         listOf("live" to "Your words", "voice" to "Voice only")) { redraw() }
-    ui.pick(page, "text", "Panel size", "", "panelSize", "normal",
-        listOf("small" to "Small", "normal" to "Normal")) { redraw() }
 }
 
 // ---- Keyboard ----
