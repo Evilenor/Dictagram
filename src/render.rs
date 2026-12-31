@@ -50,7 +50,7 @@ pub fn render(dir: &Path) {
     words.extend([word("speech", Kind::Final), word("recognition", Kind::Final)]);
     words.push(word("\u{635}\u{62D}\u{628}\u{62A}", Kind::Open));
     words.push(word("\u{6A9}\u{646}\u{645}", Kind::Tail));
-    let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
+    let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new(), into: "English".into(), update: false, made: Vec::new(), commands: Vec::new() };
     let panel = |name: &str, view: &overlay::View, p: &mut Painter| {
         overlay::draw(p, view, 1.5, None);
         std::thread::sleep(std::time::Duration::from_millis(2200));
@@ -305,7 +305,7 @@ pub fn promo(dir: &Path) {
         ("Persian", "امروز با تیم یه meeting داریم و بعدش این feature جدید رو push می‌کنیم روی GitHub."),
     ];
     let mut frames = Vec::new();
-    let mut view = overlay::View { language: "Auto".into(), was: String::new(), swap: 1.0, age: 0.0, copied: false, words: Vec::new(), ms: 0, level: 0.0, paused: false, finishing: false, polishing: false, clock: 0.0, message: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
+    let mut view = overlay::View { language: "Auto".into(), was: String::new(), swap: 1.0, age: 0.0, copied: false, words: Vec::new(), ms: 0, level: 0.0, paused: false, finishing: false, polishing: false, clock: 0.0, message: String::new(), into: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
     let start = std::time::Instant::now();
     let mut tick = 0u32;
     let mut shoot = |view: &mut overlay::View, p: &mut Painter| {

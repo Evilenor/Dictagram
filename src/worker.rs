@@ -212,7 +212,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         // spoken commands are words of the language spoken, so they are applied first
                         let commands = cfg.voice_commands.then(|| dictagram::asr::Spoken::new(&cfg.command_langs()));
                         text = dictagram::asr::tidy(&text, cfg.no_period, cfg.latin_digits, commands.as_ref());
-                        match tr::Engine::new(tr::dir()).translate(tr::guess(&text), &cfg.translate_to, &text, &tr::How::default()) {
+                        match tr::Engine::new(tr::dir()).translate(tr::guess(&text), &cfg.translate_to, &text, &tr::How { beam: tr::beam("best"), tone: tr::tone(&cfg.translate_tone), keep: Vec::new() }) {
                             Ok(out) => text = out,
                             Err(e) => shared.lock().unwrap().notice = Some(format!("Not translated: {e}")),
                         }

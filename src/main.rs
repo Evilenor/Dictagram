@@ -131,7 +131,12 @@ enum After {
 
 /// Which list the floating menu shows.
 #[derive(Clone, Copy)]
-enum Menu { Tray, Language, Mic, Silence, Files }
+enum Menu { Tray, Language, Mic, Silence, Files, Translate }
+
+/// Set by "All languages" in the translation menu.
+static EVERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Offered without asking for all of them.
+const COMMON: [&str; 10] = ["en", "fa", "ar", "tr", "az", "ru", "de", "fr", "es", "zh"];
 
 /// Choices for "stop after silence", in seconds; 0 never stops.
 const SILENCE: [u32; 5] = [0, 3, 5, 10, 20];
@@ -701,6 +706,7 @@ impl App {
             polishing,
             clock: self.since.elapsed().as_secs_f32(),
             message: self.message.clone(),
+            into: self.into_label(),
             update: update::waiting().is_some(),
         };
         // slides up into place when it opens
@@ -991,6 +997,10 @@ impl App {
             }
             Menu::Silence => return SILENCE.iter().enumerate().map(|(i, &s)| popup::entry(300 + i as u32, &silence_name(s), s == self.cfg.auto_stop)).collect(),
             Menu::Files => return self.file_entries(),
+            Menu::Translate => {
+                self.translate_entries(&mut list);
+                return list;
+            }
             _ => {}
         }
         let tray = matches!(kind, Menu::Tray);
@@ -1006,15 +1016,8 @@ impl App {
             list.push(popup::separator());
         }
         if tray {
-            let ready = dictagram::translate::installed(&dictagram::translate::dir());
-            if !ready.is_empty() {
-                list.push(popup::header("Translate to"));
-                list.push(popup::entry(400, "Off", self.cfg.translate_to.is_empty()));
-                for (i, code) in ready.iter().enumerate() {
-                    list.push(popup::entry(401 + i as u32, language_name(code), *code == self.cfg.translate_to));
-                }
-                list.push(popup::separator());
-            }
+            self.translate_entries(&mut list);
+            list.push(popup::separator());
         }
         list.push(popup::entry(100, "Auto-Detect", self.cfg.lang.is_empty()));
         let all = sys::languages();
@@ -1039,6 +1042,75 @@ impl App {
             list.push(popup::entry(5, "Add languages\u{2026}", false));
         }
         list
+    }
+
+    /// The popup's translate button: the target, and how far its download is.
+    fn into_label(&self) -> String {
+        let code = self.cfg.translate_to.as_str();
+        if code.is_empty() {
+            return String::new();
+        }
+        let board = self.board.lock().unwrap();
+        let waiting = board.iter().find(|(k, t)| k.ends_with("_out.ttpack") && t.done < t.total && !matches!(t.phase, downloads::Phase::Queued | downloads::Phase::Failed(_)));
+        match waiting {
+            Some((_, t)) => format!("{} {}%", language_name(code), t.done * 100 / t.total.max(1)),
+            None => language_name(code).to_string(),
+        }
+    }
+
+    /// Off, the languages to translate into (the tag says what is still to fetch), then the tone.
+    fn translate_entries(&self, list: &mut Vec<popup::Entry>) {
+        use dictagram::translate as tr;
+        let (dir, every) = (tr::dir(), EVERY.load(Ordering::Relaxed));
+        let board = self.board.lock().unwrap();
+        list.push(popup::header("Translate to"));
+        list.push(popup::entry(400, "Off", self.cfg.translate_to.is_empty()));
+        for (i, code) in tr::languages().enumerate() {
+            let ready = tr::has(&dir, code);
+            if !every && !ready && code != self.cfg.translate_to && !COMMON.contains(&code) {
+                continue;
+            }
+            let mut e = popup::entry(401 + i as u32, language_name(code), code == self.cfg.translate_to);
+            if !ready {
+                e.tag = match downloads::translation_key(code).and_then(|k| board.get(k)) {
+                    Some(t) => format!("{}%", t.done * 100 / t.total.max(1)),
+                    None => format!("\u{2193} {} MB", tr::lacking(&dir, code).iter().map(|p| p.1 as u64).sum::<u64>() >> 20),
+                };
+            }
+            list.push(e);
+        }
+        if !every {
+            list.push(popup::entry(489, "All languages\u{2026}", false));
+        }
+        list.push(popup::header("Tone"));
+        for (id, label, value) in [(490, "Automatic", ""), (491, "Informal", "informal"), (492, "Formal", "formal")] {
+            list.push(popup::entry(id, label, self.cfg.translate_tone == value));
+        }
+    }
+
+    /// Turns translation on and fetches what it lacks: the target and the languages spoken.
+    fn translate_into(&mut self, index: Option<usize>) {
+        use dictagram::translate as tr;
+        let code = index.and_then(|i| tr::languages().nth(i));
+        self.cfg.translate_to = code.unwrap_or("").into();
+        self.cfg.save();
+        let Some(code) = code else { return };
+        let (dir, spoken) = (tr::dir(), sys::languages());
+        let mine = spoken.iter().filter(|c| !self.cfg.parked(c)).flat_map(|c| c.split(['-', '_'])).filter_map(tr::known);
+        let mut wanted: Vec<&str> = std::iter::once(code).chain(mine).filter(|c| !tr::has(&dir, c)).collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        for c in wanted {
+            let (shared, hwnd, name) = (self.shared.clone(), self.main as isize, language_name(c).to_string());
+            downloads::start_translation(&self.board, c, move || news(hwnd), move |result| {
+                let said = match result {
+                    Ok(()) => format!("{name} translation is ready"),
+                    Err(e) => format!("Translation download stopped: {e}"),
+                };
+                shared.lock().unwrap().notice = Some(said);
+                news(hwnd);
+            });
+        }
     }
 
     fn draw_menu(&mut self) -> popup::Drawn {
@@ -1137,11 +1209,16 @@ impl App {
                 self.show_page();
                 return Some(After::OpenFile);
             }
-            400..=499 => {
-                let ready = dictagram::translate::installed(&dictagram::translate::dir());
-                self.cfg.translate_to = ready.get((id as usize).wrapping_sub(401)).map_or(String::new(), |c| c.to_string());
+            489 => {
+                EVERY.store(true, Ordering::Relaxed);
+                let (x, y) = self.menu_at;
+                self.open_menu(Menu::Translate, x, y);
+            }
+            490..=492 => {
+                self.cfg.translate_tone = ["", "informal", "formal"][(id - 490) as usize].into();
                 self.cfg.save();
             }
+            400..=482 => self.translate_into((id as usize).checked_sub(401)),
             3 => self.show_page(),
             7 => match update::waiting() {
                 Some((_, true)) => update::install(update_news(self.main as isize)),
@@ -1261,6 +1338,16 @@ impl App {
                     self.open_about();
                 } else {
                     self.show_page();
+                }
+            }
+            Hit::Translate => {
+                if self.menu_closed.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
+                    EVERY.store(false, Ordering::Relaxed);
+                    let button = self.hits.iter().find(|h| h.1 == Hit::Translate)?.0;
+                    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    unsafe { GetWindowRect(self.main, &mut r) };
+                    let edge = |v: f32| (v * self.ps) as i32;
+                    self.open_menu(Menu::Translate, r.left + button[0] as i32 - edge(16.0), r.top + button[1] as i32 + edge(10.0));
                 }
             }
             Hit::Language => {

@@ -11,7 +11,7 @@ use crate::canvas::*;
 use crate::glow;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { Gear, Language, Send, Copy, Pause, Cancel }
+pub enum Hit { Gear, Language, Send, Copy, Pause, Cancel, Translate }
 
 pub struct View {
     pub language: String,
@@ -35,6 +35,8 @@ pub struct View {
     #[allow(dead_code)]
     pub clock: f32,
     pub message: String,
+    /// The language translated into, by name; "" when translation is off.
+    pub into: String,
     /// A new version is waiting: the gear carries a red dot.
     pub update: bool,
 }
@@ -152,6 +154,20 @@ fn bubble(pix: &mut Pixmap, x: f32, y: f32, s: f32) {
     line(pix, (x - k(5.4), y + k(5.4)), (x - k(7.8), y + k(8.2)), WHITE, k(1.5));
     line(pix, (x - k(3.4), y - k(2.0)), (x + k(3.4), y - k(2.0)), WHITE, k(1.4));
     line(pix, (x - k(3.4), y + k(1.8)), (x + k(1.0), y + k(1.8)), WHITE, k(1.4));
+}
+
+/// Two letters of two scripts, in strokes on a 24-unit grid.
+fn translate_icon(pix: &mut Pixmap, x: f32, y: f32, s: f32, ink: Rgba) {
+    let at = |p: (f32, f32)| (x + (p.0 - 12.0) * 0.8 * s, y + (p.1 - 12.0) * 0.8 * s);
+    let strokes: [&[(f32, f32)]; 6] = [
+        &[(3.0, 5.0), (13.0, 5.0)], &[(8.0, 3.0), (8.0, 5.0)], &[(11.0, 5.0), (9.0, 10.0), (4.0, 14.0)],
+        &[(6.0, 9.0), (9.0, 12.0), (12.0, 13.5)], &[(12.0, 21.0), (16.5, 10.5), (21.0, 21.0)], &[(14.0, 17.5), (19.0, 17.5)],
+    ];
+    for path in strokes {
+        for w in path.windows(2) {
+            line(pix, at(w[0]), at(w[1]), ink, 1.5 * s);
+        }
+    }
 }
 
 /// Draws the panel at scale `s` and returns it with the places that can be clicked.
@@ -412,6 +428,17 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     line(&mut pix, (ax - k(4.5), cy + k(2.0)), (ax, cy - k(2.5)), WHITE, k(1.7));
     line(&mut pix, (ax, cy - k(2.5)), (ax + k(4.5), cy + k(2.0)), WHITE, k(1.7));
     hits.push((pill, Hit::Language));
+    // translate: a round button while off, with the target's name once on
+    let ink: Rgba = if v.into.is_empty() { WHITE } else { [125, 190, 255, 255] };
+    let compact = !v.into.is_empty();
+    let name_w = if compact { p.rich(&[(v.into.clone(), ink)], k(15.0), k(220.0), true, None).width } else { 0.0 };
+    let tr = [pill[0] + pill[2] + k(8.0), cy - k(18.0), if compact { name_w + k(48.0) } else { k(36.0) }, k(36.0)];
+    slab(&mut pix, tr, k(18.0), PILL, true, s);
+    translate_icon(&mut pix, tr[0] + k(18.0), cy, s, ink);
+    if compact {
+        p.text(&mut pix, &v.into, tr[0] + k(34.0), cy - k(11.5), name_w + k(8.0), k(15.0), ink, true, None);
+    }
+    hits.push((tr, Hit::Translate));
 
     // "Send" as text springs in with the first words, with our copy button beside it
     if v.words.is_empty() || v.finishing {
@@ -421,14 +448,16 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         let at = born.elapsed().as_secs_f32();
         let grow = 0.6 + 0.4 * ease_back(at / 0.28);
         let margin = k(10.0);
-        let send = [pill[0] + pill[2] + k(8.0), cy - k(18.0), k(92.0), k(36.0)];
+        let send = [tr[0] + tr[2] + k(8.0), cy - k(18.0), k(if compact { 36.0 } else { 92.0 }), k(36.0)];
         let copy = [send[0] + send[2] + k(8.0), cy - k(18.0), k(36.0), k(36.0)];
         let whole = copy[0] + copy[2] - send[0];
         let mut row = Pixmap::new((whole + 2.0 * margin) as u32, (k(36.0) + 2.0 * margin) as u32).expect("pill row");
         let (mx, my) = (margin, margin + k(18.0));
         slab(&mut row, [mx, margin, send[2], send[3]], k(18.0), PILL, true, s);
-        bubble(&mut row, mx + k(22.0), my, s);
-        p.text(&mut row, "Send", mx + k(38.0), my - k(11.5), k(60.0), k(15.0), WHITE, true, None);
+        bubble(&mut row, mx + k(if compact { 18.0 } else { 22.0 }), my, s);
+        if !compact {
+            p.text(&mut row, "Send", mx + k(38.0), my - k(11.5), k(60.0), k(15.0), WHITE, true, None);
+        }
         let cx = mx + copy[0] - send[0] + k(18.0);
         slab(&mut row, [cx - k(18.0), margin, k(36.0), k(36.0)], k(18.0), PILL, true, s);
         if v.copied {
