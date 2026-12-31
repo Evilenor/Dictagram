@@ -1,5 +1,6 @@
 package io.github.evilenor.dictagram
 
+import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.abs
 
@@ -162,7 +163,7 @@ class Learned {
 
 object Suggest {
     /** what ends a word and takes the space a picked suggestion left before it */
-    const val SIGNS = ".,!?;:،؟؛"
+    const val SIGNS = ".,!?;:،؟؛۔।॥։።፣፤၊။។៕"
 
     /** English contractions typed without their apostrophe, only where the bare form is not a word of its own */
     private val CONTRACTIONS = listOf("I", "I'm", "I've", "don't", "can't", "didn't", "doesn't", "isn't", "wasn't",
@@ -172,8 +173,14 @@ object Suggest {
     private const val MARKED = "əıöüğşçéèêëáàâäãåíìîïóòôõúùûñёآأإة"
     private const val PLAIN = "eiougsceeeeaaaaaaiiiioooouuunеاااه"
 
-    fun letter(c: Char) = Character.isLetter(c) || Character.getType(c) == Character.NON_SPACING_MARK.toInt() ||
-        c == '\u200c' || c == '\'' || c == '’'
+    /** a letter or a sign that belongs to one: the vowel signs of India's scripts are not letters to Unicode */
+    fun letter(c: Char) = Character.isLetter(c) || mark(c) ||
+        c == '\u200c' || c == '\u200d' || c == '\'' || c == '’'
+
+    fun mark(c: Char): Boolean {
+        val type = Character.getType(c)
+        return type == Character.NON_SPACING_MARK.toInt() || type == Character.COMBINING_SPACING_MARK.toInt()
+    }
 
     /** the word that ends at the cursor */
     fun word(before: CharSequence): String {
@@ -196,7 +203,7 @@ object Suggest {
     fun bare(word: String): String {
         val out = StringBuilder(word.length)
         for (c in word) {
-            if (c == '\u200c' || c == '\'' || c == '’') continue
+            if (c == '\u200c' || c == '\u200d' || c == '\'' || c == '’') continue
             val at = MARKED.indexOf(c)
             out.append(if (at < 0) c else PLAIN[at])
         }
@@ -207,23 +214,78 @@ object Suggest {
     fun normal(language: String, word: String) =
         if (language == "fa") word.replace('ي', 'ی').replace('ى', 'ی').replace('ك', 'ک') else word
 
-    fun low(language: String, word: String) = normal(language, word).lowercase(Locale(language))
+    fun low(language: String, word: String) =
+        Normalizer.normalize(normal(language, word).lowercase(Locale(language)), Normalizer.Form.NFC)
 
     /** an English word swiped without its apostrophe gets it back */
     fun contracted(language: String, word: String) = if (language == "en") CONTRACTIONS[word] ?: word else word
 
-    /** "word count" lines into a map; signs and numbers are left out */
+    /** "word count" lines into a map; signs, numbers and words this keyboard cannot write are left out */
     fun parse(language: String, lines: Sequence<String>): Map<String, Int> {
         val out = HashMap<String, Int>(65536)
+        val writable = writable(language)
         for (line in lines) {
             val space = line.lastIndexOf(' ')
             if (space < 1) continue
             val count = line.substring(space + 1).trim().toIntOrNull() ?: continue
-            val word = normal(language, line.substring(0, space))
-            if (word.length > 32 || !Character.isLetter(word[0]) || !word.all { letter(it) }) continue
+            val word = listed(language, line.substring(0, space))
+            if (word.isEmpty() || word.length > 32 || !Character.isLetter(word[0]) || !word.all { letter(it) } ||
+                !writable(word)) continue
             out[word] = (out[word] ?: 0) + count
         }
         return out
+    }
+
+    /** Malayalam's final consonants as older text writes them, and as one letter each */
+    private val CHILLU = listOf('ണ', 'ന', 'ര', 'ല', 'ള', 'ക').zip(listOf('ൺ', 'ൻ', 'ർ', 'ൽ', 'ൾ', 'ൿ'))
+
+    /** A published list's word in the spelling this keyboard writes: some lists were saved in an old one. */
+    private fun listed(language: String, word: String): String {
+        val low = low(language, word)
+        return when (language) {
+            // the Icelandic list was read with the wrong code page
+            "is" -> low.replace('đ', 'ð').replace('ū', 'þ').replace('ķ', 'ó').replace('ũ', 'ý')
+            // old Romanian text has the cedilla letters for the comma ones
+            "ro" -> low.replace('ţ', 'ț').replace('ş', 'ș')
+            // the Serbian list is in Latin letters, this keyboard in Cyrillic ones
+            "sr" -> cyrillic(low)
+            "ml" -> CHILLU.fold(low) { text, (from, to) ->
+                val joined = text.replace("$from\u0d4d\u200d", to.toString())
+                // the list's maker dropped the joiner of a word's last letter (a final ക് is a real one)
+                if (from != '\u0d15' && joined.endsWith("$from\u0d4d")) joined.dropLast(2) + to else joined
+            }
+            // a stretched word is the same word
+            "fa", "ar", "ur", "ps" -> low.replace("\u0640", "")
+            else -> low
+        }
+    }
+
+    private const val SERBIAN_LATIN = "abvgdđežzijklmnoprstćufhcčš"
+    private const val SERBIAN_CYRILLIC = "абвгдђежзијклмнопрстћуфхцчш"
+
+    private fun cyrillic(word: String): String {
+        val pairs = word.replace("lj", "љ").replace("nj", "њ").replace("dž", "џ")
+        return String(CharArray(pairs.length) { i ->
+            val at = SERBIAN_LATIN.indexOf(pairs[i])
+            if (at < 0) pairs[i] else SERBIAN_CYRILLIC[at]
+        })
+    }
+
+    private fun apart(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
+
+    /**
+     * Whether a word is made of letters and marks the language's keyboard has. Lists taken from film subtitles
+     * hold words of other languages, which would only be offered by mistake.
+     */
+    private fun writable(language: String): (String) -> Boolean {
+        val board = Layouts.board(language)
+        if (board.code != language) return { true }
+        // the Korean list holds syllables, which the keys build out of their letters
+        if (language == "ko") return { word -> word.all { it in '\uac00'..'\ud7a3' } }
+        val parts = hashSetOf('\'', '’', '\u200c', '\u200d')
+        for (row in Layouts.rows(board)) for (key in row) if (key.act == Act.TEXT)
+            for (text in key.more + key.out + key.up) for (c in apart(text)) parts.add(c)
+        return { word -> apart(word).all { it in parts } }
     }
 
     /** which letters are beside which on this layout */

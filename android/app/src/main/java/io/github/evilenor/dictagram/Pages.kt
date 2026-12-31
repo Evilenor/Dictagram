@@ -241,7 +241,12 @@ private fun SettingsActivity.wordsTab(page: LinearLayout) {
 
 /** One language's word list: getting it, or taking it off the phone. */
 private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
-    val source = Dictionaries.all[board.code] ?: return
+    val source = Dictionaries.all[board.code] ?: run {
+        ui.card(page, "words", board.english,
+            if (Layouts.spaced(board.code)) "No word list is published for it: the words you type are offered"
+            else "Written without spaces between words: nothing is suggested")
+        return
+    }
     val card = ui.card(page, "download", board.english, " ")
     val bar = Bar(this)
     ui.add(card.body, bar, 8)
@@ -274,16 +279,45 @@ private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
 private fun SettingsActivity.boardsTab(page: LinearLayout) {
     ui.note(page, "Swipe the space bar, or tap the globe, to change language.")
     val chosen = Layouts.chosen(prefs().getString("boards", "en,fa") ?: "en,fa").map { it.code }.toMutableSet()
-    for (board in Layouts.boards) {
-        ui.switch(page, null, board.name, if (board.english == board.name) "" else board.english, board.code in chosen) { on ->
-            if (on) chosen.add(board.code)
-            else if (chosen.size > 1) chosen.remove(board.code)
-            else {
-                toast("Keep at least one language")
-                return@switch redraw()
+    val list = ui.column()
+    val none = ui.column()
+    /** each language, its row and the heading of its part of the list */
+    val rows = ArrayList<Triple<Board, View, View>>()
+    ui.search(page, "Search languages") { typed ->
+        val wanted = typed.trim()
+        val headings = HashSet<View>()
+        for ((board, row, heading) in rows) {
+            val found = wanted.isEmpty() || board.english.contains(wanted, true) ||
+                board.name.contains(wanted, true) || board.code.equals(wanted, true)
+            row.visibility = if (found) View.VISIBLE else View.GONE
+            if (found) headings.add(heading)
+        }
+        for ((_, _, heading) in rows) heading.visibility = if (heading in headings) View.VISIBLE else View.GONE
+        none.visibility = if (headings.isEmpty()) View.VISIBLE else View.GONE
+    }
+    ui.add(page, list)
+    ui.note(none, "No keyboard language has that name. Chinese and Japanese cannot be typed yet.")
+    none.visibility = View.GONE
+    ui.add(page, none)
+    // the chosen ones are on top, to be seen and taken off without looking for them
+    val (on, off) = Layouts.boards.partition { it.code in chosen }
+    for ((title, part) in listOf("On the keyboard" to on, "More languages" to off)) {
+        if (part.isEmpty()) continue
+        ui.title(list, title)
+        val heading = list.getChildAt(list.childCount - 1)
+        for (board in part) {
+            ui.switch(list, null, board.name, if (board.english == board.name) "" else board.english,
+                board.code in chosen) { keep ->
+                if (keep) chosen.add(board.code)
+                else if (chosen.size > 1) chosen.remove(board.code)
+                else {
+                    toast("Keep at least one language")
+                    return@switch redraw()
+                }
+                val codes = Layouts.boards.filter { it.code in chosen }.joinToString(",") { it.code }
+                prefs().edit().putString("boards", codes).apply()
             }
-            val codes = Layouts.boards.filter { it.code in chosen }.joinToString(",") { it.code }
-            prefs().edit().putString("boards", codes).apply()
+            rows.add(Triple(board, list.getChildAt(list.childCount - 1), heading))
         }
     }
 }
@@ -291,7 +325,7 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
 // ---- About ----
 
 private val NEWS = listOf(
-    "Swipe typing in every keyboard language",
+    "Swipe typing wherever a word list is published",
     "One-handed typing",
     "Skin tones: press and hold an emoji",
     "Clipboard history with pins and pictures",
@@ -299,7 +333,7 @@ private val NEWS = listOf(
     "Settings laid out like the Windows app",
     "Sound and video files to text and subtitles",
     "History of your dictations, and My words",
-    "Twelve keyboard languages",
+    "${Layouts.boards.size} keyboard languages, each found by name",
     "On-device translation of speech and typed text",
 )
 

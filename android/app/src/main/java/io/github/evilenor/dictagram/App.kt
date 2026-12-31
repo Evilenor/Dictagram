@@ -17,6 +17,7 @@ import javax.net.ssl.TrustManagerFactory
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        firstLanguages()
         if (Build.VERSION.SDK_INT >= 25) return
         try {
             val system = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
@@ -34,5 +35,18 @@ class App : Application() {
         } catch (e: Exception) {
             Log.w("Dictagram", "extra root certificate: $e", e)
         }
+    }
+
+    /** A new installation types the phone's own languages; one that was here before keeps what it had. */
+    @Suppress("DEPRECATION")
+    private fun firstLanguages() {
+        val prefs = Models.prefs(this)
+        if (prefs.contains("boards")) return
+        val info = packageManager.getPackageInfo(packageName, 0)
+        if (info.firstInstallTime != info.lastUpdateTime) return
+        val set = resources.configuration
+        val phone = if (Build.VERSION.SDK_INT >= 24) (0 until set.locales.size()).map { set.locales[it].language }
+        else listOf(set.locale.language)
+        prefs.edit().putString("boards", Layouts.defaults(phone)).apply()
     }
 }

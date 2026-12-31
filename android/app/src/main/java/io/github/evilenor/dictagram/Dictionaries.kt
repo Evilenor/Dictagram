@@ -23,6 +23,8 @@ object Dictionaries {
         "3c6ccc9ec13ce8bb4e2beb9b5781dd2964a88723/android/dictionaries/"
 
     private fun frequency(code: String, size: Long, sha: String) = code to Source("$FREQUENCY$code/${code}_50k.txt", size, sha)
+    /** a language with fewer than fifty thousand words written down: its whole list */
+    private fun whole(code: String, size: Long, sha: String) = code to Source("$FREQUENCY$code/${code}_full.txt", size, sha)
 
     /** sizes and git blob ids, as the publishers' repositories give them */
     val all: Map<String, Source> = mapOf(
@@ -38,6 +40,47 @@ object Dictionaries {
         frequency("es", 658626, "bc78eb9f7dab5c1c83a43b80914447747b91b97a"),
         frequency("it", 653205, "e73d1900784da088d74697350c9cb21210f4dcdd"),
         frequency("pt", 652361, "9f71ace9efc9b003c4fc8948c7dc24c42e7b7000"),
+        whole("af", 204757, "1bfd3b570997f2c66d24a41a9f9241aaa60f073a"),
+        frequency("bg", 1004107, "672b6b6a68e886682b70d0a04a4384dc401e2dc5"),
+        frequency("bn", 1119693, "262022f73e9356e78e8aef0010818389fea21f64"),
+        frequency("bs", 608031, "a3d3b4bb255b716c198688bed55062963044b741"),
+        frequency("ca", 564792, "66b25e30d7352aa864dfff77315ce788994b7fef"),
+        frequency("cs", 656472, "ef626682b7e1144e0f6e87f7af899daf5327d256"),
+        frequency("da", 616396, "39b5ed4551db1af22a7b7f9d8ba16439d85ab69b"),
+        frequency("el", 1018575, "d715cf3a3482b240dca8b167569b9994f6601952"),
+        frequency("et", 622378, "f390fa44a1263342f9197e56c3b7d28f84a2b8b8"),
+        frequency("fi", 691168, "cfae68807bd2c44edf92f6c6d0d14b168d267e77"),
+        frequency("gl", 569649, "fbe2f40a2d1355f40d425b569358f8d7a35622d3"),
+        frequency("he", 792853, "09d76fbc0e6eec758c7fc091d99bb614e249cb5f"),
+        whole("hi", 437828, "6036afb5137ab3caa4053418f8ad1f234a1bdcd6"),
+        frequency("hr", 630560, "37104ef5d7a2472382034748b4309b59f7f7f04e"),
+        frequency("hu", 698652, "bce49c8132e86172b8da313b02f892adfcb77adb"),
+        whole("hy", 114628, "9d4ecaaa6c36e3e1720e958699d33ae70175ea4b"),
+        frequency("id", 588873, "eb844ccaee6ff0a39d57d2776fc9a2782afed488"),
+        frequency("is", 589971, "81676c3030c617c9edf71aeb06501964c78503e5"),
+        // the publisher's Georgian list is Bulgarian read with the wrong code page: Georgian has none
+        whole("kk", 80673, "9a287a8dc2c2662862742c1f31a4fbe33fa57c2a"),
+        frequency("ko", 695053, "dd268851f03f056779d15ea9cda807f9aa07352f"),
+        frequency("lt", 610944, "3e0bb4bb5f5d46aa5f7081dde392d36d35dc3cc2"),
+        frequency("lv", 584732, "b5b6fc1aa4340a43f3bb896ab33e55ab69bdc4d0"),
+        frequency("mk", 940584, "b4eda318af8854cc49d77fb25c8b08a512f7fc11"),
+        frequency("ml", 1545908, "2e0898e60295667375694e88a40a2197d307486f"),
+        frequency("ms", 545346, "12b3f13684fdae7ef959bf7c2f74eac618cca285"),
+        frequency("nl", 650762, "103aa919e627e3e186aee3ade81d6ca6ebdfc652"),
+        frequency("no", 601916, "e1b73feb5402cd8a0f3a8b5bce1248716b3e13ff"),
+        frequency("pl", 676499, "b391cbc1f8d0de17b7e0f32878b573ffb9afbcf1"),
+        frequency("ro", 654282, "2520a7124febca1abb18e2190dd4729a267032eb"),
+        whole("si", 130608, "2d6dd1be26c045bc000f362b3801a41e99f1c826"),
+        frequency("sk", 619553, "b70d02a62cc32610794c6c60cf5caaf97bc2c130"),
+        frequency("sl", 619289, "5586c4529098c7f675a942bb3bfd7537e7e238b1"),
+        frequency("sq", 564739, "5332885c953f9730629ece72991cdad49572804c"),
+        frequency("sr", 641509, "5cff4c48824143fa82606d3768308f612ce659fd"),
+        frequency("sv", 623913, "db32f8fa6703c983885c457ec58a42a1b73493c8"),
+        whole("ta", 562582, "62260dad728f3b13bf9b0f992f42cf2d9965f663"),
+        whole("te", 312669, "fc2e20fb91bcc70e834b8c0415281215a2fb0bf0"),
+        whole("tl", 114024, "3319223cadb501e96c3df41c68dd1c5392780e82"),
+        whole("ur", 120771, "2778dab5b47bdadd8c56df1d484d3c5a0946c9d0"),
+        frequency("vi", 487058, "4d40d928ece7d813bb4328968ed8c32ccc4f08d9"),
     )
 
     /** language -> percent while downloading, -1 after a failure */

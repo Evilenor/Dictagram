@@ -162,12 +162,17 @@ class Glide(spots: List<Spot>, private val unit: Float) {
         /** how far the stroke may pass from a letter of the word */
         private const val MISS = 1.2f
 
-        /** a key the finger can draw through: one letter of any script */
-        fun letter(key: Key) = key.act == Act.TEXT && key.label.length == 1 && key.label[0].isLetter()
+        /** a key the finger can draw through: one letter of any script, or a vowel sign with a key of its own */
+        fun letter(key: Key) = key.act == Act.TEXT && key.label.length == 1 &&
+            (key.label[0].isLetter() || Suggest.mark(key.label[0]))
 
         /** all a letter key writes: its letter, then the letters behind its long press */
-        fun letters(key: Key) =
-            key.label + key.more.filter { it.length == 1 && it[0].isLetter() }.joinToString("")
+        fun letters(key: Key): String {
+            // signs behind a sign belong to it; signs behind a letter are extras no word needs to pass through
+            val signs = Suggest.mark(key.label[0])
+            return key.label + key.more.filter { it.length == 1 && (it[0].isLetter() || signs && Suggest.mark(it[0])) }
+                .joinToString("")
+        }
     }
 }
 

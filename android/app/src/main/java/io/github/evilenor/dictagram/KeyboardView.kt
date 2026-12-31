@@ -42,9 +42,10 @@ class Theme(context: Context) {
     val accent = 0xFF3D8BFD.toInt()
 }
 
-/** A bare combining mark is drawn on a stroke, so it can be seen. */
+/** A bare combining mark is drawn on something, so it can be seen: Arabic's on a stroke, the others on a circle. */
 private fun plain(text: String) =
-    if (text.length == 1 && Character.getType(text[0]) == Character.NON_SPACING_MARK.toInt()) "\u0640$text" else text
+    if (text.isNotEmpty() && Suggest.mark(text[0])) (if (text[0] in '\u0600'..'\u06ff') "\u0640" else "\u25cc") + text
+    else text
 
 /**
  * The keys, drawn on one canvas: toolbar, letters or symbols, and the arrow row.
@@ -56,14 +57,16 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private enum class Zone { BAR, KEYS, ARROWS, SIDE }
 
     /** A key on the screen. Its texts are made once, not in every frame. */
-    private class Cell(val key: Key, val zone: Zone, locale: Locale) {
+    private class Cell(val key: Key, val zone: Zone, board: Board) {
         val box = RectF()
         val label = plain(key.label)
-        val upper = plain(key.label.uppercase(locale))
+        /** what shift makes of the key: its capital, or in a script without capitals its second letter */
+        val upper = plain(if (board.cased) key.label.uppercase(board.locale) else key.up.ifEmpty { key.label })
         val hint = plain(key.hint)
-        val hintUpper = plain(key.hint.uppercase(locale))
+        val hintUpper = plain(
+            if (board.cased) key.hint.uppercase(board.locale) else if (key.up.isEmpty()) key.hint else key.label)
         val choices = key.more.map { plain(it) }
-        val choicesUpper = key.more.map { plain(it.uppercase(locale)) }
+        val choicesUpper = if (board.cased) key.more.map { plain(it.uppercase(board.locale)) } else choices
         var down = 0L
         var up = 0L
         /** shift was on when the key went down */
@@ -220,7 +223,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private fun beside(step: Int) = boards[(boards.indexOf(board) + step + boards.size) % boards.size]
 
     fun autoShift(on: Boolean) {
-        if (shift == 2 || board.rtl || symbols) return
+        if (shift == 2 || board.rtl || !board.cased || symbols) return
         val next = if (on && autoCaps) 1 else 0
         if (next != shift) {
             shift = next
@@ -228,7 +231,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         }
     }
 
-    private fun cells(zone: Zone, keys: List<Key>) = zone to keys.map { Cell(it, zone, board.locale) }
+    private fun cells(zone: Zone, keys: List<Key>) = zone to keys.map { Cell(it, zone, board) }
 
     /** the words for what is being typed, or the toolbar */
     private fun bar(): List<Key> {
@@ -275,7 +278,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         rows = list
         hands = if (side == 0) emptyList() else {
             val other = if (side < 0) "right" else "left"
-            listOf(Key(other, Act.HAND), Key("expand", Act.HAND, out = "off")).map { Cell(it, Zone.SIDE, board.locale) }
+            listOf(Key(other, Act.HAND), Key("expand", Act.HAND, out = "off")).map { Cell(it, Zone.SIDE, board) }
         }
         live.clear()
         swiping = null
@@ -508,23 +511,24 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             Act.SYMBOLS, Act.PAGE -> middle(c, cell.label, cx, cy, 18f, color)
             Act.SPACE -> if (key.label == "space") middle(c, "␣", cx, cy, 22f, soft) else space(c, cell, ink)
             else -> {
-                val text = if (shifted() && key.label.length == 1) cell.upper else cell.label
-                val persianLetter = text[0] in '\u0600'..'\u06ff'
-                // twelve keys in a row leave less room for each letter
-                val size = (if (persianLetter) 24f else 26f) - if (box.width() < 29 * dp) 4 else 0
+                val text = if (shifted() && (key.label.length == 1 || !board.cased)) cell.upper else cell.label
+                val arabic = text[0] in '\u0600'..'\u06ff'
+                // twelve keys in a row leave less room for each letter; marks above and below need room too
+                var size = (if (arabic) 24f else if (!board.cased) 23f else 26f) - if (box.width() < 29 * dp) 4 else 0
                 if (key.hint == Layouts.MIC_HINT) icons.draw(c, "mic", cx, box.top + 11 * dp, 13 * dp, soft)
                 else if (key.hint.isNotEmpty()) {
-                    val hint = if (shifted() && key.hint.length == 1) cell.hintUpper else cell.hint
+                    val hint = if (shifted() && (key.hint.length == 1 || !board.cased)) cell.hintUpper else cell.hint
                     write(c, hint, cx, box.top + 14 * dp, 12f, soft)
                 }
                 // the half space has no letter to show: it gets a mark, not its code name
                 if (key.label == "zwnj") return icons.draw(c, "zwnj", cx, cy + 4 * dp, 22 * dp, color)
-                when {
-                    text.length > 2 -> write(c, text, cx, box.bottom - 6 * dp, 12f, color)
-                    key.hint.isEmpty() -> middle(c, text, cx, cy, size, color)
-                    // letters sit low in the key, under the hint
-                    else -> write(c, text, cx, box.bottom - (if (persianLetter) 12 else 8) * dp, size, color)
-                }
+                // a cluster of several signs is drawn smaller, to stay inside its key
+                paint.textSize = size * dp
+                val wide = paint.measureText(text)
+                if (wide > box.width() - 4 * dp) size *= (box.width() - 4 * dp) / wide
+                if (key.hint.isEmpty()) middle(c, text, cx, cy, size, color)
+                // letters sit low in the key, under the hint
+                else write(c, text, cx, box.bottom - (if (arabic || !board.cased) 12 else 8) * dp, size, color)
             }
         }
     }
@@ -606,32 +610,39 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         bubble.offset(0f, -2 * dp)
         paint.color = fade(theme.bubble, heat)
         c.drawRoundRect(bubble, 10 * dp, 10 * dp, paint)
-        val wide = bubble.width() / count
+        val wide = bubble.width() / columns(count)
         for (i in 0 until count) {
-            val x = bubble.left + wide * (i + 0.5f)
+            // the first choice is in the lowest row, nearest the finger
+            val x = bubble.left + wide * (i % columns(count) + 0.5f)
+            val bottom = bubble.bottom - 2 * dp - i / columns(count) * ROW * dp
             val chosen = picking && i == t?.choice
             if (chosen) {
                 paint.color = theme.accent
-                c.drawRoundRect(x - wide / 2 + 3 * dp, bubble.top + 4 * dp, x + wide / 2 - 3 * dp,
-                    bubble.bottom - 4 * dp, 8 * dp, 8 * dp, paint)
+                c.drawRoundRect(x - wide / 2 + 3 * dp, bottom - (ROW - 2) * dp, x + wide / 2 - 3 * dp,
+                    bottom - 2 * dp, 8 * dp, 8 * dp, paint)
             }
             val label = when {
                 !picking -> if (cell.big) cell.upper else cell.label
                 shifted() -> cell.choicesUpper[i]
                 else -> cell.choices[i]
             }
-            middle(c, label, x, bubble.centerY(), 27f, fade(if (chosen) -1 else theme.text, heat))
+            middle(c, label, x, bottom - ROW / 2 * dp, 27f, fade(if (chosen) -1 else theme.text, heat))
         }
         c.restore()
     }
 
+    /** the choices of a long press go in as many rows as the screen's width needs */
+    private fun columns(count: Int) = minOf(count, maxOf(1, (width / (EACH * dp)).toInt()))
+
     private fun area(cell: Cell, count: Int, out: RectF) {
-        val each = 42 * dp
-        val wide = maxOf(each * count, cell.box.width() + 6 * dp)
-        val first = if (count == 1) wide / 2 else each / 2
+        val each = EACH * dp
+        val columns = columns(count)
+        val wide = maxOf(each * columns, cell.box.width() + 6 * dp)
+        val first = if (columns == 1) wide / 2 else each / 2
         val left = (cell.box.centerX() - first).coerceIn(0f, maxOf(0f, width - wide))
-        val top = maxOf(0f, cell.box.top - 52 * dp)
-        out.set(left, top, left + wide, top + 54 * dp)
+        val tall = (4 + ROW * ((count + columns - 1) / columns)) * dp
+        val top = maxOf(0f, cell.box.top + 2 * dp - tall)
+        out.set(left, top, left + wide, top + tall)
     }
 
     private fun feedback(key: Key) {
@@ -649,8 +660,14 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         if (haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
 
-    private fun type(text: String) {
-        send(Act.TEXT, if (shifted()) text.uppercase(board.locale) else text)
+    /** [text] is what [key] writes, or one of the letters behind its long press. */
+    private fun type(key: Key, text: String) {
+        send(Act.TEXT, when {
+            !shifted() -> text
+            board.cased -> text.uppercase(board.locale)
+            text == key.out && key.up.isNotEmpty() -> key.up
+            else -> text
+        })
         if (shift == 1) shift = 0
     }
 
@@ -683,7 +700,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 side != 0 -> "off"
                 else -> Models.prefs(context).getString("oneHandSide", null) ?: "right"
             })
-            Act.TEXT -> type(key.out)
+            Act.TEXT -> type(key, key.out)
             Act.SUGGEST -> send(Act.SUGGEST, key.out)
             Act.TOOLS -> { tools = true; rebar() }
             Act.NONE -> {}
@@ -708,7 +725,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             val act = t.cell.key.act
             if (t.done || t.cursor || (act != Act.TEXT && act != Act.SPACE)) continue
             t.done = true
-            if (t.choice >= 0) type(t.cell.key.more[t.choice]) else commit(t.cell.key)
+            if (t.choice >= 0) type(t.cell.key, t.cell.key.more[t.choice]) else commit(t.cell.key)
             t.choice = -1
         }
         val key = cell.key
@@ -773,6 +790,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     /** A finger that left its letter for another one is drawing a word: the key it began on is not typed. */
     private fun swipe(t: Touch, x: Float, y: Float): Boolean {
+        // no word list, no words to read a stroke as; Korean's jamo are not the syllables its list holds
+        if (board.code == "ko" || board.code !in Dictionaries.all) return false
         if (!swipes || secret || symbols || t.done || t.choice >= 0 || touches.size() != 1 || !Glide.letter(t.cell.key) ||
             t.cell.zone != Zone.KEYS || hypot(x - t.x0, y - t.y0) < t.cell.box.width() * 0.7f) return false
         val here = at(x, y) ?: return false
@@ -799,7 +818,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         val letters = rows.filter { it.first == Zone.KEYS }.flatMap { it.second }.filter { Glide.letter(it.key) }
         val spots = letters.map { Spot(Glide.letters(it.key), it.box.centerX(), it.box.centerY()) }
         val wide = letters.map { it.box.width() }.sorted()[letters.size / 2]
-        val drawnWith = if (shifted()) shift else 0
+        val drawnWith = if (shifted() && board.cased) shift else 0
         if (shift == 1) shift = 0
         glided(Stroke(Glide(spots, wide), wayX.copyOf(way), wayY.copyOf(way), drawnWith))
         invalidate()
@@ -832,10 +851,15 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 send(Act.SELECT_WORDS, words.toString())
                 tick()
             }
-        } else if (t.choice >= 0 && abs(x - t.x0) > 8 * dp) {
+        } else if (t.choice >= 0 && (abs(x - t.x0) > 8 * dp ||
+                t.cell.key.more.size > columns(t.cell.key.more.size) && abs(y - t.y0) > 8 * dp)) {
             val count = t.cell.key.more.size
             area(t.cell, count, bubble)
-            val choice = ((x - bubble.left) / (bubble.width() / count)).toInt().coerceIn(0, count - 1)
+            val columns = columns(count)
+            val column = ((x - bubble.left) / (bubble.width() / columns)).toInt().coerceIn(0, columns - 1)
+            // a higher row is reached by sliding up, about half a key for each
+            val row = ((t.y0 - y) / (30 * dp)).toInt().coerceIn(0, (count - 1) / columns)
+            val choice = minOf(count - 1, row * columns + column)
             if (choice != t.choice) {
                 t.choice = choice
                 tick()
@@ -860,7 +884,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         when {
             key.act == Act.DELETE -> if (t.words > 0) send(Act.DELETE_SELECTED, "")
             t.done || t.cursor -> {}
-            t.choice >= 0 -> type(key.more[t.choice])
+            t.choice >= 0 -> type(key, key.more[t.choice])
             key.act == Act.SPACE && abs(x - t.x0) > 40 * dp -> switchLanguage(if (x > t.x0) 1 else -1)
             else -> commit(key)
         }
@@ -912,5 +936,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         /** how long the swipe's line stays behind the finger, ms */
         const val TRAIL = 320L
         const val PARTS = 4
+        /** a choice of a long press, dp wide and high */
+        const val EACH = 42
+        const val ROW = 50
     }
 }

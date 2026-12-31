@@ -58,6 +58,20 @@ for section in Keyboard Transcribe Models History About; do
 done
 has "Update automatically" || { echo "the About section did not open"; adb shell cat /sdcard/ui.xml > shots/ui-fail.xml; exit 1; }
 adb shell dumpsys jobscheduler | grep UpdateJob > /dev/null
+# a new installation types the phone's own languages: the emulator is English, so another one is added the way a
+# person adds it, by searching for it among all of them
+language() {
+  adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page keyboard
+  sleep 4
+  tap "Search languages" || { echo "the languages cannot be searched"; exit 1; }
+  sleep 2
+  adb shell input text "$1"
+  sleep 2
+  tap "$2" || { echo "$1 is not offered as a keyboard language"; adb exec-out screencap -p > shots/ui-fail.png; exit 1; }
+  sleep 1
+}
+language Persian "فارسی"
+adb exec-out screencap -p > shots/languages-search.png
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
 adb exec-out screencap -p > shots/keyboard.png
@@ -227,6 +241,23 @@ echo "bytes of the app that changed behind the popup: $moved"
 adb shell input tap 51 $((top - 60))
 shot popup-closed
 adb logcat -d > shots/logcat-popup.txt
+# other scripts: each has its own keys, and Korean letters build syllables
+language Hindi "हिन्दी"
+language Korean "한국어"
+language Thai "ไทย"
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+next() { adb shell input swipe 250 $(row 4) 520 $(row 4) 150; sleep 2; }
+# Thai has a row more than the others, so its space bar is one row lower: it is the last one visited
+next; next; shot hindi   # from English: Persian, then Hindi
+next; shot korean
+# h a n: the three letters become one syllable
+adb shell input tap 360 $(row 2); adb shell input tap 576 $(row 2); adb shell input tap 144 $(row 2)
+sleep 2
+adb exec-out screencap -p > shots/korean-typed.png
+has 'text="한"' || { echo "the Korean letters did not join"; exit 1; }
+next; shot thai
+adb logcat -d > shots/logcat-scripts.txt
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
-if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt; then exit 1; fi
+if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt shots/logcat-scripts.txt; then exit 1; fi
 adb shell "pidof $P || ps | grep $P"

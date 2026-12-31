@@ -71,6 +71,8 @@ class DictagramIme : InputMethodService() {
     private var fixed: Triple<String, String, String>? = null
     /** a word the person took back from the correction */
     private var kept = ""
+    /** the Korean letter or syllable just written: the next letter may still join it */
+    private var composed = ' '
 
     /** the word a swipe wrote, how it stands in the text, and everything the swipe may have meant */
     private class Swiped(val board: Board, val word: String, val text: String, val readings: List<String>)
@@ -202,6 +204,7 @@ class DictagramIme : InputMethodService() {
         selecting = info.initialSelStart != info.initialSelEnd
         autoSpace = false
         fixed = null
+        composed = ' '
         kept = ""
         swiped = null
         later()
@@ -247,7 +250,7 @@ class DictagramIme : InputMethodService() {
         val input = currentInputConnection
         // after a swipe, its other readings stand above the keys, the written one in the middle
         swiped?.let { if (stands(it)) return it.readings }
-        if (!offers || selecting || input == null) return emptyList()
+        if (!offers || selecting || input == null || !Layouts.spaced(board.code)) return emptyList()
         val before = input.getTextBeforeCursor(64, 0) ?: return emptyList()
         val after = input.getTextAfterCursor(1, 0)
         // in the middle of a word there is nothing to complete
@@ -265,7 +268,7 @@ class DictagramIme : InputMethodService() {
     }
 
     private fun learn(board: Board, previous: String, word: String, times: Int = 1) {
-        if (incognito || careful || !Models.prefs(this).getBoolean("learn", true)) return
+        if (incognito || careful || !Layouts.spaced(board.code) || !Models.prefs(this).getBoolean("learn", true)) return
         if (word.length !in 2..24 || !word.all { Suggest.letter(it) }) return
         val last = if (previous.isEmpty()) "" else Suggest.low(board.code, previous)
         Dictionaries.learned(this).add(board.code, last, Suggest.low(board.code, word), times)
@@ -275,7 +278,7 @@ class DictagramIme : InputMethodService() {
     private fun finishWord(ending: String) {
         val input = currentInputConnection ?: return
         val board = keys?.typing ?: return
-        if (!offers || careful) return
+        if (!offers || careful || !Layouts.spaced(board.code)) return
         val before = input.getTextBeforeCursor(64, 0) ?: return
         val typed = Suggest.word(before)
         if (typed.isEmpty()) return
@@ -383,11 +386,42 @@ class DictagramIme : InputMethodService() {
 
     private fun type(text: String, spaced: Boolean) {
         val input = currentInputConnection ?: return
+        val language = keys?.typing?.code
         if (text.length == 1 && text[0] in Suggest.SIGNS) {
             finishWord(text)
             if (spaced && input.getTextBeforeCursor(1, 0)?.toString() == " ") input.deleteSurroundingText(1, 0)
+        } else if (language == "ko" && text.length == 1) {
+            return hangul(input, text[0])
+        } else if (language == "vi" && text.length == 1 && !careful && !passwordField()) {
+            val word = Suggest.word(input.getTextBeforeCursor(32, 0) ?: "")
+            Composer.telex(word, text[0])?.let { return replace(input, word.length, it) }
         }
         input.commitText(text, 1)
+    }
+
+    private fun replace(input: InputConnection, length: Int, by: String) {
+        input.beginBatchEdit()
+        input.deleteSurroundingText(length, 0)
+        input.commitText(by, 1)
+        input.endBatchEdit()
+    }
+
+    /** Korean letters build syllables. Only what was just typed takes the next one, not text already there. */
+    private fun hangul(input: InputConnection, letter: Char) {
+        val last = input.getTextBeforeCursor(1, 0)?.lastOrNull()
+        val joined = if (last != null && last == composed) Composer.hangul(last, letter) else null
+        if (joined == null) input.commitText(letter.toString(), 1) else replace(input, 1, joined)
+        composed = joined?.last() ?: letter
+    }
+
+    /** Delete takes a syllable being typed apart, one letter at a time. */
+    private fun unjoin(): Boolean {
+        val input = currentInputConnection ?: return false
+        val less = if (input.getTextBeforeCursor(1, 0)?.lastOrNull() == composed) Composer.hangulBack(composed) else null
+        composed = less?.last() ?: ' '
+        if (less == null) return false
+        replace(input, 1, less)
+        return true
     }
 
     override fun onTrimMemory(level: Int) {
@@ -459,6 +493,7 @@ class DictagramIme : InputMethodService() {
         autoSpace = false
         val last = swiped
         swiped = null
+        if (act != Act.TEXT && act != Act.DELETE) composed = ' '
         // typing on, or a space or a sign after a swiped word, accepts it
         if (last != null && act != Act.DELETE && act != Act.SUGGEST) accept(last)
         // the offered copy gives way to typing
@@ -473,7 +508,7 @@ class DictagramIme : InputMethodService() {
             } else space()
             // right after a swipe the whole word goes at once
             Act.DELETE -> if (last != null && stands(last)) input?.deleteSurroundingText(last.text.length, 0)
-                else if (!unfix(undo)) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                else if (!unjoin() && !unfix(undo)) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             Act.ENTER -> {
                 finishWord("")
                 sendKeyChar('\n')
@@ -511,10 +546,13 @@ class DictagramIme : InputMethodService() {
         val input = currentInputConnection ?: return
         val now = SystemClock.uptimeMillis()
         val before = input.getTextBeforeCursor(2, 0)
+        // the sentence is closed with its own script's mark, where it has one
+        val stop = Layouts.stop(keys?.typing?.code ?: "en")
         if (now - lastSpace < 700 && Models.prefs(this).getBoolean("quickPeriod", true) && !passwordField() &&
-            before?.length == 2 && before[0].isLetterOrDigit() && before[1] == ' ') {
+            stop.isNotEmpty() && before?.length == 2 && (Suggest.letter(before[0]) || before[0].isDigit()) &&
+            before[1] == ' ') {
             input.deleteSurroundingText(1, 0)
-            input.commitText(". ", 1)
+            input.commitText("$stop ", 1)
             lastSpace = 0
         } else {
             input.commitText(" ", 1)

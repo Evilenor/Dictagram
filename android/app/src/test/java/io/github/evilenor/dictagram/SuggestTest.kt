@@ -138,6 +138,32 @@ class SuggestTest {
     }
 
     @Test
+    fun a_list_is_read_the_way_the_keyboard_writes() {
+        fun words(language: String, list: String) = Suggest.parse(language, list.lineSequence()).keys
+        // Icelandic read with the wrong code page, Romanian cedillas, Serbian in Latin letters
+        assertEquals(setOf("það", "því"), words("is", "ūađ 5\nūví 4"))
+        assertEquals(setOf("și"), words("ro", "şi 5"))
+        assertEquals(setOf("шта", "љубав", "џеп"), words("sr", "šta 5\nljubav 4\ndžep 3\nwindows 2"))
+        assertEquals(setOf("ഞാൻ"), words("ml", "ഞാന്\u200d 5"))
+        assertEquals(setOf("istanbul"), words("tr", "İstanbul 5"))
+        assertEquals(setOf("được"), words("vi", "đu\u031bo\u031b\u0323c 5"))
+    }
+
+    @Test
+    fun words_the_keyboard_cannot_write_are_not_offered() {
+        fun words(language: String, list: String) = Suggest.parse(language, list.lineSequence()).keys
+        // English in a Sinhala list, Russian in a Ukrainian one
+        assertEquals(setOf("මම"), words("si", "the 9\nමම 5"))
+        assertEquals(setOf("ти"), words("uk", "ты 9\nти 5"))
+        // accents behind a long press are all there
+        assertEquals(setOf("cœur", "garçon"), words("fr", "cœur 5\ngarçon 4"))
+        assertEquals(setOf("straße"), words("de", "straße 5"))
+        assertEquals(setOf("don't"), words("en", "don't 5"))
+        assertEquals(setOf("می‌خوام"), words("fa", "می‌خوام 5"))
+        assertEquals(setOf("한글"), words("ko", "한글 5\nabc 4"))
+    }
+
+    @Test
     fun the_word_at_the_cursor() {
         assertEquals("wor", Suggest.word("hello wor"))
         assertEquals("می‌خو", Suggest.word("من می‌خو"))

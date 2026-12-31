@@ -221,6 +221,7 @@ class Ui(val context: Context) {
         val field = field(hint).apply {
             maxLines = 1
             setSingleLine()
+            contentDescription = hint
         }
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
