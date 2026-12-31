@@ -425,5 +425,5 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
 private fun SettingsActivity.notice(title: String, file: String) {
     val text = assets.open("legal/$file").bufferedReader().use { it.readText() }
     android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-        .setTitle(title).setMessage(text).setPositiveButton("Close", null).show()
+        .setTitle(title).setMessage(text).setPositiveButton("Close", null).create().showDressed(ui)
 }

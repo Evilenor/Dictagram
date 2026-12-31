@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.InsetDrawable
 import android.os.Build
 import android.view.View
 import android.widget.LinearLayout
@@ -17,7 +18,21 @@ internal fun SettingsActivity.confirm(question: String, yes: String, act: () -> 
     AlertDialog.Builder(this).setMessage(question)
         .setPositiveButton(yes) { _, _ -> act() }
         .setNegativeButton("Cancel", null)
-        .show()
+        .create()
+        .showDressed(ui)
+}
+
+/** A window of the app's own: its card color and corners, not the system's grey box. */
+internal fun AlertDialog.showDressed(ui: Ui) {
+    window?.setBackgroundDrawable(InsetDrawable(ui.shape(Palette.CARD, 24, Palette.EDGE), ui.dp(16)))
+    show()
+    // the buttons exist only once it is up
+    for (which in intArrayOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) {
+        getButton(which)?.apply {
+            isAllCaps = false
+            setTextColor(Palette.LINK)
+        }
+    }
 }
 
 internal fun SettingsActivity.copy(text: String) {

@@ -85,5 +85,5 @@ private fun SettingsActivity.fixLine(at: Int, start: Float, words: String) {
     // the keyboard comes up with the window: fixing words is all it is for
     dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     field.requestFocus()
-    dialog.show()
+    dialog.showDressed(ui)
 }
