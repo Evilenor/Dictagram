@@ -26,7 +26,8 @@ pub(crate) fn create(class: &[u16], instance: HINSTANCE) -> (HWND, bool, f32) {
     unsafe {
         let dpi = GetDpiForSystem();
         let s = dpi as f32 / 96.0;
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | 0x0005_0000;
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | // resizable, but never maximized: the page is one narrow column
+        WS_MINIMIZEBOX | WS_THICKFRAME;
         let tall = (GetSystemMetrics(SM_CYSCREEN) - (120.0 * s) as i32).min((560.0 * s) as i32);
         let mut r = RECT { left: 0, top: 0, right: (590.0 * s) as i32, bottom: tall };
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
@@ -412,7 +413,7 @@ impl App {
                 if n == 2 {
                     PostMessageW(self.page, WM_CLOSE, 0, 0);
                 } else {
-                    ShowWindow(self.page, if n == 0 { 6 } else if IsZoomed(self.page) != 0 { 9 } else { 3 });
+                    ShowWindow(self.page, 6);
                 }
             },
             Item::Language | Item::Mic | Item::Silence | Item::FileLangs => {
@@ -889,14 +890,9 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             None
         }),
         WM_ERASEBKGND => return 1,
-        WM_NCCALCSIZE if wp != 0 => unsafe {
-            if IsZoomed(hwnd) != 0 {
-                let r = &mut *(lp as *mut RECT);
-                let b = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(92);
-                (r.left, r.top, r.right, r.bottom) = (r.left + b, r.top + b, r.right - b, r.bottom - b);
-            }
-            return 0;
-        },
+        WM_NCCALCSIZE if wp != 0 => return 0,
+        // other window tools can still ask for it (SC_MAXIMIZE)
+        0x0112 if wp & 0xFFF0 == 0xF030 => return 0,
         WM_NCHITTEST => unsafe {
             let mut p = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
             ScreenToClient(hwnd, &mut p);
@@ -908,7 +904,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 (true, ..) => 12, (_, true, ..) => 15, (_, _, true, _) => 10, (_, _, _, true) => 11,
                 _ => 0,
             };
-            if edge != 0 && IsZoomed(hwnd) == 0 { return edge; }
+            if edge != 0 { return edge; }
             let mut free = false;
             with(|a| {
                 free = !a.page_hits.iter().any(|h| inside(h.0, p.x as f32, p.y as f32));
@@ -916,18 +912,6 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             });
             return if free { 2 } else { 1 };
         },
-        // WM_NCLBUTTONDBLCLK: the first run has no maximize button, so a double tap on it must not resize it
-        0x00A3 => {
-            let mut first = false;
-            with(|a| {
-                first = a.onboard.is_some();
-                None
-            });
-            if first {
-                return 0;
-            }
-            return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
-        }
         WM_DPICHANGED => {
             let r = unsafe { &*(lp as *const RECT) };
             with(|a| {
@@ -968,9 +952,11 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             None
         }),
         0x0024 => {
-            let s = unsafe { GetDpiForSystem() } as f32 / 96.0;
+            let s = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } as f32 / 96.0;
             let info = unsafe { &mut *(lp as *mut windows_sys::Win32::UI::WindowsAndMessaging::MINMAXINFO) };
             (info.ptMinTrackSize.x, info.ptMinTrackSize.y) = ((500.0 * s) as i32, (420.0 * s) as i32);
+            // any wider and the rail drifts away from the column
+            info.ptMaxTrackSize.x = (700.0 * s) as i32;
             return 0;
         }
         WM_MOUSEWHEEL => with(|a| {

@@ -35,7 +35,9 @@ Most voice typing sends your voice to a server. Dictagram does the opposite: the
 - **Quiet while you talk**: other sound on your PC is muted during dictation (on by default).
 - **Cancel key**: Esc throws a dictation away. Pick another key or switch it off.
 - **Paste it again**: Right Ctrl + ← pastes your last dictation wherever you are now. Use your own keys or switch it off.
-- **Command line for AI agents**: `dictagram-cli` transcribes and subtitles from a terminal, with a small skill file your agent can read.
+- **My words**: add names to favour and “heard = written” fixes right inside the app.
+- **Spoken punctuation** (off by default): say “comma”, “question mark”, “new line” or “delete word”, in English or Persian. Turn it on under **Dictation → Text**, where the full list is.
+- **Works with AI agents**: one click on the **AI agents** page connects Dictagram to Claude, Codex, Cursor, VS Code, Gemini CLI and more as an MCP server. `dictagram-cli` does the same job from a terminal.
 - **Your panel, your way**: show the words, only your voice, or nothing at all, and choose how text is pasted.
 - **Updates itself**: a new version downloads in the background; a red dot tells you, and it installs and restarts when you click. Manual mode is one switch away.
 - **Light**: pure Rust, one small installer, no runtime to install. Models are unloaded when idle.
@@ -88,6 +90,8 @@ Planned for future updates, with no fixed dates yet:
 Make it yours under **Dictation**: pick the key (Right Ctrl, Right Alt, Caps Lock, an F key, Insert, Scroll Lock, Menu or a mouse side button) and how it works (tap or hold, hold only, tap only or double-tap). No Right Ctrl on your keyboard (some laptops and tablets have none)? Pick another key on the last page of the first run, or under **Dictation**; you can also press your own key or combination. Accuracy depends on the language, your microphone and the noise around you; names and rare words can come out wrong.
 
 ## For AI agents and scripts
+
+The quickest way is the **AI agents** page in the app. It lists the agents found on this PC; switch one on and Dictagram adds its MCP server to that agent's settings, leaving the rest of the file as it was. The server (`dictagram-cli mcp`) offers three tools: `transcribe`, `make_subtitles` and `list_languages`. The same page switches the server off. Your audio stays on your PC; the text an agent receives is then handled by that agent.
 
 The installer puts `dictagram-cli.exe` and `SKILL.md` in `C:\Program Files\The Evilenor\Dictagram`; a portable copy has both in its own folder. Give your agent the `SKILL.md` file and ask in plain words, for example "subtitle this video". By hand, in PowerShell:
 

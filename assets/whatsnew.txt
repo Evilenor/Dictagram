@@ -6,6 +6,7 @@ new|My words|Add names and fixes right inside the app
 new|Spoken punctuation|English and Persian, with the list in Settings
 new|Version history|Every release and what it brought
 better|Update notices|Sooner, and retried on a weak connection
+fix|Settings window|No more broken layout when maximized
 @0.1.6|2026-12-31|Paste again, redo and a command line
 new|Paste again|Right Ctrl + Left writes your last dictation
 new|Redo a file|Run a transcript again with new options

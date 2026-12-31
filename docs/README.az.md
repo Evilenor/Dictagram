@@ -22,6 +22,8 @@
 - Yenidən dinləmək mümkün olan tarixçə (səs yalnız kompüterinizdə qalır, söndürmək olar), danışarkən digər səslərin kəsilməsi, ləğv düyməsi (`Esc`), panel və yapışdırma seçimləri.
 - **Right Ctrl + ←** son diktəni olduğunuz yerə yenidən yapışdırır.
 - Süni intellekt agentləri üçün əmr sətri: proqramla birlikdə quraşdırılan `dictagram-cli` və `SKILL.md` faylları oflayn transkripsiya edir və subtitr yazır.
+- Səslə durğu işarələri (standart olaraq söndürülü): «nöqtə», «vergül», «sual işarəsi» və ya «yeni sətir» deyin; ingiliscə və farsca əmrlər də işləyir. **Dictation → Text** bölməsindən açın.
+- Bir kliklə süni intellekt agentləri: **AI agents** səhifəsi Dictagram-ı MCP serveri kimi Claude, Codex, Cursor, VS Code və başqalarına qoşur.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 

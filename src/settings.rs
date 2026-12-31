@@ -1840,15 +1840,15 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));
     // the window buttons float together, on the popup's own surface
-    let left = column_right - 106.0 * s;
-    for n in 0..3u8 {
-        let a = [left + 38.0 * n as f32 * s, 16.0 * s, 30.0 * s, 30.0 * s];
+    let left = column_right - 68.0 * s;
+    for (i, (n, win)) in [(0u8, '\u{E921}'), (2, '\u{E8BB}')].into_iter().enumerate() {
+        let a = [left + 38.0 * i as f32 * s, 16.0 * s, 30.0 * s, 30.0 * s];
         let (cx, cy) = (a[0] + 15.0 * s, a[1] + 15.0 * s);
         crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
         if m.hover == Some(Item::Win(n)) {
             disc(&mut g.pix, cx, cy, 14.0 * s, if n == 2 { [229, 78, 70, 255] } else { [255, 255, 255, 28] });
         }
-        g.p.glyph(&mut g.pix, ['\u{E921}', '\u{E922}', '\u{E8BB}'][n as usize], cx, cy, 10.0 * s, WHITE);
+        g.p.glyph(&mut g.pix, win, cx, cy, 10.0 * s, WHITE);
         g.hits.push((a, Item::Win(n)));
     }
     // a backdrop under the pieces, so clicks never fall through to the apps behind

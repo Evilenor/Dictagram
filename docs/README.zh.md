@@ -22,6 +22,8 @@
 - 可回放的历史记录（录音只保存在你的电脑上，可关闭），说话时自动静音其他声音，取消键（`Esc`），以及面板和粘贴选项。
 - **右 Ctrl + ←** 在当前位置再次粘贴上一次听写的文字。
 - 面向 AI 代理的命令行工具：`dictagram-cli` 和 `SKILL.md` 随程序一起安装，可离线转写文件并生成字幕。
+- 语音标点（默认关闭）：用英语或波斯语说出 “comma”、“new line”、“delete word” 等指令。在 **Dictation → Text** 中开启，完整列表也在那里。
+- 一键连接 AI 代理：**AI agents** 页面把 Dictagram 作为 MCP 服务器接入 Claude、Codex、Cursor、VS Code 等。
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
 
