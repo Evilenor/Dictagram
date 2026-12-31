@@ -160,6 +160,17 @@ adb shell input tap 250 $((top + 78 * 175 / 100))
 sleep 2; adb exec-out screencap -p > shots/clips-pasted.png
 has "$field" || { echo "the copy from the history did not reach the field"; exit 1; }
 adb logcat -d > shots/logcat-clips.txt
+# dictation: the toolbar turns into the recording bar and the words float above the keys
+adb shell pm grant $P android.permission.RECORD_AUDIO
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+# the fourth key of the toolbar's six
+adb shell input tap 420 $bar
+sleep 3; adb exec-out screencap -p > shots/popup.png
+# Cancel, in the middle of the bar, gives the toolbar back
+adb shell input tap 360 $bar
+shot popup-closed
+adb logcat -d > shots/logcat-popup.txt
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
-if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt; then exit 1; fi
+if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt; then exit 1; fi
 adb shell "pidof $P || ps | grep $P"

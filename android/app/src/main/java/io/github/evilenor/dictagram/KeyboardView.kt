@@ -235,7 +235,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     private fun landscape() = resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
     private fun tall(zone: Zone): Float = dp * when (zone) {
-        Zone.BAR -> if (landscape()) 36f else 42f
+        Zone.BAR -> toolbarDp(context)
         Zone.KEYS -> (if (landscape()) 40f else 52f) * high
         Zone.ARROWS -> if (landscape()) 32f else 44f
     }

@@ -33,7 +33,6 @@ class DictagramIme : InputMethodService() {
 
     private lateinit var voice: Voice
     private lateinit var translator: Translator
-    private var bar: TranslateBar? = null
     private var lastPreview = 0L
     /** counts every return to the keys: a translation that arrives late is dropped */
     private var turn = 0
@@ -93,12 +92,10 @@ class DictagramIme : InputMethodService() {
         keyboard.switched = ::later
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
         val faces = EmojiView(this, ::key, ::backToKeys) { !incognito }.apply { visibility = View.GONE }
-        val translation = TranslateBar(this, ::nextTarget).apply { visibility = View.GONE }
         val copied = ClipView(this, ::insert, ::backToKeys).apply { visibility = View.GONE }
         keys = keyboard
         panel = dictation
         emoji = faces
-        bar = translation
         clips = copied
         val body = LinearLayout(this).apply {
             root = this
@@ -114,16 +111,21 @@ class DictagramIme : InputMethodService() {
                 insets
             }
         }
-        // dictation floats above the keys, over the app, which is not pushed up for it
+        // dictation lies over the keys: its lowest part takes the toolbar's place, the rest floats over the app,
+        // which is not pushed up for it
+        dictation.elevation = 1f   // drawn, and touched, before the keys under it
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(dictation, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            addView(translation, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            addView(body, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            clipChildren = false   // the voice swells past the bar
+            addView(dictation, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = -row() })
+            addView(body, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
     }
 
-    /** The app ends where the keys begin; the popup above them only takes touches. */
+    private fun row() = (toolbarDp(this) * resources.displayMetrics.density).toInt()
+
+    /** The app ends where the keys begin; of the popup above them, only what is drawn takes touches. */
     override fun onComputeInsets(out: Insets) {
         super.onComputeInsets(out)
         val keyboard = root ?: return
@@ -132,9 +134,15 @@ class DictagramIme : InputMethodService() {
         val at = IntArray(2)
         keyboard.getLocationInWindow(at)
         out.contentTopInsets = at[1]
-        whole.getLocationInWindow(at)
-        out.visibleTopInsets = at[1]
-        out.touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
+        var top = at[1]
+        val popup = panel
+        if (popup != null && popup.visibility == View.VISIBLE) {
+            popup.getLocationInWindow(at)
+            top = minOf(top, at[1] + popup.reach)
+        }
+        out.visibleTopInsets = top
+        out.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+        out.touchableRegion.set(0, top, whole.rootView.width, whole.rootView.height)
     }
 
     override fun onEvaluateFullscreenMode() = false
@@ -348,7 +356,6 @@ class DictagramIme : InputMethodService() {
         val away = keys?.visibility != View.VISIBLE
         turn++
         panel?.visibility = View.GONE
-        bar?.visibility = View.GONE
         emoji?.visibility = View.GONE
         clips?.visibility = View.GONE
         keys?.visibility = View.VISIBLE
@@ -433,10 +440,19 @@ class DictagramIme : InputMethodService() {
         input.setSelection(maxOf(0, wordsEnd - wordsPicked), wordsEnd)
     }
 
+    /** As high as the keys. While dictating, the recording bar lies over the first row, so it starts below that. */
+    private fun under(view: View) {
+        val tall = keys?.height ?: return
+        view.layoutParams = (view.layoutParams as LinearLayout.LayoutParams).apply {
+            height = tall
+            topMargin = if (panel?.visibility == View.VISIBLE) row() else 0
+        }
+    }
+
     private fun openEmoji() {
         val keyboard = keys ?: return
         val faces = emoji ?: return
-        faces.layoutParams = faces.layoutParams.apply { height = keyboard.height }
+        under(faces)
         faces.open("ABC")
         keyboard.visibility = View.GONE
         faces.visibility = View.VISIBLE
@@ -446,7 +462,7 @@ class DictagramIme : InputMethodService() {
     private fun openClips() {
         val keyboard = keys ?: return
         val history = clips ?: return
-        history.layoutParams = history.layoutParams.apply { height = keyboard.height }
+        under(history)
         history.open()
         keyboard.visibility = View.GONE
         history.visibility = View.VISIBLE
@@ -498,30 +514,22 @@ class DictagramIme : InputMethodService() {
             tell("Download a language first")
             return settings()
         }
+        panel?.open(targetName())
         panel?.visibility = View.VISIBLE
         panel?.keepScreenOn = true
-        rise(panel, 48)
-        bar?.reset(targetName())
-        bar?.visibility = View.VISIBLE
-        rise(bar, 48)
         lastPreview = 0L
         voice.start()
-        panel?.invalidate()
     }
 
     private fun targetName() = Translation.target(this).let { if (it.isEmpty()) "" else Models.name(it) }
 
-    /** The bar's chip: off, then each language whose packs are on the phone. */
+    /** The popup's translate button: off, then each language whose packs are on the phone. */
     private fun nextTarget() {
         val all = listOf("") + Translation.installed(this)
-        if (all.size == 1) {
-            voice.cancel()
-            showKeys()
-            tell("Choose a language to translate to")
-            return settings()
-        }
+        // the words being spoken are worth more than a trip to the settings
+        if (all.size == 1) return tell("Download a translation in Dictagram's settings first")
         Translation.choose(this, all[(all.indexOf(Translation.target(this)) + 1) % all.size])
-        bar?.reset(targetName())
+        panel?.target = targetName()
         lastPreview = 0L
         preview()
     }
@@ -538,7 +546,7 @@ class DictagramIme : InputMethodService() {
         lastPreview = now
         val at = turn
         translator.preview(from, to, text.takeLast(400)) { out ->
-            if (at == turn && out != null && to == Translation.target(this)) bar?.show(out)
+            if (at == turn && out != null && to == Translation.target(this)) panel?.translated = out
         }
     }
 
@@ -558,7 +566,7 @@ class DictagramIme : InputMethodService() {
             tell("Translation from ${Models.name(from)} is not downloaded yet")
             return type(text)
         }
-        bar?.show("Translating\u2026")
+        panel?.translated = "Translating\u2026"
         val at = turn
         translator.translate(from, to, text) { out ->
             if (at != turn) return@translate
@@ -610,6 +618,7 @@ class DictagramIme : InputMethodService() {
                 .setPrimaryClip(ClipData.newPlainText("Dictagram", voice.text()))
             4 -> voice.paused = !voice.paused
             5 -> { voice.cancel(); showKeys() }
+            6 -> nextTarget()
         }
     }
 
