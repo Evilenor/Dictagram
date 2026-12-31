@@ -85,6 +85,8 @@ jobs:
           python3 tools/fetch_samples.py clips 1 fa
           test -s clips/fa_00.wav
           ffmpeg -loglevel error -i clips/fa_00.wav -ac 1 -b:a 48k clips/clip.mp3
+          # the same as the app records it: 16 kHz mono, with a plain 44 byte header
+          ffmpeg -loglevel error -i clips/fa_00.wav -ac 1 -ar 16000 -c:a pcm_s16le -bitexact clips/tape.wav
           ls -l clips
       - name: Enable KVM
         run: |

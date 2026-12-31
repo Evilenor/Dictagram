@@ -332,7 +332,7 @@ private val NEWS = listOf(
     "Word suggestions, learned words and typo fixing",
     "Settings laid out like the Windows app",
     "Sound and video files to text and subtitles",
-    "History of your dictations, and My words",
+    "History with your recordings: play, write again, save",
     "${Layouts.boards.size} keyboard languages, each found by name",
     "On-device translation of speech and typed text",
 )
@@ -371,7 +371,8 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
 
     val privacy = ui.card(page, "shield", "Private by design")
     for (line in listOf(
-        "Speech is recognized and translated on this phone. Audio is never saved or sent.",
+        "Speech is recognized and translated on this phone. Your words and your voice are never sent anywhere.",
+        "History keeps the sound of your last few dictations on this phone. Choose No audio there to keep none.",
         "No accounts, no ads, no analytics.",
         "The internet is used only to download models, word lists and updates.",
         "In password fields there is no dictation, translation, history, suggestion or key pop-up.",

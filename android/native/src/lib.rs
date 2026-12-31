@@ -232,6 +232,17 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_transcribe<'a>(
     })
 }
 
+/// A finished text as dictation types it: the person's choices about the last full stop and digits.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_tidy<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, text: JString<'a>, no_period: jboolean, latin_digits: jboolean,
+) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let text = read(env, &text)?;
+        give(env, &asr::tidy(&text, no_period != 0, latin_digits != 0))
+    })
+}
+
 /// The words of a whole file as "srt", "vtt", "txt", "lrc" or "json".
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_subtitles<'a>(

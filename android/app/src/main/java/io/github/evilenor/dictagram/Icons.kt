@@ -178,6 +178,19 @@ class Icons {
                 line(8f, 9f, 16f, 9f)
                 line(8f, 13f, 13f, 13f)
             }
+            // ---- the History card's buttons ----
+            "play" -> { line(8f, 5f, 19f, 12f, 8f, 19f); path.close() }
+            "pause" -> { box(7f, 5f, 10f, 19f, 1f); box(14f, 5f, 17f, 19f, 1f) }
+            "copy" -> {
+                box(9f, 9f, 20f, 20f, 2.5f)
+                line(6f, 15f, 4f, 15f, 4f, 4f, 15f, 4f, 15f, 6f)
+            }
+            // an arrow going round: write it out once more
+            "again" -> {
+                oval.set(4.5f, 4.5f, 19.5f, 19.5f)
+                path.addArc(oval, -30f, 300f)
+                line(19.6f, 3.8f, 19.1f, 8.8f, 14.1f, 8.4f)
+            }
             "close" -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
             // a small keyboard pushed to one side, and the way it went
             "onehand" -> {

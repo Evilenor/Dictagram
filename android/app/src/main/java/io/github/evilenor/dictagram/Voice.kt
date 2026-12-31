@@ -11,16 +11,20 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import java.io.File
 import java.util.Locale
 import kotlin.math.sqrt
 
-/** One dictation at a time: the microphone on one thread, the recognizer on another. Audio is never stored. */
+/**
+ * One dictation at a time: the microphone on one thread, the recognizer on another. For History the
+ * sound is also written to a file in the app's own storage, unless that is turned off.
+ */
 class Voice(
     private val context: Context,
     /** the words on the panel changed */
     private val heard: () -> Unit,
-    /** the dictation is over: the text, and the code of its language */
-    private val typed: (String, String) -> Unit,
+    /** the dictation is over: the text, the code of its language, and its recording ("" when none) */
+    private val typed: (String, String, String) -> Unit,
 ) {
     private val worker = HandlerThread("speech").apply { start() }
     private val engine = Handler(worker.looper)
@@ -40,6 +44,8 @@ class Voice(
     @Volatile var spoken = ""
         private set
     @Volatile private var turn = 0
+    /** the last dictation that something other than the person ended: its recording waits in History */
+    @Volatile private var interrupted = 0
     private var samples = 0 // speech thread only
     private var work = 0L // speech thread only: ms spent recognizing
     var born = 0L
@@ -91,10 +97,14 @@ class Voice(
         }
     }
 
-    fun start() {
+    /** [keep]: what is said may be written to History; never from a password or private field. */
+    fun start(keep: Boolean) {
         val id = ++turn
+        val record = keep && History.on(context) && History.keepAudio(context) > 0
         state = ""; message = ""; level = 0f; paused = false; finishing = false; spoken = ""
         born = SystemClock.uptimeMillis()
+        // a recording being played back would be heard by the microphone
+        Player.pause()
         engine.removeCallbacks(unload)
         listening = true
         click(AudioManager.FX_KEYPRESS_STANDARD)
@@ -108,14 +118,16 @@ class Voice(
             // automatic detection leans to the language of the keyboard in use
             Native.start(speech, prefs.getString("speech", "") ?: "", prefs.getString("board", null) ?: Locale.getDefault().language)
         }
-        Thread { listen(id) }.start()
+        Thread { listen(id, keep, record) }.start()
     }
 
     fun language(code: String) = run(turn) { Native.language(speech, code) }
 
     fun finish() { finishing = true }
 
-    fun cancel() {
+    /** Thrown away by the person; [keep] when something else ended it, or when the recognizer had failed. */
+    fun cancel(keep: Boolean = false) {
+        if (keep || message.isNotEmpty()) interrupted = turn
         turn++
         listening = false
         hush(false)
@@ -129,7 +141,7 @@ class Voice(
     }
 
     fun release() {
-        cancel()
+        cancel(keep = true)
         drop()
         worker.quitSafely()
     }
@@ -143,10 +155,17 @@ class Voice(
         }
     }
 
+    /** A dictation that will not be typed: its recording stays only if the person did not throw it away. */
+    private fun spare(id: Int, keep: Boolean, audio: String, text: String = "", language: String = "") {
+        if (keep && (id == turn || id == interrupted)) History.add(context, text, language, audio)
+        else History.discard(context, audio)
+    }
+
     @SuppressLint("MissingPermission") // checked before start()
-    private fun listen(id: Int) {
-        val rate = 16000
+    private fun listen(id: Int, keep: Boolean, recorded: Boolean) {
+        val rate = Tape.RATE
         var record: AudioRecord? = null
+        val tape = if (recorded) Tape(File(History.recordings(context), Tape.name(System.currentTimeMillis()))) else null
         try {
             val least = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
@@ -166,6 +185,7 @@ class Voice(
                 val n = mic.read(pcm, 0, pcm.size)
                 check(n > 0) { "microphone read $n" }
                 if (paused) { level = 0f; continue }
+                tape?.write(pcm, n)
                 var sum = 0f
                 for (i in 0 until n) { val x = pcm[i] / 32768f; sum += x * x }
                 level = minOf(1f, sqrt(sum / n) * 8f)
@@ -196,15 +216,32 @@ class Voice(
                 hush(false)
             }
         }
-        if (finishing) run(id) {
-            click(AudioManager.FX_KEYPRESS_RETURN)
-            val before = SystemClock.uptimeMillis()
-            val done = Native.finish(speech, prefs().getBoolean("noPeriod", false), prefs().getBoolean("latinDigits", false))
-            // numbers only, never the words: how fast this phone is
-            val last = SystemClock.uptimeMillis() - before
-            Log.i("Dictagram", "speech: ${samples / 16} ms of audio, $work ms recognizing, $last ms to finish")
-            rest()
-            main.post { if (id == turn) typed(done.substringAfter('\u001f'), done.substringBefore('\u001f')) }
+        val audio = tape?.close()?.name.orEmpty()
+        // the microphone failed, or the dictation was ended from outside
+        if (!finishing) return spare(id, keep, audio)
+        engine.post {
+            if (id != turn) return@post spare(id, keep, audio)
+            try {
+                finish(id, keep, audio)
+            } catch (e: RuntimeException) {
+                Log.w("Dictagram", e)
+                if (message.isEmpty()) message = e.message ?: "Something went wrong"
+                // no words, but the sound is there to be tried again
+                spare(id, keep, audio)
+            }
         }
+    }
+
+    private fun finish(id: Int, keep: Boolean, audio: String) {
+        click(AudioManager.FX_KEYPRESS_RETURN)
+        val before = SystemClock.uptimeMillis()
+        val done = Native.finish(speech, prefs().getBoolean("noPeriod", false), prefs().getBoolean("latinDigits", false))
+        // numbers only, never the words: how fast this phone is
+        val last = SystemClock.uptimeMillis() - before
+        Log.i("Dictagram", "speech: ${samples / 16} ms of audio, $work ms recognizing, $last ms to finish")
+        rest()
+        val text = done.substringAfter('\u001f')
+        val language = done.substringBefore('\u001f')
+        main.post { if (id == turn) typed(text, language, audio) else spare(id, keep, audio, text, language) }
     }
 }

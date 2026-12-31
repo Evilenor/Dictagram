@@ -140,15 +140,7 @@ object Transcriber {
                 if (!stopped) {
                     length = total
                     val answer = Native.transcribe(speech, pcm, n, rate, forced, lang)
-                    lang = answer.substringBefore('\u001f')
-                    for (record in answer.substringAfter('\u001f').split('\u001f')) {
-                        val field = record.split('\u001e', limit = 4)
-                        if (field.size < 4) continue
-                        if (all.isNotEmpty()) all.append('\u001f')
-                        all.append(field[0].toFloat() + from.toFloat()).append('\u001e')
-                            .append(field[1].toFloat() + from.toFloat()).append('\u001e')
-                            .append(field[2]).append('\u001e').append(field[3])
-                    }
+                    lang = add(all, answer, from)
                     words = all.toString()
                     val done = from + n.toDouble() / rate
                     percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
@@ -298,8 +290,21 @@ object Transcriber {
         }
     }
 
+    /** Adds one piece's answer to the words of the whole, moved by [from] seconds; answers its language. */
+    internal fun add(all: StringBuilder, answer: String, from: Double): String {
+        for (record in answer.substringAfter('\u001f').split('\u001f')) {
+            val field = record.split('\u001e', limit = 4)
+            if (field.size < 4) continue
+            if (all.isNotEmpty()) all.append('\u001f')
+            all.append(field[0].toFloat() + from.toFloat()).append('\u001e')
+                .append(field[1].toFloat() + from.toFloat()).append('\u001e')
+                .append(field[2]).append('\u001e').append(field[3])
+        }
+        return answer.substringBefore('\u001f')
+    }
+
     /** The quietest tenth of a second in the last fifteen: a good place to cut. */
-    private fun quiet(pcm: ShortArray, n: Int, rate: Int): Int {
+    internal fun quiet(pcm: ShortArray, n: Int, rate: Int): Int {
         val step = rate / 10
         var best = n
         var least = Long.MAX_VALUE

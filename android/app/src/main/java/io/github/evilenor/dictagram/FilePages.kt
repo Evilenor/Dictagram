@@ -9,28 +9,25 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.text.format.DateFormat
-import android.text.format.DateUtils
 import android.view.View
 import android.widget.LinearLayout
 import java.io.File
-import java.util.Date
 
-private fun SettingsActivity.confirm(question: String, yes: String, act: () -> Unit) {
+internal fun SettingsActivity.confirm(question: String, yes: String, act: () -> Unit) {
     AlertDialog.Builder(this).setMessage(question)
         .setPositiveButton(yes) { _, _ -> act() }
         .setNegativeButton("Cancel", null)
         .show()
 }
 
-private fun SettingsActivity.copy(text: String) {
+internal fun SettingsActivity.copy(text: String) {
     (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
         .setPrimaryClip(ClipData.newPlainText("Dictagram", text))
     toast("Copied")
 }
 
 /** Android's own file window, to read or to save. */
-private fun SettingsActivity.ask(intent: Intent, request: Int) {
+internal fun SettingsActivity.ask(intent: Intent, request: Int) {
     try {
         startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE), request)
     } catch (e: ActivityNotFoundException) {
@@ -321,78 +318,4 @@ private fun SettingsActivity.storage(page: LinearLayout) {
         }
     }))
     ui.note(page, "Models are checked after downloading and kept where only Dictagram can read them.")
-}
-
-// ---- History ----
-
-internal fun SettingsActivity.historyPage(page: LinearLayout) {
-    ui.option(page, "clock", "Keep history", "Text only, on this phone. Audio is never saved.", "history", true)
-    val entries = History.all(this)
-    if (entries.isEmpty()) {
-        ui.note(page, "Nothing dictated yet")
-        return
-    }
-    val list = ui.column()
-    var query = ""
-    var limit = 40
-    fun fill() {
-        list.removeAllViews()
-        val found = History.all(this).filter { it.text.contains(query, ignoreCase = true) }
-        var day = ""
-        for (entry in found.take(limit)) {
-            val at = Date(entry.time)
-            // the dictations stand under their day, as on Windows
-            val of = if (DateUtils.isToday(entry.time)) "Today"
-            else if (DateUtils.isToday(entry.time + DateUtils.DAY_IN_MILLIS)) "Yesterday"
-            else DateFormat.getMediumDateFormat(this).format(at)
-            if (of != day) {
-                day = of
-                ui.title(list, day)
-            }
-            val time = DateFormat.getTimeFormat(this).format(at)
-            val language = if (entry.language.isEmpty()) "" else "  \u00b7  ${Models.name(entry.language)}"
-            val card = ui.card(list, null, "$time$language", if (entry.star) "Starred" else "")
-            card.title.textSize = 12.5f
-            card.title.setTextColor(Palette.GREY)
-            val words = ui.label(entry.text, 15f).apply {
-                maxLines = 8
-                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-            }
-            ui.add(card.body, words, 4)
-            ui.actions(card.body, listOf(
-                "Copy" to { copy(entry.text) },
-                (if (entry.star) "Unstar" else "Star") to {
-                    History.star(this, entry)
-                    fill()
-                },
-                "Delete" to {
-                    History.delete(this, entry)
-                    fill()
-                },
-            ))
-        }
-        if (found.isEmpty()) ui.note(list, "Nothing matches")
-        if (found.size > limit) ui.actions(list, listOf("Show more" to {
-            limit += 40
-            fill()
-        }))
-    }
-    ui.search(page, "Type to search your dictations") {
-        query = it
-        fill()
-    }
-    ui.add(page, list)
-    fill()
-    ui.actions(page, listOf(
-        "Save as text" to {
-            ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
-                .putExtra(Intent.EXTRA_TITLE, "dictagram-history.txt"), SettingsActivity.SAVE_HISTORY)
-        },
-        "Clear all but starred" to {
-            confirm("Delete every dictation that is not starred?", "Delete") {
-                History.clear(this, true)
-                redraw()
-            }
-        },
-    ))
 }

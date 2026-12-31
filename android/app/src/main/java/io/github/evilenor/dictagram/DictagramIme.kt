@@ -184,7 +184,7 @@ class DictagramIme : InputMethodService() {
         super.onStartInputView(info, restarting)
         visible = true
         if (!restarting) {
-            voice.cancel()
+            voice.cancel(keep = true)
             showKeys()
             keys?.reload()
         }
@@ -215,7 +215,7 @@ class DictagramIme : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         visible = false
-        voice.cancel()
+        voice.cancel(keep = true)
         showKeys()
         swiped?.let(::accept)
         swiped = null
@@ -676,7 +676,7 @@ class DictagramIme : InputMethodService() {
         panel?.visibility = View.VISIBLE
         panel?.keepScreenOn = true
         lastPreview = 0L
-        voice.start()
+        voice.start(keep = !incognito)
     }
 
     private fun targetName() = Translation.target(this).let { if (it.isEmpty()) "" else Models.name(it) }
@@ -709,16 +709,23 @@ class DictagramIme : InputMethodService() {
     }
 
     /** The speaking is over: type it, translated if that was asked for. */
-    private fun dictated(text: String, language: String) {
+    private fun dictated(text: String, language: String, audio: String) {
         val to = Translation.target(this)
         val from = language.ifEmpty { Languages.guess(text) }
+        // a password or incognito field leaves no trace, of words or of sound
+        val secret = incognito
+        fun remember(value: String) {
+            if (secret) History.discard(this, audio) else History.add(this, value, from, audio)
+        }
         fun type(value: String) {
             currentInputConnection?.commitText("$value ", 1)
-            // never from a password or incognito field
-            if (!incognito) History.add(this, value, from)
+            remember(value)
             showKeys()
         }
-        if (text.isBlank()) return showKeys()
+        if (text.isBlank()) {
+            History.discard(this, audio)
+            return showKeys()
+        }
         if (to.isEmpty() || to == from) return type(text)
         if (!Translation.ready(this, from, to)) {
             tell("Typed as spoken: ${Models.name(from)} translation is not downloaded", true, "Download", "languages", 1)
@@ -727,7 +734,8 @@ class DictagramIme : InputMethodService() {
         panel?.translated = "Translating\u2026"
         val at = turn
         translator.translate(from, to, text) { out ->
-            if (at != turn) return@translate
+            // the field is gone: the words wait in History
+            if (at != turn) return@translate remember(text)
             if (out.isNullOrBlank()) tell("Could not translate, typed as spoken", true)
             type(when {
                 out.isNullOrBlank() -> text
@@ -769,7 +777,7 @@ class DictagramIme : InputMethodService() {
     /** The panel's buttons, in the order of overlay::Hit. */
     private fun button(which: Int) {
         when (which) {
-            0 -> { voice.cancel(); showKeys(); settings() }
+            0 -> { voice.cancel(keep = true); showKeys(); settings() }
             1 -> Models.nextLanguage(this).let { voice.language(it); tell(Models.name(it)) }
             2 -> if (voice.message.isEmpty()) voice.finish() else { voice.cancel(); showKeys() }
             3 -> (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)

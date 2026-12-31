@@ -31,6 +31,7 @@ class SettingsActivity : Activity() {
         const val PICK_FILE = 1
         const val SAVE_FILE = 2
         const val SAVE_HISTORY = 3
+        const val SAVE_AUDIO = 4
         private val SECTIONS = listOf(
             Section("dictation", "Dictation", "Dictate", "mic"),
             Section("keyboard", "Keyboard", "Keyboard", "keyboard"),
@@ -49,6 +50,8 @@ class SettingsActivity : Activity() {
     var trying = false
     /** the first-run setup, see Wizard.kt */
     var wizard = false
+    /** the History card that is open (its key), "" when all are folded */
+    var historyOpen = ""
     private var section = "dictation"
     private val tabs = HashMap<String, Int>()
     private lateinit var root: LinearLayout
@@ -121,6 +124,7 @@ class SettingsActivity : Activity() {
             go("transcribe")
         }
         if (requestCode == SAVE_FILE) Transcriber.write(this, uri)
+        if (requestCode == SAVE_AUDIO) saveAudio(uri)
         if (requestCode == SAVE_HISTORY) {
             val text = History.all(this).joinToString("\n\n") { it.text }
             try {
@@ -129,6 +133,28 @@ class SettingsActivity : Activity() {
                 toast("Not saved: ${e.message}")
             }
         }
+    }
+
+    /** Copies the recording chosen on a History card to where the person wants it. */
+    private fun saveAudio(uri: Uri) {
+        // empty when the process was restarted while the file window was open
+        val name = History.saving
+        val from = java.io.File(History.recordings(this), name)
+        val app = applicationContext
+        Thread {
+            val why = try {
+                if (name.isEmpty() || !from.isFile) "the recording is gone"
+                else app.contentResolver.openOutputStream(uri)?.use { out ->
+                    from.inputStream().use { it.copyTo(out) }
+                    ""
+                } ?: "the file could not be opened"
+            } catch (e: java.io.IOException) {
+                e.message ?: "writing failed"
+            } catch (e: SecurityException) {
+                e.message ?: "writing was refused"
+            }
+            runOnUiThread { toast(if (why.isEmpty()) "Saved" else "Not saved: $why") }
+        }.start()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
@@ -160,7 +186,13 @@ class SettingsActivity : Activity() {
         tick.run()
     }
 
+    override fun onDestroy() {
+        Player.stop()
+        super.onDestroy()
+    }
+
     override fun onPause() {
+        Player.pause()
         Updater.watching = false
         handler.removeCallbacks(tick)
         super.onPause()
@@ -251,6 +283,8 @@ class SettingsActivity : Activity() {
     fun show(id: String) {
         val moved = id != section
         section = id
+        // a recording plays only while its page is open
+        if (id != "history") Player.stop()
         live.clear()
         content.removeAllViews()
         heading.text = if (wizard) "Setup" else SECTIONS.firstOrNull { it.id == id }?.name ?: "Dictation"

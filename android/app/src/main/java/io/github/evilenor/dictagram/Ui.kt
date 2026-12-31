@@ -122,6 +122,19 @@ class Ui(val context: Context) {
         setOnClickListener { click() }
     }
 
+    /** A chip with a small drawing before its words. */
+    fun iconChip(icon: String, value: String, click: () -> Unit) = line().apply {
+        gravity = Gravity.CENTER
+        minimumHeight = dp(40)
+        setPadding(dp(13), 0, dp(15), 0)
+        background = ripple(shape(Palette.CHIP, 20), 20)
+        isClickable = true
+        isFocusable = true
+        addView(IconView(context, icon, Palette.TEXT, 16), LinearLayout.LayoutParams(dp(16), dp(16)))
+        addView(label(value, 13.5f, Palette.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(7) })
+        setOnClickListener { click() }
+    }
+
     fun paint(chip: View, on: Boolean) {
         chip.background = ripple(if (on) blue(20) else shape(Palette.CHIP, 20), 20)
         chip.isSelected = on
@@ -191,7 +204,7 @@ class Ui(val context: Context) {
     }
 
     /** The segmented control under the header. */
-    fun tabs(into: LinearLayout, names: List<String>, at: Int, pick: (Int) -> Unit) {
+    fun tabs(into: LinearLayout, names: List<String>, at: Int, top: Int = 14, pick: (Int) -> Unit) {
         val bar = line().apply {
             background = shape(Palette.CARD, 24, Palette.EDGE)
             setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -205,7 +218,7 @@ class Ui(val context: Context) {
             }
             bar.addView(tab, LinearLayout.LayoutParams(0, dp(40), 1f))
         }
-        add(into, bar, 14)
+        add(into, bar, top)
     }
 
     fun field(hint: String) = EditText(context).apply {
@@ -296,10 +309,18 @@ class Toggle(context: Context, start: Boolean) : View(context) {
     }
 }
 
-class IconView(context: Context, private val icon: String, private val color: Int, private val size: Int) : View(context) {
+class IconView(context: Context, icon: String, private val color: Int, private val size: Int,
+               private val filled: Boolean = false) : View(context) {
     private val icons = Icons()
+    var icon = icon
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
     override fun onDraw(canvas: Canvas) =
-        icons.draw(canvas, icon, width / 2f, height / 2f, size * resources.displayMetrics.density, color)
+        icons.draw(canvas, icon, width / 2f, height / 2f, size * resources.displayMetrics.density, color, filled)
 }
 
 /** A download's or a job's progress. */

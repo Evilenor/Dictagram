@@ -258,6 +258,41 @@ adb exec-out screencap -p > shots/korean-typed.png
 has 'text="한"' || { echo "the Korean letters did not join"; exit 1; }
 next; shot thai
 adb logcat -d > shots/logcat-scripts.txt
+# History with its recording, end to end: a dictation and its sound go where the app keeps them; its card is opened,
+# the sound played, and written out again (the speech models are there from the file test). Last, because stopping the
+# app to make it read the new list also takes the keyboard away
+adb shell am force-stop $P
+rec=20260101-000000-000.wav
+printf '{"t":%s000,"l":"fa","x":"oldwords","s":false,"a":"%s"}\n' "$(adb shell date +%s | tr -d '\r')" $rec > history.jsonl
+adb push history.jsonl /data/local/tmp/ > /dev/null
+adb push clips/tape.wav /data/local/tmp/$rec > /dev/null
+files=/data/data/$P/files
+adb shell "mkdir -p $files/recordings && cp /data/local/tmp/history.jsonl $files/ && cp /data/local/tmp/$rec $files/recordings/ && chown -R $owner $files && restorecon -R $files"
+adb logcat -c
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page history
+sleep 6; adb exec-out screencap -p > shots/history.png
+tap "oldwords" || { echo "the saved dictation is not listed"; adb exec-out screencap -p > shots/ui-fail.png; exit 1; }
+sleep 2
+adb shell input swipe 360 1200 360 700 400; sleep 2
+adb exec-out screencap -p > shots/history-open.png
+tap "Play recording" || { echo "the card shows no recording"; exit 1; }
+sleep 1; adb exec-out screencap -p > shots/history-playing.png
+adb logcat -d | grep 'playing [0-9]* ms' || { echo "the recording did not play"; exit 1; }
+# the screen cannot be read while the play line moves: ask until it has ended
+asked=0
+for _ in $(seq 30); do
+  if tap "Write again"; then asked=1; break; fi
+  sleep 3
+done
+[[ $asked == 1 ]] || { echo "the card does not offer to write it again"; exit 1; }
+for _ in $(seq 40); do
+  if adb logcat -d | grep 'written again' > /dev/null; then break; fi
+  sleep 3
+done
+adb logcat -d | grep 'written again: [0-9]* words' || { echo "the recording was not written out again"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
+sleep 3; adb exec-out screencap -p > shots/history-written.png
+if look "oldwords"; then echo "the card kept its old words"; exit 1; fi
+adb logcat -d > shots/logcat-history.txt
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
-if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt shots/logcat-scripts.txt; then exit 1; fi
+if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt shots/logcat-scripts.txt shots/logcat-history.txt; then exit 1; fi
 adb shell "pidof $P || ps | grep $P"
