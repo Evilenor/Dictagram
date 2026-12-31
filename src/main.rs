@@ -5,7 +5,6 @@ mod audio;
 mod canvas;
 mod changelog;
 mod appicon;
-mod download;
 mod edit;
 mod downloads;
 mod field;
@@ -27,6 +26,8 @@ mod unpack;
 mod update;
 mod words;
 mod worker;
+
+use dictagram::download;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

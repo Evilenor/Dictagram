@@ -31,7 +31,7 @@ impl Style {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Cue {
     pub start: f32,
     pub end: f32,
@@ -45,12 +45,12 @@ impl Cue {
 }
 
 /// Written without spaces between words: Thai, Lao, Burmese, Khmer, kana and Chinese characters.
-fn spaceless(c: char) -> bool {
+pub(crate) fn spaceless(c: char) -> bool {
     matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
 /// Columns on screen: two for East Asian letters, none for the marks that sit on a letter.
-fn width(text: &str) -> usize {
+pub(crate) fn width(text: &str) -> usize {
     text.chars()
         .map(|c| match c {
             '\u{0300}'..='\u{036F}' | '\u{0591}'..='\u{05C7}' | '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}' | '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}' | '\u{0EB1}' | '\u{0EB4}'..='\u{0EBC}' | '\u{0EC8}'..='\u{0ECE}' | '\u{17B7}'..='\u{17BD}' | '\u{17C9}'..='\u{17D3}' | '\u{200B}'..='\u{200F}' => 0,
@@ -265,7 +265,7 @@ fn split<'a>(units: &'a [Unit], style: Style, out: &mut Vec<&'a [Unit]>) {
     out.extend(cuts.into_iter().rev().map(|r| &units[r]));
 }
 
-fn ends(word: &str) -> bool {
+pub(crate) fn ends(word: &str) -> bool {
     let word = word.trim_end_matches(['"', '\'', '”', '’', '»', ')', ']', '」', '』', '）']);
     let greek = word.chars().any(|c| matches!(c, '\u{0370}'..='\u{03FF}'));
     word.ends_with(['.', '?', '!', '…', '؟', '۔', '。', '？', '！', '।', '॥', '։', '።', '፧', '။', '។']) || greek && word.ends_with([';', '\u{037E}'])

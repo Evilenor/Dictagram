@@ -11,7 +11,10 @@ use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA1_ALG_HANDLE, BCryptHash};
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
-use crate::sys::wide;
+/// UTF-16 with the closing zero Windows wants.
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
 
 /// The same files in two official places: the engine author's repository (pinned commit) and
 /// Telegram's page on Hugging Face.

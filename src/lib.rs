@@ -1,9 +1,13 @@
 pub mod agents;
 pub mod asr;
 pub mod draft;
+#[cfg(windows)]
+pub mod download;
 pub mod json;
 pub mod lexicon;
 pub mod subs;
+pub mod translate;
+mod translate_packs;
 pub mod wav;
 
 use std::path::{Path, PathBuf};

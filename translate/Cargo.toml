@@ -1,0 +1,19 @@
+# Modified for Dictagram, see CHANGES.md.
+[package]
+name = "tinytranslate"
+version = "0.2.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "On-device neural machine translation (dkaraush/tinytranslate), vendored"
+repository = "https://github.com/dkaraush/tinytranslate"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = ["std"]
+std = []
+c-api = []
+
+[dependencies]

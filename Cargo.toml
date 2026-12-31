@@ -30,6 +30,7 @@ miniz_oxide = "0.8"
 symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "mkv", "flac", "ogg", "vorbis", "wav", "pcm"] }
 tiny-skia = "0.12"
 tinyasr = { path = "engine" }
+tinytranslate = { path = "translate" }
 unicode-script = "0.5"
 
 [dependencies.windows-sys]
@@ -75,4 +76,4 @@ panic = "unwind"
 strip = true
 
 [workspace]
-exclude = ["engine", "setup"]
+exclude = ["engine", "setup", "translate"]

@@ -126,6 +126,7 @@ dependencies = [
  "symphonia",
  "tiny-skia",
  "tinyasr",
+ "tinytranslate",
  "unicode-script",
  "windows-sys 0.101.0",
 ]
@@ -786,6 +787,10 @@ dependencies = [
 [[package]]
 name = "tinyasr"
 version = "0.1.0"
+
+[[package]]
+name = "tinytranslate"
+version = "0.2.0"
 
 [[package]]
 name = "tinyvec"

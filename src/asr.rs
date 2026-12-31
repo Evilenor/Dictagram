@@ -21,19 +21,19 @@ const LOST: f32 = 2.5;
 const HOLE: f32 = 0.7;
 
 const NAMES: &str = "af:Afrikaans am:Amharic ar:Arabic as:Assamese az:Azerbaijani ba:Bashkir be:Belarusian bg:Bulgarian bn:Bengali \
-bs:Bosnian cs:Czech da:Danish de:German el:Greek en:English es:Spanish et:Estonian fa:Persian fi:Finnish fr:French \
-gu:Gujarati he:Hebrew hi:Hindi hr:Croatian hu:Hungarian hy:Armenian id:Indonesian is:Icelandic it:Italian ja:Japanese \
+bs:Bosnian ca:Catalan cs:Czech cy:Welsh da:Danish de:German el:Greek en:English es:Spanish et:Estonian fa:Persian fi:Finnish fr:French gl:Galician \
+gu:Gujarati he:Hebrew hi:Hindi hr:Croatian hu:Hungarian hy:Armenian id:Indonesian is:Icelandic it:Italian ja:Japanese jv:Javanese \
 ka:Georgian kk:Kazakh km:Khmer kn:Kannada ko:Korean ku:Kurdish ky:Kyrgyz lo:Lao lt:Lithuanian lv:Latvian mk:Macedonian \
-ml:Malayalam mn:Mongolian mr:Marathi ms:Malay my:Burmese nl:Dutch no:Norwegian or:Odia pa:Punjabi pl:Polish pt:Portuguese \
-ro:Romanian ru:Russian si:Sinhala sk:Slovak sl:Slovenian sq:Albanian sr:Serbian sv:Swedish ta:Tamil te:Telugu tg:Tajik \
-th:Thai tk:Turkmen tr:Turkish tt:Tatar uk:Ukrainian ur:Urdu uz:Uzbek vi:Vietnamese yue:Cantonese zh:Chinese";
+ml:Malayalam mn:Mongolian mr:Marathi ms:Malay mt:Maltese my:Burmese ne:Nepali nl:Dutch no:Norwegian or:Odia pa:Punjabi pl:Polish ps:Pashto pt:Portuguese \
+ro:Romanian ru:Russian si:Sinhala sk:Slovak sl:Slovenian so:Somali sq:Albanian sr:Serbian sv:Swedish ta:Tamil te:Telugu tg:Tajik \
+th:Thai tk:Turkmen tl:Filipino tr:Turkish tt:Tatar uk:Ukrainian ur:Urdu uz:Uzbek vi:Vietnamese yue:Cantonese zh:Chinese";
 
 pub fn language_name(code: &str) -> &str {
     NAMES.split_whitespace().find_map(|p| p.split_once(':').filter(|(c, _)| *c == code).map(|x| x.1)).unwrap_or(code)
 }
 
 /// Each language in its own words, for people who look for it that way.
-const NATIVE: &str = "af:Afrikaans|am:አማርኛ|ar:العربية|as:অসমীয়া|az:Azərbaycanca|ba:Башҡортса|be:Беларуская|bg:Български|bn:বাংলা|bs:Bosanski|cs:Čeština|da:Dansk|de:Deutsch|el:Ελληνικά|en:English|es:Español|et:Eesti|fa:فارسی|fi:Suomi|fr:Français|gu:ગુજરાતી|he:עברית|hi:हिन्दी|hr:Hrvatski|hu:Magyar|hy:Հայերեն|id:Bahasa Indonesia|is:Íslenska|it:Italiano|ja:日本語|ka:ქართული|kk:Қазақша|km:ខ្មែរ|kn:ಕನ್ನಡ|ko:한국어|ku:Kurdî|ky:Кыргызча|lo:ລາວ|lt:Lietuvių|lv:Latviešu|mk:Македонски|ml:മലയാളം|mn:Монгол|mr:मराठी|ms:Bahasa Melayu|my:မြန်မာ|nl:Nederlands|no:Norsk|or:ଓଡ଼ିଆ|pa:ਪੰਜਾਬੀ|pl:Polski|pt:Português|ro:Română|ru:Русский|si:සිංහල|sk:Slovenčina|sl:Slovenščina|sq:Shqip|sr:Српски|sv:Svenska|ta:தமிழ்|te:తెలుగు|tg:Тоҷикӣ|th:ไทย|tk:Türkmençe|tr:Türkçe|tt:Татарча|uk:Українська|ur:اردو|uz:Oʻzbekcha|vi:Tiếng Việt|yue:粵語|zh:中文";
+const NATIVE: &str = "af:Afrikaans|am:አማርኛ|ar:العربية|as:অসমীয়া|az:Azərbaycanca|ba:Башҡортса|be:Беларуская|bg:Български|bn:বাংলা|bs:Bosanski|ca:Català|cs:Čeština|cy:Cymraeg|da:Dansk|de:Deutsch|el:Ελληνικά|en:English|es:Español|et:Eesti|fa:فارسی|fi:Suomi|fr:Français|gl:Galego|gu:ગુજરાતી|he:עברית|hi:हिन्दी|hr:Hrvatski|hu:Magyar|hy:Հայերեն|id:Bahasa Indonesia|is:Íslenska|it:Italiano|ja:日本語|jv:Basa Jawa|ka:ქართული|kk:Қазақша|km:ខ្មែរ|kn:ಕನ್ನಡ|ko:한국어|ku:Kurdî|ky:Кыргызча|lo:ລາວ|lt:Lietuvių|lv:Latviešu|mk:Македонски|ml:മലയാളം|mn:Монгол|mr:मराठी|ms:Bahasa Melayu|mt:Malti|my:မြန်မာ|ne:नेपाली|nl:Nederlands|no:Norsk|or:ଓଡ଼ିଆ|pa:ਪੰਜਾਬੀ|pl:Polski|ps:پښتو|pt:Português|ro:Română|ru:Русский|si:සිංහල|sk:Slovenčina|sl:Slovenščina|so:Soomaali|sq:Shqip|sr:Српски|sv:Svenska|ta:தமிழ்|te:తెలుగు|tg:Тоҷикӣ|th:ไทย|tk:Türkmençe|tl:Filipino|tr:Türkçe|tt:Татарча|uk:Українська|ur:اردو|uz:Oʻzbekcha|vi:Tiếng Việt|yue:粵語|zh:中文";
 
 pub fn native_name(code: &str) -> &str {
     NATIVE.split('|').find_map(|p| p.split_once(':').filter(|(c, _)| *c == code).map(|x| x.1)).unwrap_or(code)
