@@ -120,6 +120,14 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private var offered = emptyList<String>()
     /** the person asked for the toolbar while words were offered */
     private var tools = false
+    /** text just copied: it takes the toolbar's place while no word is offered */
+    var copied = ""
+        set(value) {
+            if (value == field) return
+            field = value
+            tools = false
+            rebar()
+        }
     /** the language being typed changed */
     var switched: () -> Unit = {}
     val typing: Board get() = board
@@ -179,6 +187,10 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     /** the words for what is being typed, or the toolbar */
     private fun bar(): List<Key> {
+        if (offered.isEmpty() && !tools && copied.isNotEmpty()) {
+            val line = copied.trim().take(60).replace('\n', ' ')
+            return listOf(Key("right", Act.TOOLS, 0.8f), Key(line, Act.CLIP, 6.9f), Key("logo", Act.MIC))
+        }
         if (offered.isEmpty() || tools) return listOf(Key("emoji", Act.EMOJI), Key("clipboard", Act.PASTE),
             Key("translate", Act.TRANSLATE), Key("logo", Act.MIC), Key("globe", Act.LANGUAGE), Key("gear", Act.SETTINGS))
         fun word(i: Int) = offered.getOrNull(i).let { if (it == null) Key("", Act.NONE, 2.3f) else Key(it, Act.SUGGEST, 2.3f) }
@@ -347,7 +359,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             return icons.draw(c, key.label, x, y, (22 - 3 * heat) * dp, Motion.mix(theme.text, theme.accent, heat))
         }
         if (cell.zone == Zone.BAR) {
-            if (key.act == Act.SUGGEST || key.act == Act.NONE) return word(c, cell, heat)
+            if (key.act == Act.SUGGEST || key.act == Act.CLIP || key.act == Act.NONE) return word(c, cell, heat)
             if (heat > 0f) {
                 paint.color = fade(theme.pressed, heat)
                 c.drawCircle(x, y, (15 + 5 * heat) * dp, paint)
@@ -416,7 +428,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         val key = cell.key
         paint.color = fade(theme.faint, 0.35f)
         c.drawRect(cell.box.left, cell.box.top + 11 * dp, cell.box.left + dp, cell.box.bottom - 11 * dp, paint)
-        if (key.act != Act.SUGGEST) return
+        if (key.act != Act.SUGGEST && key.act != Act.CLIP) return
+        val clip = key.act == Act.CLIP
         if (heat > 0f) {
             paint.color = fade(theme.pressed, heat)
             box.set(cell.box)
@@ -425,14 +438,20 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         }
         var text = key.label
         paint.textSize = 17 * dp
-        val room = cell.box.width() - 10 * dp
+        // a copied text has the clipboard's mark before it
+        val mark = if (clip) 30 * dp else 0f
+        val room = cell.box.width() - 10 * dp - mark
         if (paint.measureText(text) > room) {
             var n = text.length
             while (n > 1 && paint.measureText(text, 0, n) + paint.measureText("\u2026") > room) n--
             text = text.substring(0, n) + "\u2026"
         }
-        val first = offered.firstOrNull() == key.label
-        middle(c, text, cell.box.centerX(), cell.box.centerY(), 17f,
+        val first = clip || offered.firstOrNull() == key.label
+        if (clip) {
+            val start = cell.box.centerX() - (paint.measureText(text) + mark) / 2
+            icons.draw(c, "clipboard", start + 10 * dp, cell.box.centerY(), 19 * dp, theme.accent)
+        }
+        middle(c, text, cell.box.centerX() + mark / 2, cell.box.centerY(), 17f,
             if (first) theme.text else Motion.mix(theme.faint, theme.text, 0.5f))
     }
 

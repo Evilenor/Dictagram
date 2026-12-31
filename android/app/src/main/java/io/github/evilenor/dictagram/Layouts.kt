@@ -6,7 +6,9 @@ enum class Act {
     TEXT, SHIFT, DELETE, ENTER, SPACE, SYMBOLS, PAGE, EMOJI, LANGUAGE, MIC, SETTINGS, PASTE, TRANSLATE,
     LEFT, UP, DOWN, RIGHT, SELECT_WORDS, DELETE_SELECTED,
     /** an offered word, the way back to the toolbar, and an empty place among the words */
-    SUGGEST, TOOLS, NONE
+    SUGGEST, TOOLS, NONE,
+    /** the text just copied, offered above the keys */
+    CLIP
 }
 
 /** One key. [weight] is its width in tenths of the screen, [hint] is drawn above it, [more] shows on a long press. */

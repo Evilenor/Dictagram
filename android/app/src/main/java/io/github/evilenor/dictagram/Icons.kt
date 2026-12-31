@@ -65,6 +65,12 @@ class Icons {
                 line(8.5f, 11f, 15.5f, 11f)
                 line(8.5f, 15f, 15.5f, 15f)
             }
+            // a pushpin: head, waist, plate and needle
+            "pin" -> {
+                line(8f, 3f, 16f, 3f, 14.5f, 5f, 14.5f, 10f, 17.5f, 14f, 6.5f, 14f, 9.5f, 10f, 9.5f, 5f)
+                path.close()
+                line(12f, 14f, 12f, 21f)
+            }
             "translate" -> {
                 line(3f, 5f, 13f, 5f)
                 line(8f, 3f, 8f, 5f)

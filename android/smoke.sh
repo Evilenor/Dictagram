@@ -133,6 +133,27 @@ adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -15
 [[ $finished == 1 ]] || { echo "the file was not transcribed"; exit 1; }
 words=$(adb logcat -d | grep -o 'transcribed [0-9]* words' | tail -1 | grep -o '[0-9]\+')
 [[ ${words:-0} -ge 5 ]] || { echo "too few words came out of the clip: ${words:-none}"; exit 1; }
+# clipboard history, end to end: the text just transcribed is copied, offered above the keys, then found in the history
+tap "[Cc]opy text" || { echo "the Files page did not offer to copy the text"; exit 1; }
+sleep 8   # Android 13 and later show a preview of the copy over the keys for a moment
+field='text="[^"]\{40,\}"[^>]*class="android.widget.EditText"'
+bar=$((top + 21 * 175 / 100))
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+adb exec-out screencap -p > shots/clip-offered.png
+adb shell input tap 360 $bar
+sleep 2; adb exec-out screencap -p > shots/clip-offered-pasted.png
+has "$field" || { echo "the offered copy did not reach the field"; exit 1; }
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+# the second key of the toolbar's six, then the first copy under the panel's 42 dp head, then its pin
+adb shell input tap 180 $bar
+shot clips
+adb shell input tap 672 $((top + 78 * 175 / 100)); shot clips-pinned
+adb shell input tap 250 $((top + 78 * 175 / 100))
+sleep 2; adb exec-out screencap -p > shots/clips-pasted.png
+has "$field" || { echo "the copy from the history did not reach the field"; exit 1; }
+adb logcat -d > shots/logcat-clips.txt
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
-if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt; then exit 1; fi
+if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt; then exit 1; fi
 adb shell "pidof $P || ps | grep $P"

@@ -40,6 +40,13 @@ class DictagramIme : InputMethodService() {
     private var keys: KeyboardView? = null
     private var panel: PanelView? = null
     private var emoji: EmojiView? = null
+    private var clips: ClipView? = null
+    /** only the phone's current keyboard hears of copies made in other apps */
+    private val copies = ClipboardManager.OnPrimaryClipChangedListener {
+        // a copy made in a password or private field is not kept, and not offered
+        if (incognito) Clips.used() else Clips.copied(this)
+        later()
+    }
     private var lastSpace = 0L
     /** where a slide from delete started, and the text before it */
     private var wordsEnd = -1
@@ -76,7 +83,10 @@ class DictagramIme : InputMethodService() {
         Updater.schedule(this)
         voice = Voice(this, ::preview, ::dictated)
         translator = Translator(this)
+        clipboard().addPrimaryClipChangedListener(copies)
     }
+
+    private fun clipboard() = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     override fun onCreateInputView(): View {
         val keyboard = KeyboardView(this, ::key)
@@ -84,10 +94,12 @@ class DictagramIme : InputMethodService() {
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
         val faces = EmojiView(this, ::key, ::showKeys) { !incognito }.apply { visibility = View.GONE }
         val translation = TranslateBar(this, ::nextTarget).apply { visibility = View.GONE }
+        val copied = ClipView(this, ::insert, ::showKeys).apply { visibility = View.GONE }
         keys = keyboard
         panel = dictation
         emoji = faces
         bar = translation
+        clips = copied
         return LinearLayout(this).apply {
             root = this
             orientation = LinearLayout.VERTICAL
@@ -96,6 +108,7 @@ class DictagramIme : InputMethodService() {
             addView(translation, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(keyboard, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(faces, LayoutParams.MATCH_PARENT, 0)
+            addView(copied, LayoutParams.MATCH_PARENT, 0)
             // Android 15 draws the keyboard behind the navigation bar
             @Suppress("DEPRECATION")
             setOnApplyWindowInsetsListener { view, insets ->
@@ -107,6 +120,15 @@ class DictagramIme : InputMethodService() {
 
     override fun onEvaluateFullscreenMode() = false
 
+    override fun onStartInput(info: EditorInfo, restarting: Boolean) {
+        super.onStartInput(info, restarting)
+        // also for places with no keyboard: a copy made there must not stay under the last field's rule
+        incognito = hidden(info)
+    }
+
+    private fun hidden(info: EditorInfo) =
+        passwordField() || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         visible = true
@@ -117,7 +139,9 @@ class DictagramIme : InputMethodService() {
         }
         wordsEnd = -1
         keys?.secret = passwordField()
-        incognito = passwordField() || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        incognito = hidden(info)
+        // expired copies leave the disk
+        if (!restarting) Clips.all(this)
         val kind = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         offers = kind == InputType.TYPE_CLASS_TEXT && !passwordField() &&
@@ -159,7 +183,9 @@ class DictagramIme : InputMethodService() {
     /** Fills the row above the keys from the text around the cursor. */
     private fun offer() {
         val keyboard = keys ?: return
-        if (visible && keyboard.visibility == View.VISIBLE) keyboard.suggest(words(keyboard.typing))
+        if (!visible || keyboard.visibility != View.VISIBLE) return
+        keyboard.copied = if (incognito) "" else Clips.offered()
+        keyboard.suggest(words(keyboard.typing))
     }
 
     private fun words(board: Board): List<String> {
@@ -258,6 +284,7 @@ class DictagramIme : InputMethodService() {
     }
 
     override fun onDestroy() {
+        clipboard().removePrimaryClipChangedListener(copies)
         Models.prefs(this).unregisterOnSharedPreferenceChangeListener(changed)
         voice.release()
         translator.release()
@@ -295,6 +322,7 @@ class DictagramIme : InputMethodService() {
         panel?.visibility = View.GONE
         bar?.visibility = View.GONE
         emoji?.visibility = View.GONE
+        clips?.visibility = View.GONE
         keys?.visibility = View.VISIBLE
         panel?.keepScreenOn = false
         if (away) rise(keys, 16)
@@ -307,6 +335,11 @@ class DictagramIme : InputMethodService() {
         fixed = null
         val spaced = autoSpace
         autoSpace = false
+        // the offered copy gives way to typing
+        if (act == Act.TEXT || act == Act.SPACE || act == Act.ENTER || act == Act.DELETE) {
+            Clips.used()
+            keys?.copied = ""
+        }
         when (act) {
             Act.TEXT -> type(text, spaced)
             Act.SPACE -> if (spaced && input?.getTextBeforeCursor(1, 0)?.toString() == " ") {
@@ -328,7 +361,14 @@ class DictagramIme : InputMethodService() {
                 wordsEnd = -1
             }
             Act.EMOJI -> openEmoji()
-            Act.PASTE -> paste()
+            // in a password field the key pastes at once, with nothing on show
+            Act.PASTE -> if (passwordField() || !Clips.on(this)) paste() else openClips()
+            Act.CLIP -> {
+                val copy = Clips.offered()
+                Clips.used()
+                keys?.copied = ""
+                if (copy.isNotEmpty()) input?.commitText(copy, 1)
+            }
             Act.MIC -> dictate()
             Act.SETTINGS -> settings()
             Act.TRANSLATE -> translateTyped()
@@ -373,6 +413,22 @@ class DictagramIme : InputMethodService() {
         keyboard.visibility = View.GONE
         faces.visibility = View.VISIBLE
         rise(faces, 28)
+    }
+
+    private fun openClips() {
+        val keyboard = keys ?: return
+        val history = clips ?: return
+        history.layoutParams = history.layoutParams.apply { height = keyboard.height }
+        history.open()
+        keyboard.visibility = View.GONE
+        history.visibility = View.VISIBLE
+        rise(history, 28)
+    }
+
+    private fun insert(text: String) {
+        currentInputConnection?.commitText(text, 1)
+        Clips.used()
+        showKeys()
     }
 
     private fun paste() {

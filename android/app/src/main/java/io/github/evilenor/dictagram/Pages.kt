@@ -206,6 +206,16 @@ private fun SettingsActivity.wordsTab(page: LinearLayout) {
     ui.option(page, "text", "Suggest words", "Above the keys while you type", "suggestions", true)
     ui.option(page, "text", "Fix typos on space", "Delete right after brings your own word back", "autocorrect", false)
     ui.option(page, "words", "Learn my words", "Never from password or private fields", "learn", true)
+    ui.title(page, "Clipboard")
+    ui.option(page, "clipboard", "Clipboard history", "Text you copy, kept on this phone to paste again", "clipboard", true) {
+        if (!Clips.on(this)) Clips.clear(this, true)
+    }
+    ui.pick(page, "clock", "Keep unpinned copies", "Pinned ones stay until you remove them", "clipKeep", "1",
+        listOf("1" to "1 hour", "24" to "1 day", "0" to "Until deleted"))
+    ui.actions(ui.card(page, "trash", "Clear the clipboard history", "Pinned copies too").body, listOf("Clear it" to {
+        Clips.clear(this, true)
+        toast("Clipboard history cleared")
+    }))
     ui.title(page, "Word lists")
     for (board in Layouts.chosen(prefs().getString("boards", "en,fa") ?: "en,fa")) wordList(page, board)
     val own = ui.card(page, "shield", "Learned words", "What you typed stays in this app")
@@ -268,6 +278,7 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
 // ---- About ----
 
 private val NEWS = listOf(
+    "Clipboard history with pins",
     "Word suggestions, learned words and typo fixing",
     "Settings laid out like the Windows app",
     "Sound and video files to text and subtitles",
@@ -313,6 +324,7 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
         "No accounts, no ads, no analytics.",
         "The internet is used only to download models, word lists and updates.",
         "In password fields there is no dictation, translation, history, suggestion or key pop-up.",
+        "Copies are not kept when an app marks them as secret, or when made in a private field.",
         "The app's data is left out of backups and phone-to-phone copies.",
     )) ui.add(privacy.body, ui.label("\u2022 $line", 13f, Palette.GREY), 8)
     ui.actions(privacy.body, listOf("Clear recent emoji" to {
