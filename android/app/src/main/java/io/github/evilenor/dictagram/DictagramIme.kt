@@ -23,6 +23,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 
@@ -56,6 +57,7 @@ class DictagramIme : InputMethodService() {
     private var wordsBefore: CharSequence = ""
     private var wordsPicked = 0
     private var root: View? = null
+    private var notice: Notice? = null
     /** a password, or a field that asks not to be learned from: nothing typed there is remembered */
     private var incognito = false
     /** this field takes offered words */
@@ -123,12 +125,20 @@ class DictagramIme : InputMethodService() {
         // the popup floats above the keys, which stay as they are; only the empty room under its bar
         // reaches down over the toolbar. The app behind is not pushed up for it
         dictation.elevation = 1f   // drawn, and touched, before the keys under it
+        // a notice lies over the toolbar, and while it is there above the popup's empty room too
+        val top = FrameLayout(this)
+        val card = Notice(this) { up -> top.elevation = if (up) 2 * resources.displayMetrics.density else 0f }
+        notice = card
+        val edge = (6 * resources.displayMetrics.density).toInt()
+        top.addView(body, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        top.addView(card, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            .apply { setMargins(edge, edge / 2, edge, 0) })
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             addView(dictation, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = -dictation.overlap })
-            addView(body, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            addView(top, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
     }
 
@@ -159,6 +169,8 @@ class DictagramIme : InputMethodService() {
         super.onStartInput(info, restarting)
         // also for places with no keyboard: a copy made there must not stay under the last field's rule
         incognito = hidden(info)
+        // what was said about the last field is not about this one
+        if (!restarting) notice?.hide()
     }
 
     private fun hidden(info: EditorInfo) =
@@ -332,7 +344,7 @@ class DictagramIme : InputMethodService() {
         keys?.copied = ""
         val lexicon = Dictionaries.lexicon(this, board, ::later)
         if (lexicon == null) {
-            if (!Dictionaries.has(this, board.code)) tell("Download the ${board.english} dictionary to swipe words")
+            if (!Dictionaries.has(this, board.code)) tell("Swiping needs the ${board.english} dictionary", false, "Download", "keyboard", 4)
             return
         }
         val start = SystemClock.uptimeMillis()
@@ -570,7 +582,7 @@ class DictagramIme : InputMethodService() {
         }
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
             .setPrimaryClip(ClipData.newUri(contentResolver, "picture", uri))
-        tell("No pictures from the keyboard here. Copied: long-press to paste.")
+        tell("This field takes no pictures. Copied: long-press to paste.")
         backToKeys()
     }
 
@@ -599,20 +611,27 @@ class DictagramIme : InputMethodService() {
             (kind == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
     }
 
-    private fun tell(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    /**
+     * Says [text] over the keys, with a button to the settings page that puts it right when [fix] names
+     * one. A toast only where there are no keys to say it over.
+     */
+    private fun tell(text: String, bad: Boolean = false, fix: String? = null, page: String? = null, tab: Int = 0,
+                     stay: Long = 0) {
+        val card = notice
+        if (card == null || !isInputViewShown) Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+        else card.show(text, bad, fix, stay) { settings(page, tab) }
+    }
 
     private fun dictate() {
         // the mic key again ends the dictation
         if (panel?.visibility == View.VISIBLE) return button(2)
         if (passwordField()) return tell("Dictation is off in password fields")
         if (checkCallingOrSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            tell("Allow the microphone first")
-            return settings()
+            // no page named before the setup is done: the setup asks for the microphone itself
+            val done = Models.prefs(this).getBoolean("wizardDone", false)
+            return tell("Dictation needs the microphone", true, "Allow", if (done) "dictation" else null)
         }
-        if (!Models.ready(this)) {
-            tell("Download a language first")
-            return settings()
-        }
+        if (!Models.ready(this)) return tell("No speech language is downloaded", true, "Download", "languages")
         panel?.open(targetName())
         panel?.visibility = View.VISIBLE
         panel?.keepScreenOn = true
@@ -626,7 +645,7 @@ class DictagramIme : InputMethodService() {
     private fun nextTarget() {
         val all = listOf("") + Translation.installed(this)
         // the words being spoken are worth more than a trip to the settings
-        if (all.size == 1) return tell("Download a translation in Dictagram's settings first")
+        if (all.size == 1) return tell("No translation is downloaded", false, "Download", "languages", 1)
         Translation.choose(this, all[(all.indexOf(Translation.target(this)) + 1) % all.size])
         panel?.target = targetName()
         lastPreview = 0L
@@ -662,14 +681,14 @@ class DictagramIme : InputMethodService() {
         if (text.isBlank()) return showKeys()
         if (to.isEmpty() || to == from) return type(text)
         if (!Translation.ready(this, from, to)) {
-            tell("Translation from ${Models.name(from)} is not downloaded yet")
+            tell("Typed as spoken: ${Models.name(from)} translation is not downloaded", true, "Download", "languages", 1)
             return type(text)
         }
         panel?.translated = "Translating\u2026"
         val at = turn
         translator.translate(from, to, text) { out ->
             if (at != turn) return@translate
-            if (out.isNullOrBlank()) tell("Could not translate")
+            if (out.isNullOrBlank()) tell("Could not translate, typed as spoken", true)
             type(when {
                 out.isNullOrBlank() -> text
                 Models.prefs(this).getBoolean("keepOriginal", false) -> "$text\n$out"
@@ -688,15 +707,15 @@ class DictagramIme : InputMethodService() {
         val from = Languages.guess(text, Models.prefs(this).getString("speech", "") ?: "")
         val to = Languages.other(from, Translation.target(this))
         if (!Translation.ready(this, from, to)) {
-            tell("Download the translation in settings first")
-            return settings()
+            return tell("${Models.name(from)} to ${Models.name(to)} is not downloaded", true, "Download", "languages", 1)
         }
-        tell("Translating\u2026")
+        tell("Translating\u2026", stay = 30_000)
         val at = turn
         translator.translate(from, to, text.trim()) { out ->
+            notice?.hide()
             val now = currentInputConnection
             if (at != turn || now == null) return@translate
-            if (out.isNullOrBlank()) return@translate tell("Could not translate")
+            if (out.isNullOrBlank()) return@translate tell("Could not translate", true)
             // the person may have gone on typing: then nothing is replaced
             val there = if (selected.isNotEmpty()) now.getSelectedText(0) else now.getTextBeforeCursor(text.length, 0)
             if (there?.toString() != text) return@translate tell("The text changed, nothing was replaced")
@@ -721,7 +740,9 @@ class DictagramIme : InputMethodService() {
         }
     }
 
-    private fun settings() {
-        startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    private fun settings(page: String? = null, tab: Int = 0) {
+        val open = Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (page != null) open.putExtra("page", page).putExtra("tab", tab)
+        startActivity(open)
     }
 }

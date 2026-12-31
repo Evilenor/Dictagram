@@ -175,6 +175,11 @@ adb shell input tap 250 $((top + 78 * 175 / 100))
 sleep 2; adb exec-out screencap -p > shots/clips-pasted.png
 has "$field" || { echo "the copy from the history did not reach the field"; exit 1; }
 adb logcat -d > shots/logcat-clips.txt
+# what cannot be done is said over the keys, with the button that puts it right: here, no microphone yet
+adb shell input tap 420 $bar
+sleep 2; adb exec-out screencap -p > shots/notice.png
+adb logcat -d > shots/logcat-notice.txt
+grep -q "notice: bad=true button=true" shots/logcat-notice.txt || { echo "nothing said that the microphone is missing"; exit 1; }
 # dictation: the popup floats above the keys, which stay as they are
 adb shell pm grant $P android.permission.RECORD_AUDIO
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
