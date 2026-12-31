@@ -124,10 +124,14 @@ jobs:
       - run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cargo ndk -t arm64-v8a --platform 21 build --release --example bench
+      - name: Public speech to measure with (FLEURS, CC BY 4.0)
+        run: |
+          python3 tools/fetch_samples.py bench-out 3 fa,en
+          cp target/aarch64-linux-android/release/examples/bench bench-out/
       - uses: actions/upload-artifact@v4
         with:
           name: bench-arm64
-          path: target/aarch64-linux-android/release/examples/bench
+          path: bench-out
 
   windows:
     # the shared files must still compile for Windows
