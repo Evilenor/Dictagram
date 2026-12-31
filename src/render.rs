@@ -132,6 +132,8 @@ pub fn render(dir: &Path) {
         ],
         query: String::new(),
         words: Default::default(),
+        font_name: "Built in".into(),
+        font: None,
         status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
         space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, again: crate::sys::again_name(0, crate::sys::AGAIN_ARROW), capturing_again: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
@@ -220,6 +222,25 @@ pub fn render(dir: &Path) {
     model.words = crate::words::Sheet { open: true, list: crate::words::examples().to_vec(), ..Default::default() };
     page("words.png", &model, &mut p, 0.0);
     model.words = Default::default();
+    model.tab = settings::Tab::Dictation;
+    let list = Some(std::sync::Arc::new(crate::fonts::catalog()));
+    model.font = Some(crate::fonts::Sheet { list: list.clone(), ..Default::default() });
+    page("font.png", &model, &mut p, 0.0);
+    model.font = Some(crate::fonts::Sheet { list, added: vec![("Georgia".into(), "Georgia".into())], current: "Georgia".into(), ..Default::default() });
+    // these show the font in use when the data folder holds a copy of it in fonts\Georgia
+    p.use_font("Georgia", false);
+    page("font-own.png", &model, &mut p, 0.0);
+    model.font = None;
+    p.previews = None;
+    model.tab = Tab::History;
+    page("history-own.png", &model, &mut p, 0.0);
+    (view.language, view.made, view.commands) = ("English".into(), Vec::new(), Vec::new());
+    view.words = "Hold the key, speak, and let go \u{633}\u{644}\u{627}\u{645} \u{62F}\u{646}\u{6CC}\u{627}".split(' ').map(|w| word(w, Kind::Final)).collect();
+    panel("panel-own.png", &view, &mut p);
+    p.use_font("Georgia", true);
+    model.tab = Tab::Dictation;
+    page("window-own.png", &model, &mut p, 0.0);
+    p.use_font("", false);
     (model.tab, model.say_open) = (settings::Tab::Dictation, true);
     for (name, code) in [("say-fa.png", "fa"), ("say-ja.png", "ja"), ("say-de.png", "de")] {
         model.say_in = code;

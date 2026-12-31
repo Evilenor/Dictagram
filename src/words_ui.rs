@@ -206,8 +206,10 @@ impl Page<'_> {
                 }
             };
             for (part, (text, cx, cw)) in columns.into_iter().enumerate() {
+                self.p.words = true;
                 let line = self.fit(text, cw, 13.5);
                 self.text(&line, cx, at + 14.0 * s, cw, 13.5, WHITE, false, Some(Align::Left));
+                self.p.words = false;
                 self.hits.push(([cx, at + 4.0 * s, cw, rh - 8.0 * s], Item::WordEdit(i, part as u8)));
             }
             let over = self.hover == Some(del);

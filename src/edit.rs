@@ -40,7 +40,8 @@ pub fn open(owner: HWND, line: usize, text: &str, area: [f32; 4], s: f32, rtl: b
         let style = WS_POPUP | WS_VISIBLE | (ES_MULTILINE | ES_AUTOHSCROLL | side.1) as u32;
         let (w, h) = (area[2] as i32, area[3] as i32);
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | side.0, wide("EDIT").as_ptr(), wide(text).as_ptr(), style, at.x, at.y, w, h, owner, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
-        let font = CreateFontW(-(13.5 * s) as i32, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
+        let (family, weight) = crate::fonts::for_typing(rtl);
+        let font = CreateFontW(-(13.5 * s) as i32, 0, 0, 0, weight as i32, 0, 0, 0, 1, 0, 0, 5, 0, wide(&family).as_ptr());
         SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
         let inner = RECT { left: (2.0 * s) as i32, top: (h - (19.0 * s) as i32) / 2, right: w - (2.0 * s) as i32, bottom: h };
         SendMessageW(hwnd, 0x00B3 /* EM_SETRECT */, 0, &inner as *const RECT as isize);

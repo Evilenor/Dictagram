@@ -16,6 +16,9 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 #[derive(Clone)]
 pub struct Config {
+    /// The added font's folder; empty for the carried ones. `font_all`: the whole window too.
+    pub font: String,
+    pub font_all: bool,
     /// Empty: detect automatically.
     pub lang: String,
     pub mixed: bool,
@@ -140,7 +143,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: true, live_commands: true, say_lang: String::new(), agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
+        Config { font: String::new(), font_all: false, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: true, live_commands: true, say_lang: String::new(), agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
     }
 
     pub fn load() -> Config {
@@ -160,6 +163,8 @@ impl Config {
                 "mods" => old.0 = v.parse().unwrap_or(old.0),
                 "vk" => old.1 = v.parse().unwrap_or(old.1),
                 "lang" => c.lang = v.to_string(),
+                "font" => c.font = v.to_string(),
+                "font_all" => c.font_all = v == "true",
                 "mixed" => c.mixed = v == "true",
                 "paragraphs" => c.paragraphs = v == "true",
                 "paste" => c.paste = v == "true",
@@ -229,8 +234,8 @@ impl Config {
             c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.voice_commands, c.agent_server, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let more = format!(
-            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nlive_commands={}\nsay_lang={}\nmute_set=1\nvoice_set=1\n",
-            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods, c.live_commands, c.say_lang
+            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nlive_commands={}\nsay_lang={}\nfont={}\nfont_all={}\nmute_set=1\nvoice_set=1\n",
+            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods, c.live_commands, c.say_lang, c.font, c.font_all
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
     }

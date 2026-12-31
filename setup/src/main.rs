@@ -6,6 +6,8 @@
 #[path = "../../src/canvas.rs"]
 mod canvas;
 #[allow(dead_code)]
+mod fonts;
+#[allow(dead_code)]
 #[path = "../../src/mark.rs"]
 mod mark;
 
@@ -28,9 +30,10 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::GUID;
 
-const NOTICES: [(&str, &str); 3] = [
+const NOTICES: [(&str, &str); 4] = [
     ("LICENSE.txt", include_str!("../../LICENSE")),
     ("LICENSE-APACHE.txt", include_str!("../../engine/LICENSE")),
+    ("LICENSE-OFL.txt", include_str!("../../assets/fonts/OFL.txt")),
     ("NOTICE.txt", include_str!("../../assets/telegram/NOTICE.txt")),
 ];
 const APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.z"));

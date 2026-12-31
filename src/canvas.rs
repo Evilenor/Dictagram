@@ -5,6 +5,8 @@ use windows_sys::Win32::Foundation::{HWND, POINT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
 
+use crate::fonts::{self, Face};
+
 pub type Rgba = [u8; 4];
 /// x, y, width, height in pixels.
 pub type Area = [f32; 4];
@@ -122,8 +124,16 @@ pub fn polygon(pix: &mut Pixmap, points: &[(f32, f32)], c: Rgba) {
     fill_path(pix, p.finish(), c);
 }
 
-/// What a laid-out line depends on: text, size, width, colour, bold, alignment.
+/// What a laid-out line depends on: text, size, width, colour, bold, alignment (and whose words).
 type Line = (String, u32, u32, Rgba, bool, u8);
+
+/// Text is asked for in the carried font, or in the chosen one with a weight it really has.
+fn dress(face: Option<&Face>, bold: bool) -> Attrs<'_> {
+    match face {
+        Some(f) => (if bold { f.bold } else { f.normal }).attrs(&f.family),
+        None => Attrs::new().family(Family::Name(fonts::BUILT_IN)).weight(if bold { Weight::MEDIUM } else { Weight::NORMAL }),
+    }
+}
 
 pub struct Painter {
     fonts: FontSystem,
@@ -131,7 +141,15 @@ pub struct Painter {
     /// Lines already laid out. The settings window asks for the same ones every frame.
     laid: std::collections::HashMap<Line, Block>,
     /// What `fit` has already cut to size.
-    cut: std::collections::HashMap<(String, u32, u32), String>,
+    cut: std::collections::HashMap<(String, u32, u32, bool), String>,
+    /// The font the user chose, if any.
+    face: Option<Face>,
+    /// Whether the whole window uses it, or only the user's own words.
+    everywhere: bool,
+    /// Set while what is being drawn is the user's own words.
+    pub words: bool,
+    /// The names of installed fonts, while their list is on screen.
+    pub previews: Option<fonts::Previews>,
 }
 
 pub struct Block {
@@ -142,17 +160,49 @@ pub struct Block {
 
 impl Painter {
     pub fn new() -> Painter {
-        let mut fonts = FontSystem::new();
-        fonts.db_mut().load_font_data(include_bytes!("../assets/telegram/Roboto-Regular.ttf").to_vec());
-        fonts.db_mut().load_font_data(include_bytes!("../assets/telegram/rmedium.ttf").to_vec());
-        Painter { fonts, cache: SwashCache::new(), laid: Default::default(), cut: Default::default() }
+        Painter { fonts: fonts::system(), cache: SwashCache::new(), laid: Default::default(), cut: Default::default(), face: None, everywhere: false, words: false, previews: None }
+    }
+
+    /// Takes the added font in `folder` (empty: the carried ones) into use, at once. False when
+    /// that font can no longer be read; the carried ones are used then.
+    pub fn use_font(&mut self, folder: &str, everywhere: bool) -> bool {
+        self.laid.clear();
+        self.cut.clear();
+        self.everywhere = everywhere;
+        if let Some(old) = self.face.take() {
+            fonts::unload(self.fonts.db_mut(), old);
+        }
+        if !folder.is_empty() {
+            self.face = fonts::load(&fonts::root(), self.fonts.db_mut(), folder);
+        }
+        fonts::typing_with(self.face.as_ref());
+        folder.is_empty() || self.face.is_some()
+    }
+
+    /// The chosen font's folder and family.
+    pub fn font(&self) -> Option<(&str, &str)> {
+        self.face.as_ref().map(|f| (f.folder.as_str(), f.family.as_str()))
+    }
+
+    /// Whether the chosen font itself has every letter of `text`.
+    pub fn font_writes(&self, text: &str) -> bool {
+        self.face.as_ref().is_none_or(|f| f.writes(self.fonts.db(), text))
+    }
+
+    /// `text` in the user's own font: a size and colour of one line, or wrapped at `width`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn own(&mut self, pix: &mut Pixmap, text: &str, x: f32, y: f32, width: f32, size: f32, c: Rgba, align: Option<Align>) -> (f32, f32) {
+        let was = std::mem::replace(&mut self.words, true);
+        let measured = self.text(pix, text, x, y, width, size, c, false, align);
+        self.words = was;
+        measured
     }
 
     /// Lays out runs of (text, colour), wrapped at `width`.
     pub fn rich(&mut self, spans: &[(String, Rgba)], size: f32, width: f32, bold: bool, align: Option<Align>) -> Block {
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, (size * 1.5).round()));
         buffer.set_size(Some(width), None);
-        let base = Attrs::new().family(Family::Name("Roboto")).weight(if bold { Weight::MEDIUM } else { Weight::NORMAL });
+        let base = dress(self.face.as_ref().filter(|_| self.everywhere || self.words), bold);
         buffer.set_rich_text(spans.iter().map(|(t, c)| (t.as_str(), base.clone().color(Color::rgba(c[0], c[1], c[2], c[3])))), &base, Shaping::Advanced, align);
         buffer.shape_until_scroll(&mut self.fonts, false);
         let (mut w, mut h) = (0f32, 0f32);
@@ -191,7 +241,7 @@ impl Painter {
 
     /// `t` cut to a single line of this width, ending in an ellipsis if it had to be.
     pub fn fit(&mut self, t: &str, width: f32, size: f32) -> String {
-        let key = (t.to_string(), width.to_bits(), size.to_bits());
+        let key = (t.to_string(), width.to_bits(), size.to_bits(), self.words);
         if let Some(known) = self.cut.get(&key) {
             return known.clone();
         }
@@ -211,7 +261,8 @@ impl Painter {
     pub fn lines(&mut self, spans: &[(String, Rgba)], size: f32, line: f32, width: f32) -> Block {
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line.round()));
         buffer.set_size(Some(width), None);
-        let base = Attrs::new().family(Family::Name("Roboto"));
+        // these are the words being dictated
+        let base = dress(self.face.as_ref(), false);
         buffer.set_rich_text(spans.iter().enumerate().map(|(i, (t, _))| (t.as_str(), base.clone().metadata(i))), &base, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.fonts, false);
         let (mut w, mut h) = (0f32, 0f32);
@@ -297,7 +348,7 @@ impl Painter {
     /// One block of text in one colour; returns its width and height.
     #[allow(clippy::too_many_arguments)]
     pub fn text(&mut self, pix: &mut Pixmap, text: &str, x: f32, y: f32, width: f32, size: f32, c: Rgba, bold: bool, align: Option<Align>) -> (f32, f32) {
-        let key: Line = (text.to_string(), size.to_bits(), width.to_bits(), c, bold, align.map_or(0, |a| a as u8 + 1));
+        let key: Line = (text.to_string(), size.to_bits(), width.to_bits(), c, bold, align.map_or(0, |a| a as u8 + 1) + if self.words { 16 } else { 0 });
         let mut b = match self.laid.remove(&key) {
             Some(b) => b,
             None => self.rich(&[(text.to_string(), c)], size, width, bold, align),

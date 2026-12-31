@@ -1,6 +1,6 @@
 [package]
 name = "dictagram"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-or-later"
@@ -30,11 +30,13 @@ miniz_oxide = "0.8"
 symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "mkv", "flac", "ogg", "vorbis", "wav", "pcm"] }
 tiny-skia = "0.12"
 tinyasr = { path = "engine" }
+unicode-script = "0.5"
 
 [dependencies.windows-sys]
 version = "0.101"
 features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",

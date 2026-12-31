@@ -20,6 +20,7 @@ try {
     Copy-Item target\release\Dictagram.exe, target\release\dictagram-cli.exe, assets\portable.txt $folder
     Copy-Item LICENSE "$folder\LICENSE.txt"
     Copy-Item engine\LICENSE "$folder\LICENSE-APACHE.txt"
+    Copy-Item assets\fonts\OFL.txt "$folder\LICENSE-OFL.txt"
     Copy-Item assets\telegram\NOTICE.txt $folder
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     Remove-Item dist\Dictagram-Portable.zip -Force -EA SilentlyContinue

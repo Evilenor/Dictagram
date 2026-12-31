@@ -226,6 +226,14 @@ impl App {
             history: if self.tab == Tab::History { self.history.iter().rev().map(|e| (e.when.clone(), e.text.clone(), (!e.audio.is_empty()).then(|| history::seconds(&e.audio)), e.star, e.key())).collect() } else { Vec::new() },
             query: self.query.clone(),
             words: self.words.clone(),
+            font_name: self.painter.font().map_or_else(|| "Built in".into(), |(_, family)| if family.chars().count() > 24 { format!("{}\u{2026}", family.chars().take(23).collect::<String>()) } else { family.to_string() }),
+            font: self.fonts_open.then(|| crate::fonts::Sheet {
+                added: crate::fonts::added(&crate::fonts::root()),
+                current: self.painter.font().map_or_else(String::new, |f| f.0.to_string()),
+                all: self.cfg.font_all,
+                query: self.query.clone(),
+                list: crate::fonts::listed(),
+            }),
             status: self.status.clone(),
             hover: self.page_hover,
             flip: self.flip.map(|(i, t)| (i, (t.elapsed().as_secs_f32() / 0.18).min(1.0))),
@@ -258,6 +266,9 @@ impl App {
         unsafe { GetWindowRect(self.page, &mut r) };
         canvas::present(self.page, &pix, r.left, r.top, 255);
         // the spinner turns while a new version is on its way
+        if model.font.is_some() && crate::fonts::busy() {
+            self.animate();
+        }
         if matches!(model.update, crate::update::State::Downloading(_)) {
             self.animate();
         }
@@ -293,7 +304,7 @@ impl App {
         }
         let target = if self.tab == Tab::Dictation && self.words.open && self.onboard.is_none() {
             &mut self.words.query
-        } else if (matches!(self.tab, Tab::Languages | Tab::History) || self.say_picking) && self.onboard.is_none() {
+        } else if (matches!(self.tab, Tab::Languages | Tab::History) || self.say_picking || self.fonts_open) && self.onboard.is_none() {
             &mut self.query
         } else {
             return;
@@ -474,6 +485,7 @@ impl App {
                         sys::set_autostart(false);
                     }
                     self.cfg = sys::Config::new();
+                    self.painter.use_font("", false);
                     crate::update::AUTO.store(self.cfg.auto_update, Ordering::SeqCst);
                     self.register();
                     let _ = self.tx.send(crate::worker::Cmd::Wake);
@@ -592,6 +604,9 @@ impl App {
                 }
             }
             Item::Tab(t) => {
+                if self.fonts_open {
+                    self.fonts_show(false);
+                }
                 (self.tab, self.scroll, self.entered) = (t, 0.0, Instant::now());
                 self.query.clear();
                 (self.say_open, self.say_picking) = (false, false);
@@ -706,6 +721,10 @@ impl App {
                     unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), d.as_ptr(), null(), null(), SW_SHOWNORMAL) };
                 }
             }
+            Item::Fonts => self.fonts_show(true),
+            Item::FontsBack => self.fonts_show(false),
+            Item::FontFile => return Some(After::FontFile),
+            Item::FontBuiltIn | Item::FontAdded(_) | Item::FontForget(_) | Item::FontInstalled(_) | Item::FontAll(_) => self.font_click(item),
             Item::File => return Some(After::OpenFile),
             Item::Words | Item::WordsBack | Item::WordsOpenFile | Item::WordsFilter(_) | Item::WordAdd(_) | Item::WordEdit(..) | Item::WordBox(_) | Item::WordSave | Item::WordDrop | Item::WordDel(_) | Item::WordsExamples => {}
             Item::Download(i) => self.download(i),
@@ -1044,6 +1063,15 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 a.refresh();
             } else if wp as u16 != VK_ESCAPE || a.capturing_cancel || a.capturing_again {
                 a.capture(wp as u16);
+            } else if a.tab == Tab::Dictation && a.fonts_open {
+                // Escape clears the search first, then leaves the page
+                if a.query.is_empty() {
+                    a.fonts_show(false);
+                } else {
+                    a.query.clear();
+                }
+                a.scroll = 0.0;
+                a.refresh();
             } else if a.tab == Tab::Dictation && a.words.open {
                 a.words_escape();
             } else if a.tab == Tab::Dictation && a.say_open {
@@ -1070,7 +1098,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             let done = Duration::from_millis(700);
             let hidden = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(a.page) } == 0;
             let fetching = matches!(*crate::update::STATE.lock().unwrap(), crate::update::State::Downloading(_));
-            if hidden || (!fetching && a.onboard.is_none() && !settings::moving() && !crate::player::busy() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
+            if hidden || (!fetching && !(a.fonts_open && crate::fonts::busy()) && a.onboard.is_none() && !settings::moving() && !crate::player::busy() && a.entered.elapsed() > done && a.flip.is_none_or(|(_, t)| t.elapsed() > done)) {
                 if hidden {
                     crate::player::pause();
                 }
@@ -1090,7 +1118,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 .collect();
             unsafe { DragFinish(drop) };
             with(|a| {
-                a.stage(paths);
+                a.drop_files(paths);
                 None
             })
         }
@@ -1103,6 +1131,9 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 a.capturing_talk = false;
                 sys::capture_talk_key(null_mut());
                 a.query.clear();
+                if a.fonts_open {
+                    a.fonts_show(false);
+                }
                 None
             })
         }
@@ -1200,3 +1231,5 @@ impl App {
 
 #[path = "words_app.rs"]
 mod words_app;
+#[path = "font_app.rs"]
+mod font_app;

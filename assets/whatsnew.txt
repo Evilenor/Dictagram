@@ -1,3 +1,9 @@
+@0.1.9|2027-01-01|Your own font
+new|Choose a font|Any font on this PC, or a TTF or OTF file
+new|Drop to add|Drag a font file onto the window
+new|Words or window|Your words only, or every label too
+new|Portable too|The font is copied next to your settings
+better|Persian and Arabic|Vazirmatn built in, the same on every PC
 @0.1.8|2026-12-31|Spoken commands in every language, live
 new|Reviewed subtitles|AI agents review the draft before it is saved
 new|Every language|Punctuation commands in all 73 languages

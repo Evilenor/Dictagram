@@ -24,6 +24,7 @@
 - 面向 AI 代理的命令行工具：`dictagram-cli` 和 `SKILL.md` 随程序一起安装，可离线转写文件并生成字幕。
 - 全部 73 种语言的语音标点（默认开启）：用你自己的语言说出“逗号”“问号”“换行”或“删除句子”。可在 **Dictation → Text → Voice commands** 中关闭。**What you can say** 页面用你的语言列出指令；**Show it as you speak**（默认开启）会在你说话时直接在面板上执行每条指令。部分语言暂时还缺少个别指令，列表中会注明。
 - 一键连接 AI 代理：**AI agents** 页面把 Dictagram 作为 MCP 服务器接入 Claude、Codex、Cursor、VS Code 等。代理生成的字幕会在保存前经过检查和修正。
+- **自选字体**：内置 Roboto 和 Vazirmatn，拉丁字母与阿拉伯字母文字在任何电脑上显示一致。在 **Dictation → Text → Font** 中可选择电脑上已安装的字体，或添加 TTF/OTF 文件，仅用于你的文字或整个窗口。字体副本与设置一起保存，便携版文件夹会一并带走。
 - **My words**：直接在应用内添加需要优先识别的名字和“听到 = 写成”的更正。**About** 页面可查看每个版本的新增内容。
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>

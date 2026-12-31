@@ -15,6 +15,8 @@ mod about;
 
 #[path = "words_ui.rs"]
 mod words_ui;
+#[path = "font_ui.rs"]
+mod font_ui;
 
 #[path = "say_ui.rs"]
 mod say_ui;
@@ -34,6 +36,7 @@ pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, 
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     News, Release(u8), Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, AgainKey(u32), AgainCapture, Redo, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
+    Fonts, FontsBack, FontFile, FontBuiltIn, FontAdded(usize), FontForget(usize), FontInstalled(usize), FontAll(bool),
     WordsBack, WordsOpenFile, WordsFilter(u8), WordAdd(bool), WordEdit(usize, u8), WordBox(u8), WordSave, WordDrop, WordDel(usize), WordsExamples,
 }
 
@@ -46,6 +49,8 @@ pub static EDITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 /// What `ARMED` holds while "reset" or "clear history" waits for its second click.
 pub const ARM_RESET: usize = usize::MAX - 1;
 pub const ARM_CLEAR: usize = usize::MAX - 2;
+/// Less the font's place in the list.
+pub const ARM_FONT: usize = usize::MAX - 1000;
 
 #[derive(Clone)]
 pub enum State {
@@ -230,6 +235,9 @@ pub struct Model {
     pub languages: Vec<Lang>,
     pub query: String,
     pub words: crate::words::Sheet,
+    /// The chosen font's name, and its page while that is open.
+    pub font_name: String,
+    pub font: Option<crate::fonts::Sheet>,
     pub status: String,
     pub hover: Option<Item>,
     /// The switch that is moving, and how far it got (0..1).
@@ -300,12 +308,12 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap, Cross }
+enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap, Cross, Font }
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
         Item::TalkCapture => Icon::Key, Item::Language | Item::FileLangs => Icon::Globe, Item::Mixed => Icon::Swap,
-        Item::Paragraphs => Icon::Lines, Item::AgainKey(_) | Item::AgainCapture => Icon::Lines, Item::Words => Icon::Pen, Item::SayOpen => Icon::Note, Item::Mic | Item::Auto => Icon::Mic,
+        Item::Paragraphs => Icon::Lines, Item::AgainKey(_) | Item::AgainCapture => Icon::Lines, Item::Words => Icon::Pen, Item::Fonts => Icon::Font, Item::SayOpen => Icon::Note, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
@@ -367,7 +375,7 @@ impl Page<'_> {
     fn icon(&mut self, kind: Icon, x: f32, y: f32, c: Rgba) {
         let g = match kind {
             Icon::Transcribe => return self.sheet_wave(x + 14.0 * self.s, y + 14.0 * self.s, c),
-            Icon::Cross => '\u{E711}', Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
+            Icon::Cross => '\u{E711}', Icon::Font => '\u{E8D2}', Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
             Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => return self.info_mark(x + 14.0 * self.s, y + 14.0 * self.s, c), Icon::Field => '\u{E8AC}', Icon::Pick => '\u{E90E}', Icon::Note => '\u{E8BD}', Icon::Tap => '\u{E7C9}',
@@ -863,9 +871,10 @@ impl Page<'_> {
 
     /// The words of one card, at most two lines of them, and how tall they are.
     fn two_lines(&mut self, text: &str, width: f32) -> (String, f32) {
-        type Kept = std::collections::HashMap<(String, u32), (String, f32)>;
+        type Kept = std::collections::HashMap<(String, u32, String), (String, f32)>;
         thread_local!(static KEPT: std::cell::RefCell<Kept> = Default::default());
-        let key = (text.to_string(), width.to_bits());
+        // another font, other measures
+        let key = (text.to_string(), width.to_bits(), self.p.font().map_or_else(String::new, |f| f.0.to_string()));
         if let Some(known) = KEPT.with_borrow(|k| k.get(&key).cloned()) {
             return known;
         }
@@ -893,8 +902,11 @@ impl Page<'_> {
         let room = w - 56.0 * s;
         let words = if text.is_empty() { "Not written yet. Open and choose Write again." } else { text };
         let open = crate::player::opened(key);
+        // what was said is the user's own words, in the user's font
+        self.p.words = true;
         let (short, tall) = self.two_lines(words, room);
         let full = if open > 0.0 { self.p.rich(&[(words.to_string(), WHITE)], 14.0 * s, room, false, None).height } else { tall };
+        self.p.words = false;
         let closed = tall + 46.0 * s;
         let whole = full + 46.0 * s + if secs.is_some() { 94.0 } else { 46.0 } * s;
         let h = closed + (whole - closed) * open;
@@ -909,7 +921,9 @@ impl Page<'_> {
         self.hits.push(([x, y, w, h], Item::Entry(i)));
         let wide_open = open > 0.85;
         let shown = if wide_open { words } else { short.as_str() };
+        self.p.words = true;
         self.text(shown, x + 18.0 * s, y + 12.0 * s, room, 14.0, if text.is_empty() { GREY } else { WHITE }, false, None);
+        self.p.words = false;
         self.p.glyph(&mut self.pix, if open > 0.5 { '\u{E70E}' } else { '\u{E70D}' }, x + w - 22.0 * s, y + 22.0 * s, 10.0 * s, GREY);
         let line = y + 14.0 * s + if wide_open { full } else { tall };
         let mut meta = time.to_string();
@@ -1320,7 +1334,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Cross), "Paste last again" => Some(Icon::Check), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Where it appears" => Some(Icon::Size), _ => None };
+        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Cross), "Paste last again" => Some(Icon::Check), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Use it for" => Some(Icon::Font), "Where it appears" => Some(Icon::Size), _ => None };
         let lead = if icon.is_some() { 60.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -1498,8 +1512,10 @@ impl Page<'_> {
             if editing == i {
                 continue;
             }
+            self.p.words = true;
             let line = self.fit(line, w - 110.0 * s, 13.0);
             self.text(&line, x + 90.0 * s, at + 5.0 * s, w - 106.0 * s, 13.0, WHITE, false, None);
+            self.p.words = false;
         }
         self.y += h + 8.0 * s;
     }
@@ -1698,6 +1714,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     }
     match m.tab {
         Tab::Dictation if m.words.open => g.words_page(&m.words),
+        Tab::Dictation if m.font.is_some() => m.font.iter().for_each(|f| g.font_page(f)),
         Tab::Dictation if m.say_open => g.say_page(m),
         Tab::Dictation => {
             g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode), 108.0, Page::paint_hero);
@@ -1765,6 +1782,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
                 row("Drop the last full stop", "For chat messages and search boxes", Right::Switch(m.no_period), Item::NoPeriod),
                 row("Numbers as 0-9", "Instead of your script's own digits", Right::Switch(m.latin_digits), Item::Digits),
+                row("Font", "For your words, or the whole window", Right::Value(m.font_name.clone()), Item::Fonts),
                 row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
             ]);
             // the switch and everything that only matters while it is on, as one card
@@ -1861,7 +1879,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     if matches!(m.update, crate::update::State::Found(_) | crate::update::State::Ready(_)) {
         g.update_dot(m.entered);
     }
-    let name = match m.tab { Tab::Dictation if m.words.open => "My words", Tab::Dictation if m.say_open => "Commands", Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About if NEWS.load(std::sync::atomic::Ordering::SeqCst) => "What\u{2019}s new", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
+    let name = match m.tab { Tab::Dictation if m.words.open => "My words", Tab::Dictation if m.font.is_some() => "Font", Tab::Dictation if m.say_open => "Commands", Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About if NEWS.load(std::sync::atomic::Ordering::SeqCst) => "What\u{2019}s new", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
     let a = [g.x, 16.0 * s, (name.chars().count() as f32 * 8.4 + 34.0) * s, 30.0 * s];
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));

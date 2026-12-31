@@ -10,6 +10,7 @@ mod edit;
 mod downloads;
 mod field;
 mod folders;
+mod fonts;
 mod history;
 mod jobs;
 mod mark;
@@ -119,6 +120,7 @@ static TASKBAR: AtomicU32 = AtomicU32::new(0);
 /// Work that runs a message loop of its own, so it happens outside the borrow of the app.
 enum After {
     OpenFile,
+    FontFile,
     Import,
     ChooseFolder,
     ChooseOut,
@@ -180,6 +182,8 @@ struct App {
     /// "What you can say" is open, and its list of languages.
     say_open: bool,
     say_picking: bool,
+    /// The Font page is open.
+    fonts_open: bool,
     /// The language in the pill: (the one before, the one now).
     pill: (String, String),
     swapped: Instant,
@@ -1373,6 +1377,7 @@ fn set_tray(hwnd: HWND, action: u32) {
 }
 
 const AUDIO: &str = "Video and audio\0*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.mpg;*.mpeg;*.3gp;*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus\0All files\0*.*\0";
+const FONTS: &str = "Fonts (TTF, OTF)\0*.ttf;*.otf;*.ttc;*.otc\0All files\0*.*\0";
 const MODELS: &str = "Model files\0*.gz;*.tzf\0All files\0*.*\0";
 
 /// Asks where to write a file.
@@ -1469,6 +1474,15 @@ fn after(what: After) {
                 a.refresh();
                 None
             });
+        }
+        After::FontFile => {
+            let chosen = pick_files(owner, FONTS, true);
+            if !chosen.is_empty() {
+                with(|a| {
+                    a.add_fonts(&chosen);
+                    None
+                });
+            }
         }
         After::OpenFile => {
             let chosen = pick_files(owner, AUDIO, true);
@@ -1750,12 +1764,13 @@ fn main() {
             main, page, popup, painter: Painter::new(), cfg: Config::load(), shared, tx, files, staged: Vec::new(), status: String::new(),
             mic: None, visible: false, finishing: false, utterance: 0, pending: HashMap::new(), target: null_mut(), since: now, spoken: Duration::ZERO,
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
-            heard: String::new(), commands: Default::default(), say_open: false, say_picking: false, pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
+            heard: String::new(), commands: Default::default(), say_open: false, say_picking: false, fonts_open: false, pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
             s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, capturing_again: false, last: String::new(), page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
             onboard: None, listed: Default::default(), agents: Vec::new(), query: String::new(), words: Default::default(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();
+        app.painter.use_font(&app.cfg.font, app.cfg.font_all);
         mute::heal();
         // the installer works silently, so say that it did
         let (updated, since) = sys::versions_seen(env!("CARGO_PKG_VERSION"), dictagram::portable().is_none() && !sys::installed().is_empty());
