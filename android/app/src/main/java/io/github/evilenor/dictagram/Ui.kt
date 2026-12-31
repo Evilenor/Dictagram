@@ -147,6 +147,17 @@ class Ui(val context: Context) {
         add(into, flow, 10)
     }
 
+    /** A quiet way out under the step that matters: words alone, so it does not compete with the button. */
+    fun link(into: LinearLayout, value: String, color: Int = Palette.LINK, click: () -> Unit) =
+        add(into, label(value, 13.5f, color, true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(48)
+            background = ripple(shape(0, 24), 24)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { click() }
+        }, 6)
+
     /** Chips that each do something. */
     fun actions(into: LinearLayout, actions: List<Pair<String, () -> Unit>>) {
         val flow = Flow(context, dp(8))

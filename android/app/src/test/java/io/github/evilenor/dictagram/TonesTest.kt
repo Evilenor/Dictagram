@@ -1,0 +1,38 @@
+package io.github.evilenor.dictagram
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TonesTest {
+    private val hand = String(Character.toChars(0x1F44D))
+    private val victory = String(Character.toChars(0x270C))
+    private val face = String(Character.toChars(0x1F600))
+    private fun tone(n: Int) = String(Character.toChars(0x1F3FA + n))
+
+    @Test
+    fun aHandTakesEachToneAndGivesItBack() {
+        for (n in 1..5) {
+            assertEquals(hand + tone(n), Tones.of(hand, n))
+            assertEquals(hand, Tones.base(hand + tone(n)))
+            assertEquals(victory + tone(n), Tones.of(victory, n))
+            assertEquals(victory, Tones.base(victory + tone(n)))
+        }
+    }
+
+    @Test
+    fun aTonedOneCanChangeItsToneOrLoseIt() {
+        assertEquals(hand + tone(5), Tones.of(hand + tone(1), 5))
+        assertEquals(hand, Tones.of(hand + tone(3), 0))
+        assertTrue(Tones.takes(hand + tone(2)))
+    }
+
+    @Test
+    fun whatIsNotAHandOrAPersonStaysAsItIs() {
+        assertFalse(Tones.takes(face))
+        assertEquals(face, Tones.of(face, 3))
+        // a tone on its own is not stripped to nothing
+        assertEquals(tone(1), Tones.base(tone(1)))
+    }
+}

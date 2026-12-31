@@ -35,7 +35,7 @@ class SettingsActivity : Activity() {
             Section("dictation", "Dictation", "Dictate", "mic"),
             Section("keyboard", "Keyboard", "Keyboard", "keyboard"),
             Section("transcribe", "Transcribe", "Files", "file"),
-            Section("languages", "Languages", "Models", "globe"),
+            Section("languages", "Models", "Models", "globe"),
             Section("history", "History", "History", "clock"),
             Section("about", "About", "About", "info"),
         )

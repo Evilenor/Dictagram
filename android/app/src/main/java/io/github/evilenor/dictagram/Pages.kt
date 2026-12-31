@@ -73,16 +73,8 @@ private fun SettingsActivity.setupCard(page: LinearLayout) {
     if (state.all { it }) return
     ui.title(page, "Finish setup \u00b7 ${state.count { it }} of 4 done")
     val next = state.indexOf(false)
-    steps.forEachIndexed { i, step -> stepCard(page, i + 1, i, step, state[i], i == next) }
+    steps.forEachIndexed { i, step -> stepCard(page, i, step, state[i], i == next) }
 }
-/*REMOVE
-        val badge = ui.label(if (state[i]) "\u2713" else "${i + 1}", 14f, Palette.TEXT, true).apply {
-            gravity = Gravity.CENTER
-            background = if (state[i]) ui.blue(15) else ui.shape(Palette.CHIP, 15)
-            minWidth = ui.dp(30)
-            minHeight = ui.dp(30)
-        }
-        END*/
 
 private fun SettingsActivity.voiceTab(page: LinearLayout) {
     val spoken = listOf("" to "Auto-Detect") + Models.installed(this).map { it to Models.name(it) }
@@ -283,7 +275,7 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
     ui.note(page, "Swipe the space bar, or tap the globe, to change language.")
     val chosen = Layouts.chosen(prefs().getString("boards", "en,fa") ?: "en,fa").map { it.code }.toMutableSet()
     for (board in Layouts.boards) {
-        ui.switch(page, null, board.name, board.english, board.code in chosen) { on ->
+        ui.switch(page, null, board.name, if (board.english == board.name) "" else board.english, board.code in chosen) { on ->
             if (on) chosen.add(board.code)
             else if (chosen.size > 1) chosen.remove(board.code)
             else {
@@ -299,7 +291,10 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
 // ---- About ----
 
 private val NEWS = listOf(
-    "Clipboard history with pins",
+    "Swipe typing in every keyboard language",
+    "One-handed typing",
+    "Skin tones: press and hold an emoji",
+    "Clipboard history with pins and pictures",
     "Word suggestions, learned words and typo fixing",
     "Settings laid out like the Windows app",
     "Sound and video files to text and subtitles",
@@ -315,7 +310,7 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     }
     val brand = ui.card(page, null, "Dictagram ${Updater.version(this)}",
         "Speak and it types. Your voice never leaves this phone.")
-    ui.add(brand.body, ui.line().apply { addView(logo, ui.dp(56), ui.dp(56)) }, 10)
+    brand.root.addView(logo, 0, LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)).apply { marginEnd = ui.dp(12) })
 
     val updates = ui.card(page, "download", "Updates", "New versions come from GitHub")
     val check = ui.chip("Check now") {

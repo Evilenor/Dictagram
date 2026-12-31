@@ -9,11 +9,12 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 
 private val VERBS = listOf("Turn on", "Choose keyboard", "Allow", "Choose a language")
+private val ICONS = listOf("gear", "keyboard", "mic", "download")
 
 /** One setup step. Only the next one carries a button, so what to press is never a guess. */
-internal fun SettingsActivity.stepCard(page: LinearLayout, number: Int, which: Int, step: Step, done: Boolean, next: Boolean) {
-    val badge = ui.label(if (done) "\u2713 Done" else "$number", 13f, if (done) Palette.LINK else Palette.GREY, true)
-    val card = ui.card(page, null, step.title, step.hint, badge)
+internal fun SettingsActivity.stepCard(page: LinearLayout, which: Int, step: Step, done: Boolean, next: Boolean) {
+    val badge = if (done) ui.label("\u2713 Done", 13f, Palette.LINK, true) else null
+    val card = ui.card(page, ICONS[which], step.title, step.hint, badge)
     if (next) {
         val button = ui.chip(VERBS[which]) { step.act() }
         ui.paint(button, true)
@@ -51,14 +52,14 @@ internal fun SettingsActivity.wizardPage(page: LinearLayout) {
 
     when (stage) {
         0 -> {
-            stepCard(page, 1, 2, steps[2], false, true)
+            stepCard(page, 2, steps[2], false, true)
             ui.note(page, "Your voice and typing stay on this phone. The internet is for downloads and updates.")
-            ui.actions(page, listOf("Nothing appeared? Open app settings" to {
+            ui.link(page, "Nothing appeared? Open app settings") {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            }))
+            }
         }
         1 -> {
-            for (i in 0..1) stepCard(page, i + 1, i, steps[i], state[i], i == state.indexOf(false))
+            for (i in 0..1) stepCard(page, i, steps[i], state[i], i == state.indexOf(false))
             ui.note(page, "Android warns about every new keyboard. You can switch back at any time.")
         }
         else -> if (!state[3]) {
@@ -71,7 +72,7 @@ internal fun SettingsActivity.wizardPage(page: LinearLayout) {
             ui.actions(page, listOf("Finish setup" to { finishWizard() }))
         }
     }
-    ui.actions(page, listOf("Skip setup" to { finishWizard() }))
+    ui.link(page, "Skip setup", Palette.GREY) { finishWizard() }
 }
 
 private fun SettingsActivity.finishWizard() {

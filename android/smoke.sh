@@ -51,7 +51,7 @@ adb exec-out screencap -p > shots/wizard.png
 tap "Skip setup" || { echo "the first run shows no setup"; exit 1; }
 sleep 2
 # every section of the window, one after the other; the last is About, where the updates are
-for section in Keyboard Transcribe Languages History About; do
+for section in Keyboard Transcribe Models History About; do
   tap "$section" || { echo "the $section section is not in the bar"; exit 1; }
   sleep 2
   adb exec-out screencap -p > shots/section-$section.png
@@ -73,6 +73,10 @@ adb shell input swipe 360 $(row 4) 360 $(row 4) 1500 &
 sleep 1; adb exec-out screencap -p > shots/trackpad.png; wait
 adb shell input tap 36 $(row 4); shot symbols
 adb shell input tap 36 $(row 4); adb shell input tap 108 $(row 4); shot emoji
+# a hand held down offers its skin tones (Android 6 has none to offer): the people tab, then its first emoji
+adb shell input tap 200 $((top + 21 * 175 / 100)); sleep 1
+adb shell input swipe 45 $((top + 66 * 175 / 100)) 45 $((top + 66 * 175 / 100)) 900; shot skin
+[[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') -lt 24 ]] || adb logcat -d | grep 'tones offered' || { echo "no skin tones were offered"; exit 1; }
 # translation, end to end: the packs go where a download would put them, then the toolbar key translates
 packs=https://raw.githubusercontent.com/dkaraush/tinytranslate/7a5531ca12c0712394664dd7dc9f94d888c9a6c5/models
 for _ in 1 2 3 4 5; do adb root && break; sleep 3; done   # adbd sometimes closes the connection as it restarts
