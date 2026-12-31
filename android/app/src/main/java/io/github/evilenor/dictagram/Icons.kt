@@ -97,6 +97,82 @@ class Icons {
             "down" -> line(6f, 9f, 12f, 15f, 18f, 9f)
             "left" -> line(15f, 6f, 9f, 12f, 15f, 18f)
             "right" -> line(9f, 6f, 15f, 12f, 9f, 18f)
+            "keyboard" -> {
+                box(2.5f, 5.5f, 21.5f, 18.5f, 3f)
+                for (at in intArrayOf(6, 10, 14, 18)) line(at.toFloat(), 9.5f, at + 0.1f, 9.5f)
+                line(8f, 14.5f, 16f, 14.5f)
+            }
+            "file" -> {
+                line(14f, 2.5f, 6f, 2.5f, 6f, 21.5f, 18f, 21.5f, 18f, 6.5f, 14f, 2.5f, 14f, 6.5f, 18f, 6.5f)
+                line(9f, 12f, 15f, 12f)
+                line(9f, 16f, 15f, 16f)
+            }
+            "clock" -> { circle(12f, 12f, 9.5f); line(12f, 7f, 12f, 12f, 15.5f, 14f) }
+            "info" -> { circle(12f, 12f, 9.5f); line(12f, 11f, 12f, 16.5f); circle(12f, 7.8f, 0.6f) }
+            "sound", "mute" -> {
+                line(3f, 9.5f, 7f, 9.5f, 12f, 5f, 12f, 19f, 7f, 14.5f, 3f, 14.5f)
+                path.close()
+                if (name == "sound") {
+                    oval.set(10f, 8f, 17f, 16f)
+                    path.addArc(oval, -55f, 110f)
+                    oval.set(9f, 4.5f, 21f, 19.5f)
+                    path.addArc(oval, -55f, 110f)
+                } else {
+                    line(16f, 9f, 21f, 15f)
+                    line(21f, 9f, 16f, 15f)
+                }
+            }
+            "memory" -> {
+                box(6f, 6f, 18f, 18f, 2f)
+                for (at in intArrayOf(9, 15)) {
+                    val p = at.toFloat()
+                    line(p, 3f, p, 6f)
+                    line(p, 18f, p, 21f)
+                    line(3f, p, 6f, p)
+                    line(18f, p, 21f, p)
+                }
+            }
+            "text" -> { line(4f, 6f, 20f, 6f); line(4f, 11f, 20f, 11f); line(4f, 16f, 14f, 16f) }
+            "star" -> {
+                line(12f, 3f, 14.7f, 9f, 21f, 9.6f, 16.2f, 14f, 17.6f, 20.5f, 12f, 17f, 6.4f, 20.5f, 7.8f, 14f, 3f, 9.6f, 9.3f, 9f)
+                path.close()
+            }
+            "trash" -> {
+                line(4f, 7f, 20f, 7f)
+                line(9f, 7f, 9f, 4f, 15f, 4f, 15f, 7f)
+                line(6f, 7f, 7f, 21f, 17f, 21f, 18f, 7f)
+                line(10f, 11f, 10f, 17f)
+                line(14f, 11f, 14f, 17f)
+            }
+            "download" -> { line(12f, 3f, 12f, 15f); line(7f, 10f, 12f, 15f, 17f, 10f); line(4f, 20f, 20f, 20f) }
+            "shield" -> {
+                line(12f, 3f, 19.5f, 6f, 19.5f, 12f, 12f, 21f, 4.5f, 12f, 4.5f, 6f)
+                path.close()
+                line(9f, 11.5f, 11.3f, 14f, 15.5f, 9f)
+            }
+            "heart" -> {
+                path.moveTo(12f, 20f)
+                path.cubicTo(2f, 13.5f, 2.5f, 5f, 7.5f, 4.5f)
+                path.cubicTo(10f, 4.3f, 11.5f, 5.8f, 12f, 7f)
+                path.cubicTo(12.5f, 5.8f, 14f, 4.3f, 16.5f, 4.5f)
+                path.cubicTo(21.5f, 5f, 22f, 13.5f, 12f, 20f)
+                path.close()
+            }
+            "palette" -> {
+                circle(12f, 12f, 9.5f)
+                circle(8f, 9f, 1f)
+                circle(13f, 7.5f, 1f)
+                circle(17f, 11f, 1f)
+                circle(8.5f, 15f, 1f)
+            }
+            "vibrate" -> { box(8f, 3f, 16f, 21f, 2f); line(3.5f, 8f, 3.5f, 16f); line(20.5f, 8f, 20.5f, 16f) }
+            "words" -> {
+                line(4f, 4f, 4f, 20f, 20f, 20f, 20f, 4f)
+                path.close()
+                line(8f, 9f, 16f, 9f)
+                line(8f, 13f, 13f, 13f)
+            }
+            "close" -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
         }
         c.save()
         c.translate(x - size / 2, y - size / 2)

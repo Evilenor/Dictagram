@@ -13,7 +13,9 @@ mod overlay;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use dictagram::Word;
 use dictagram::asr::{self, Dictation, Engine, Kind};
+use dictagram::subs::Style;
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JShortArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
@@ -146,12 +148,14 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_spoken(mut env: 
 
 /// The language's code, a unit separator, and the text to type.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_evilenor_dictagram_Native_finish<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong) -> jstring {
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_finish<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, no_period: jboolean, latin_digits: jboolean,
+) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
         let s: &mut Speech = at(h)?;
         let live = s.live.take().ok_or("no dictation is running")?;
         let (lang, words) = live.finish(&mut s.engine)?;
-        give(env, &format!("{lang}\u{1f}{}", asr::tidy(&asr::join(&words), false, false)))
+        give(env, &format!("{lang}\u{1f}{}", asr::tidy(&asr::join(&words), no_period != 0, latin_digits != 0)))
     })
 }
 
@@ -160,6 +164,83 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_cancel(_: JNIEnv
     if let Ok(s) = at::<Speech>(h) {
         s.live = None;
     }
+}
+
+/// The person's choices: their words ("a name" or "heard = written", one a line), paragraphs,
+/// and whether a second language may fill the gaps.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_configure<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, words: JString<'a>, paragraphs: jboolean, mixed: jboolean,
+) {
+    guard(&mut env, (), |env| {
+        let text = read(env, &words)?;
+        let s: &mut Speech = at(h)?;
+        let (mut phrases, mut rules) = (Vec::new(), Vec::new());
+        let lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
+        for line in lines.filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            match line.split_once('=') {
+                Some((heard, written)) => rules.extend(asr::rule(heard, written)),
+                None => phrases.push(line.to_string()),
+            }
+        }
+        s.engine.phrases = phrases;
+        s.engine.rules = rules;
+        s.engine.mixed = mixed != 0;
+        s.engine.set_paragraphs(paragraphs != 0);
+        Ok(())
+    })
+}
+
+// One word of a file's transcript travels as "start RS end RS join RS text"; words are US apart.
+fn pack_words(words: &[Word]) -> String {
+    words
+        .iter()
+        .map(|w| format!("{}\u{1e}{}\u{1e}{}\u{1e}{}", w.start, w.end, u8::from(w.join), w.text))
+        .collect::<Vec<_>>()
+        .join("\u{1f}")
+}
+
+fn unpack_words(packed: &str) -> Vec<Word> {
+    packed
+        .split('\u{1f}')
+        .filter_map(|record| {
+            let mut field = record.splitn(4, '\u{1e}');
+            let start = field.next()?.parse().ok()?;
+            let end = field.next()?.parse().ok()?;
+            let join = field.next()? == "1";
+            Some(Word { text: field.next()?.to_string(), start, end, join })
+        })
+        .collect()
+}
+
+/// One piece of a file (mono, at its own `rate`): the language's code, a unit separator, and the
+/// words with their times counted from the start of the piece.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_transcribe<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, pcm: JShortArray<'a>, n: jint, rate: jint, forced: JString<'a>, hint: JString<'a>,
+) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let (forced, hint) = (read(env, &forced)?, read(env, &hint)?);
+        let mut raw = vec![0i16; n.max(0) as usize];
+        env.get_short_array_region(&pcm, 0, &mut raw).map_err(|e| e.to_string())?;
+        let audio: Vec<f32> = raw.iter().map(|&x| x as f32 / 32768.0).collect();
+        let audio = dictagram::wav::to_16k(audio, rate.max(0) as u32)?;
+        let s: &mut Speech = at(h)?;
+        let forced = Some(forced.as_str()).filter(|f| !f.is_empty());
+        let (lang, words) = dictagram::transcribe(&mut s.engine, &audio, forced, &hint, &mut |_, _| true)?;
+        give(env, &format!("{lang}\u{1f}{}", pack_words(&words)))
+    })
+}
+
+/// The words of a whole file as "srt", "vtt", "txt", "lrc" or "json".
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_subtitles<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, words: JString<'a>, format: JString<'a>, style: JString<'a>,
+) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let (words, format, style) = (read(env, &words)?, read(env, &format)?, read(env, &style)?);
+        give(env, &dictagram::render(&format, &unpack_words(&words), Style::from_name(&style)))
+    })
 }
 
 /// One direction, loaded from the packs in `dir`.

@@ -1,0 +1,349 @@
+package io.github.evilenor.dictagram
+
+import android.Manifest
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.text.format.DateFormat
+import android.view.View
+import android.widget.LinearLayout
+import java.io.File
+import java.util.Date
+
+private fun SettingsActivity.confirm(question: String, yes: String, act: () -> Unit) {
+    AlertDialog.Builder(this).setMessage(question)
+        .setPositiveButton(yes) { _, _ -> act() }
+        .setNegativeButton("Cancel", null)
+        .show()
+}
+
+private fun SettingsActivity.copy(text: String) {
+    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+        .setPrimaryClip(ClipData.newPlainText("Dictagram", text))
+    toast("Copied")
+}
+
+/** Android's own file window, to read or to save. */
+private fun SettingsActivity.ask(intent: Intent, request: Int) {
+    try {
+        startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE), request)
+    } catch (e: ActivityNotFoundException) {
+        toast("This phone has no file window")
+    }
+}
+
+// ---- Transcribe ----
+
+private fun SettingsActivity.chooseFile() = ask(
+    Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*", "application/ogg")),
+    SettingsActivity.PICK_FILE)
+
+private fun SettingsActivity.save(format: String) {
+    Transcriber.saving = format
+    val name = Transcriber.name.substringBeforeLast('.')
+    val kind = if (format == "txt") "text/plain" else "application/octet-stream"
+    ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType(kind).putExtra(Intent.EXTRA_TITLE, "$name.$format"),
+        SettingsActivity.SAVE_FILE)
+}
+
+private fun SettingsActivity.begin() {
+    if (!Models.ready(this)) {
+        toast("Download a language first")
+        return go("languages")
+    }
+    // only so that the progress can be seen in the shade; the work goes on either way
+    if (Build.VERSION.SDK_INT >= 33 &&
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+    }
+    Transcriber.start(this)
+    redraw()
+}
+
+internal fun SettingsActivity.transcribePage(page: LinearLayout) {
+    val state = Transcriber.state
+    if (state == Transcriber.IDLE) {
+        val card = ui.card(page, "file", "A recording or a video",
+            "Turned into text and subtitles on this phone. You can also share a file to Dictagram from another app.")
+        ui.actions(card.body, listOf("Choose a file" to { chooseFile() }))
+    } else {
+        val card = ui.card(page, "file", Transcriber.name, " ")
+        val bar = Bar(this)
+        ui.add(card.body, bar, 10)
+        bar.visibility = if (state == Transcriber.WORKING) View.VISIBLE else View.GONE
+        val text = ui.label("", 14f).apply {
+            maxLines = 14
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }
+        ui.add(card.body, text, 10)
+        when (state) {
+            Transcriber.READY -> ui.actions(card.body, listOf(
+                "Start" to { begin() },
+                "Another file" to { chooseFile() },
+                "Clear" to { Transcriber.clear(); redraw() },
+            ))
+            Transcriber.WORKING -> ui.actions(card.body, listOf("Stop" to { Transcriber.stop() }))
+            Transcriber.FAILED -> ui.actions(card.body, listOf(
+                "Try again" to { begin() },
+                "Another file" to { chooseFile() },
+            ))
+            else -> {
+                ui.actions(card.body, listOf(
+                    "Copy text" to { copy(Transcriber.render(this, "txt")) },
+                    "Share" to {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, Transcriber.render(this, "txt").take(100_000))
+                        startActivity(Intent.createChooser(send, "Share the text"))
+                    },
+                    "Another file" to { chooseFile() },
+                ))
+                ui.title(card.body, "Save as")
+                ui.actions(card.body, listOf(
+                    "SRT" to { save("srt") },
+                    "VTT" to { save("vtt") },
+                    "Text" to { save("txt") },
+                    "Lyrics LRC" to { save("lrc") },
+                    "JSON" to { save("json") },
+                ))
+            }
+        }
+        var shown = -1
+        live.add {
+            if (Transcriber.state != state) redraw()
+            else {
+                bar.percent = Transcriber.percent
+                card.hint.text = when (state) {
+                    Transcriber.READY -> Transcriber.note.ifEmpty { "Ready to start" }
+                    Transcriber.WORKING -> "${Transcriber.percent}%  \u00b7  ${Transcriber.note}"
+                    Transcriber.DONE -> Transcriber.note.ifEmpty { "Done" }
+                    else -> Transcriber.note
+                }
+                val words = Transcriber.words
+                if (words.length != shown) {
+                    shown = words.length
+                    val all = if (words.isEmpty()) "" else Transcriber.render(this, "txt")
+                    // while it works the newest words are the ones worth seeing
+                    text.text = if (state == Transcriber.WORKING) all.takeLast(600) else all.take(1500)
+                    text.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+                }
+            }
+        }
+    }
+    if (state != Transcriber.WORKING) {
+        ui.title(page, "Options")
+        val spoken = listOf("" to "Auto-Detect") + Models.installed(this).map { it to Models.name(it) }
+        val language = ui.card(page, "globe", "Spoken language", "Auto-Detect switches as the speaker does")
+        ui.chips(language.body, spoken, { prefs().getString("fileLanguage", "") ?: "" }) {
+            prefs().edit().putString("fileLanguage", it).apply()
+        }
+        ui.pick(page, "text", "Subtitles", "Standard for films, short for reels, or word by word", "subStyle",
+            "standard", listOf("standard" to "Standard", "short" to "Short", "words" to "Word by word")) { redraw() }
+        ui.note(page, "My words, paragraphs and Mixed speech from Dictation apply to files too.")
+    }
+}
+
+// ---- Languages ----
+
+internal fun SettingsActivity.languagesPage(page: LinearLayout) {
+    ui.tabs(page, listOf("Speech", "Translation", "Storage"), tab) { openTab(it) }
+    when (tab) {
+        1 -> translationPacks(page)
+        2 -> storage(page)
+        else -> speechPacks(page)
+    }
+}
+
+private fun SettingsActivity.speechPacks(page: LinearLayout) {
+    val list = ui.column()
+    val rows = ArrayList<() -> Unit>()
+    fun fill(query: String) {
+        list.removeAllViews()
+        rows.clear()
+        val found = Models.languagePacks.filter { Models.label(it).contains(query.trim(), ignoreCase = true) }
+        val (here, away) = found.partition { Models.has(this, it) }
+        fun row(pack: Pack) {
+            val chip = ui.chip("") {}
+            val card = ui.card(list, null, Models.label(pack), " ", chip)
+            val bar = Bar(this)
+            ui.add(card.body, bar, 8)
+            chip.setOnClickListener {
+                if (Models.has(this, pack)) {
+                    confirm("Delete ${Models.label(pack)}?", "Delete") {
+                        Models.delete(this, pack)
+                        redraw()
+                    }
+                } else Models.download(this, pack)
+            }
+            var last = -100
+            rows.add {
+                val percent = Models.progress[pack.name]
+                val has = percent == null && Models.has(this, pack)
+                val now = percent ?: if (has) -2 else -3
+                if (now != last) {
+                    last = now
+                    val size = "${pack.size / 1_000_000} MB"
+                    card.hint.text = when {
+                        has -> "Downloaded  \u00b7  $size"
+                        percent == null -> size
+                        percent < 0 -> "The download stopped. It continues where it was."
+                        else -> "Downloading  \u00b7  $percent% of $size"
+                    }
+                    bar.percent = percent ?: 0
+                    bar.visibility = if (percent != null && percent >= 0) View.VISIBLE else View.GONE
+                    chip.text = when {
+                        has -> "Delete"
+                        percent == null -> "Download"
+                        percent < 0 -> "Retry"
+                        else -> "$percent%"
+                    }
+                    ui.paint(chip, !has && percent == null)
+                }
+            }
+        }
+        if (here.isNotEmpty()) {
+            ui.title(list, "Downloaded")
+            here.forEach { row(it) }
+        }
+        if (away.isNotEmpty()) {
+            ui.title(list, "All languages")
+            away.forEach { row(it) }
+        }
+        if (found.isEmpty()) ui.note(list, "No language by that name")
+        rows.forEach { it() }
+    }
+    ui.search(page, "Type to search languages") { fill(it) }
+    ui.add(page, list)
+    fill("")
+    live.add { rows.forEach { it() } }
+}
+
+private fun SettingsActivity.translationPacks(page: LinearLayout) {
+    val target = Translation.target(this)
+    if (target.isNotEmpty()) packStatus(page, target)
+    ui.note(page, "Choose the language to translate into. Typed text is also translated back into your own.")
+    val list = ui.column()
+    fun fill(query: String) {
+        list.removeAllViews()
+        val found = Translation.languages.filter { Models.name(it).contains(query.trim(), ignoreCase = true) }
+        val installed = Translation.installed(this).toSet()
+        val (here, away) = found.partition { it in installed || it == target }
+        fun row(code: String) {
+            val on = code == target
+            val chip = ui.chip(if (on) "In use" else "Use") {
+                Translation.choose(this, if (on) "" else code)
+                if (!on && Translation.missing(this, code).isNotEmpty()) Translation.download(this, code)
+                redraw()
+            }
+            ui.paint(chip, on)
+            val card = ui.card(list, null, Models.name(code), if (code in installed) "Downloaded" else "", chip)
+            if (code in installed) ui.actions(card.body, listOf("Delete" to {
+                confirm("Delete ${Models.name(code)} translation?", "Delete") {
+                    for (part in listOf("", "_in", "_out")) File(Translation.dir(this), "$code$part.ttpack").delete()
+                    if (on) Translation.choose(this, "")
+                    redraw()
+                }
+            }))
+        }
+        if (here.isNotEmpty()) {
+            ui.title(list, "Yours")
+            here.forEach { row(it) }
+        }
+        if (away.isNotEmpty()) {
+            ui.title(list, "All languages")
+            away.forEach { row(it) }
+        }
+        if (found.isEmpty()) ui.note(list, "No language by that name")
+    }
+    ui.search(page, "Type to search languages") { fill(it) }
+    ui.add(page, list)
+    fill("")
+}
+
+private fun size(dir: File): Long = dir.listFiles()?.sumOf { if (it.isDirectory) size(it) else it.length() } ?: 0L
+
+private fun SettingsActivity.storage(page: LinearLayout) {
+    val translation = size(Translation.dir(this))
+    val speech = size(Models.dir(this)) - translation
+    ui.card(page, "memory", "Speech models", "${speech / 1_000_000} MB")
+    ui.card(page, "globe", "Translation", "${translation / 1_000_000} MB")
+    ui.card(page, "download", "Free on this phone", "%.1f GB".format(filesDir.usableSpace / 1e9))
+    if (speech + translation > 0) ui.actions(page, listOf("Delete all models" to {
+        confirm("Delete every downloaded language and translation?", "Delete") {
+            Models.dir(this).deleteRecursively()
+            redraw()
+        }
+    }))
+    ui.note(page, "Models are checked after downloading and kept where only Dictagram can read them.")
+}
+
+// ---- History ----
+
+internal fun SettingsActivity.historyPage(page: LinearLayout) {
+    ui.option(page, "clock", "Keep history", "Text only, on this phone. Audio is never saved.", "history", true)
+    val entries = History.all(this)
+    if (entries.isEmpty()) {
+        ui.note(page, "Nothing dictated yet")
+        return
+    }
+    val list = ui.column()
+    var query = ""
+    var limit = 40
+    fun fill() {
+        list.removeAllViews()
+        val found = History.all(this).filter { it.text.contains(query, ignoreCase = true) }
+        for (entry in found.take(limit)) {
+            val at = Date(entry.time)
+            val day = DateFormat.getMediumDateFormat(this).format(at)
+            val time = DateFormat.getTimeFormat(this).format(at)
+            val language = if (entry.language.isEmpty()) "" else "  \u00b7  ${Models.name(entry.language)}"
+            val card = ui.card(list, null, "$day, $time$language", if (entry.star) "Starred" else "")
+            card.title.textSize = 12.5f
+            card.title.setTextColor(Palette.GREY)
+            val words = ui.label(entry.text, 15f).apply {
+                maxLines = 8
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            }
+            ui.add(card.body, words, 4)
+            ui.actions(card.body, listOf(
+                "Copy" to { copy(entry.text) },
+                (if (entry.star) "Unstar" else "Star") to {
+                    History.star(this, entry)
+                    fill()
+                },
+                "Delete" to {
+                    History.delete(this, entry)
+                    fill()
+                },
+            ))
+        }
+        if (found.isEmpty()) ui.note(list, "Nothing matches")
+        if (found.size > limit) ui.actions(list, listOf("Show more" to {
+            limit += 40
+            fill()
+        }))
+    }
+    ui.search(page, "Type to search your dictations") {
+        query = it
+        fill()
+    }
+    ui.add(page, list)
+    fill()
+    ui.actions(page, listOf(
+        "Save as text" to {
+            ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, "dictagram-history.txt"), SettingsActivity.SAVE_HISTORY)
+        },
+        "Clear all but starred" to {
+            confirm("Delete every dictation that is not starred?", "Delete") {
+                History.clear(this, true)
+                redraw()
+            }
+        },
+    ))
+}

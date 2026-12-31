@@ -18,7 +18,8 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val w = MeasureSpec.getSize(widthSpec)
         // 476 x 312 dp on Windows; in landscape never over 45% of the screen
-        scale = minOf(w / 476f, resources.displayMetrics.heightPixels * 0.45f / 312f)
+        val small = Models.prefs(context).getString("panelSize", "normal") == "small"
+        scale = minOf(w / 476f, resources.displayMetrics.heightPixels * 0.45f / 312f) * if (small) 0.82f else 1f
         setMeasuredDimension(w, ceil(312 * scale).toInt())
     }
 
@@ -29,7 +30,10 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
         val image = bitmap?.takeIf { it.width == w && it.height == h }
             ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bitmap = it }
         val now = SystemClock.uptimeMillis()
-        Native.panelDraw(shared, voice?.state ?: DEMO, voice?.message ?: "", voice?.level ?: 0.4f,
+        var state = voice?.state ?: DEMO
+        // "voice only": the language and the wave, without the words
+        if (Models.prefs(context).getString("panelShows", "live") == "voice") state = state.substringBefore('\u001f')
+        Native.panelDraw(shared, state, voice?.message ?: "", voice?.level ?: 0.4f,
             (now - (voice?.born ?: born)) / 1000f, voice?.paused ?: false, voice?.finishing ?: false, scale, image)
         offset = (width - w) / 2f
         canvas.drawBitmap(image, offset, 0f, null)

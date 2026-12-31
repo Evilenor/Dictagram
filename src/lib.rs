@@ -4,6 +4,8 @@ pub mod wav;
 
 use std::path::{Path, PathBuf};
 
+pub use tinyasr::Word;
+
 /// Where the folder the user chose for the models is written down.
 pub fn models_choice() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Dictagram").join("models_path.txt")
@@ -30,14 +32,20 @@ pub fn models_dir() -> PathBuf {
 /// accurate pass, about fifteen times faster than replaying it as live speech. `step` is told how
 /// far it is and the words so far, and answers whether to go on.
 pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, step: &mut dyn FnMut(f32, &[tinyasr::Word]) -> bool) -> Result<(String, Vec<tinyasr::Word>), String> {
-    let audio = wav::load(path)?;
+    transcribe(e, &wav::load(path)?, forced, "", step)
+}
+
+/// `transcribe_file` for sound already in memory at 16 kHz mono. `hint` is the language the
+/// sound before this piece was in ("" to find out).
+pub fn transcribe(e: &mut asr::Engine, audio: &[f32], forced: Option<&str>, hint: &str, step: &mut dyn FnMut(f32, &[tinyasr::Word]) -> bool) -> Result<(String, Vec<tinyasr::Word>), String> {
     let mut lang = match forced {
         Some(l) => l.to_string(),
-        None => e.guess(&audio)?,
+        None if !hint.is_empty() => hint.to_string(),
+        None => e.guess(audio)?,
     };
     let mut words: Vec<tinyasr::Word> = Vec::new();
     let mut heard_to = 0;
-    for (a, b) in e.stretches(&audio, true) {
+    for (a, b) in e.stretches(audio, true) {
         if !step(a as f32 / audio.len() as f32, &words) {
             return Err("stopped".into());
         }
@@ -87,6 +95,11 @@ pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style, formats:
         written.push(out);
     }
     Ok(written)
+}
+
+/// The text of one output format: "srt", "vtt", "txt", "lrc" or "json".
+pub fn render(ext: &str, words: &[tinyasr::Word], style: subs::Style) -> String {
+    if ext == "txt" { asr::join(words) } else { dressed(ext, &subs::cues(words, style)) }
 }
 
 fn dressed(ext: &str, cues: &[subs::Cue]) -> String {

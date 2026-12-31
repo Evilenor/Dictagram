@@ -1,0 +1,376 @@
+package io.github.evilenor.dictagram
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.provider.OpenableColumns
+import android.util.Log
+import java.io.IOException
+import java.nio.ByteOrder
+
+/** A sound or video file to text and subtitles, all on the phone. One file at a time. */
+object Transcriber {
+    const val IDLE = 0
+    const val READY = 1
+    const val WORKING = 2
+    const val DONE = 3
+    const val FAILED = 4
+
+    @Volatile var state = IDLE
+        private set
+    @Volatile var name = ""
+        private set
+    @Volatile var percent = 0
+        private set
+    /** how far it is, or why it failed */
+    @Volatile var note = ""
+        private set
+    /** the words so far, packed as Native.transcribe makes them */
+    @Volatile var words = ""
+        private set
+    @Volatile private var stopped = false
+    private var source: Uri? = null
+    /** the format waiting while the person chooses where to save it */
+    @Volatile var saving = "srt"
+
+    fun style(c: Context) = Models.prefs(c).getString("subStyle", "standard") ?: "standard"
+
+    fun choose(c: Context, uri: Uri) {
+        if (state == WORKING) return
+        source = uri
+        name = displayName(c, uri)
+        words = ""
+        percent = 0
+        note = ""
+        state = READY
+    }
+
+    fun clear() {
+        if (state == WORKING) return
+        source = null
+        words = ""
+        note = ""
+        state = IDLE
+    }
+
+    fun start(c: Context) {
+        val uri = source ?: return
+        if (state == WORKING) return
+        state = WORKING
+        percent = 0
+        words = ""
+        note = "Reading the file\u2026"
+        stopped = false
+        val service = Intent(c, TranscribeService::class.java).setData(uri)
+            // the right to read the file lasts as long as the service does
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(service) else c.startService(service)
+        } catch (e: RuntimeException) {
+            Log.w("Dictagram", "transcribe: $e", e)
+            fail("Android did not let it start. Choose the file again.")
+        }
+    }
+
+    fun stop() {
+        stopped = true
+    }
+
+    /** The whole file in one of the formats "srt", "vtt", "txt", "lrc" or "json". */
+    fun render(c: Context, format: String) = Native.subtitles(words, format, style(c))
+
+    fun write(c: Context, uri: Uri) {
+        note = try {
+            val out = c.contentResolver.openOutputStream(uri) ?: throw IOException("no access")
+            out.use { it.write(render(c, saving).toByteArray()) }
+            "Saved ${displayName(c, uri)}"
+        } catch (e: Exception) {
+            Log.w("Dictagram", "save: $e", e)
+            "Not saved: ${e.message}"
+        }
+    }
+
+    private fun displayName(c: Context, uri: Uri): String = try {
+        c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: uri.lastPathSegment ?: "file"
+    } catch (e: RuntimeException) {
+        uri.lastPathSegment ?: "file"
+    }
+
+    private fun fail(why: String) {
+        note = why
+        state = FAILED
+    }
+
+    private fun time(seconds: Double): String {
+        val s = seconds.toLong()
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
+
+    /** Runs on the service's thread; [moved] is told after each piece. */
+    fun work(c: Context, moved: () -> Unit) {
+        val uri = source ?: return
+        var speech = 0L
+        var lang = ""
+        val all = StringBuilder()
+        try {
+            if (!Models.ready(c)) return fail("Download a language first")
+            speech = Native.open(Models.dir(c).path)
+            val prefs = Models.prefs(c)
+            Native.configure(speech, Words.read(c), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true))
+            val forced = prefs.getString("fileLanguage", "") ?: ""
+            read(c, uri) { pcm, n, rate, from, total ->
+                // dictation comes first
+                while (Voice.listening && !stopped) Thread.sleep(200)
+                if (!stopped) {
+                    val answer = Native.transcribe(speech, pcm, n, rate, forced, lang)
+                    lang = answer.substringBefore('\u001f')
+                    for (record in answer.substringAfter('\u001f').split('\u001f')) {
+                        val field = record.split('\u001e', limit = 4)
+                        if (field.size < 4) continue
+                        if (all.isNotEmpty()) all.append('\u001f')
+                        all.append(field[0].toFloat() + from.toFloat()).append('\u001e')
+                            .append(field[1].toFloat() + from.toFloat()).append('\u001e')
+                            .append(field[2]).append('\u001e').append(field[3])
+                    }
+                    words = all.toString()
+                    val done = from + n.toDouble() / rate
+                    percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+                    note = if (total > 0) "${time(done)} of ${time(total)}" else time(done)
+                    moved()
+                }
+                !stopped
+            }
+            if (stopped) {
+                note = "Stopped"
+                state = READY
+            } else if (words.isEmpty()) {
+                fail("No speech was found in this file")
+            } else {
+                percent = 100
+                note = ""
+                state = DONE
+            }
+        } catch (e: InterruptedException) {
+            state = READY
+        } catch (e: Exception) {
+            Log.w("Dictagram", "transcribe: $e", e)
+            fail("This file could not be read on this phone (${e.message ?: e.javaClass.simpleName})")
+        } catch (e: OutOfMemoryError) {
+            fail("This phone ran out of memory for this file")
+        } finally {
+            if (speech != 0L) Native.close(speech)
+        }
+    }
+
+    /**
+     * Decodes the file's first sound track with Android's own codecs and hands it over in pieces of
+     * about a minute, mono at the file's rate, cut where it is quiet. [piece] gets the samples, how
+     * many, their rate, where the piece starts and how long the file is (seconds), and answers
+     * whether to go on.
+     */
+    private fun read(c: Context, uri: Uri, piece: (ShortArray, Int, Int, Double, Double) -> Boolean) {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(c, uri, null)
+            var format: MediaFormat? = null
+            var mime = ""
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                val m = f.getString(MediaFormat.KEY_MIME) ?: continue
+                if (m.startsWith("audio/")) {
+                    extractor.selectTrack(i)
+                    format = f
+                    mime = m
+                    break
+                }
+            }
+            val track = format ?: throw IOException("it has no sound")
+            val total = if (track.containsKey(MediaFormat.KEY_DURATION)) track.getLong(MediaFormat.KEY_DURATION) / 1e6 else 0.0
+            var rate = track.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = track.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var floats = false
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder
+            decoder.configure(track, null, null, 0)
+            decoder.start()
+
+            var held = ShortArray(rate * 70)
+            var n = 0
+            var from = 0.0
+            var raw = ShortArray(8192)
+            var go = true
+            fun send(count: Int) {
+                if (count <= 0 || !go) return
+                go = piece(held, count, rate, from, total)
+                from += count.toDouble() / rate
+                held.copyInto(held, 0, count, n)
+                n -= count
+            }
+            val info = MediaCodec.BufferInfo()
+            var fed = false
+            var idle = 0
+            while (go && !stopped) {
+                if (!fed) {
+                    val i = decoder.dequeueInputBuffer(10_000)
+                    if (i >= 0) {
+                        val size = extractor.readSampleData(decoder.getInputBuffer(i)!!, 0)
+                        if (size < 0) {
+                            decoder.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            fed = true
+                        } else {
+                            decoder.queueInputBuffer(i, 0, size, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val o = decoder.dequeueOutputBuffer(info, 10_000)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val now = decoder.outputFormat
+                    send(n) // what was heard before the change keeps its rate
+                    rate = now.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = now.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    floats = Build.VERSION.SDK_INT >= 24 && now.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+                        now.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                    if (held.size < rate * 70) held = held.copyOf(rate * 70)
+                } else if (o >= 0) {
+                    idle = 0
+                    val out = decoder.getOutputBuffer(o)!!
+                    out.position(info.offset)
+                    out.limit(info.offset + info.size)
+                    out.order(ByteOrder.nativeOrder())
+                    val count: Int
+                    if (floats) {
+                        val from32 = out.asFloatBuffer()
+                        count = from32.remaining()
+                        if (raw.size < count) raw = ShortArray(count)
+                        for (i in 0 until count) raw[i] = (from32.get().coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                    } else {
+                        val from16 = out.asShortBuffer()
+                        count = from16.remaining()
+                        if (raw.size < count) raw = ShortArray(count)
+                        from16.get(raw, 0, count)
+                    }
+                    decoder.releaseOutputBuffer(o, false)
+                    val each = channels.coerceAtLeast(1)
+                    val frames = count / each
+                    if (held.size < n + frames) held = held.copyOf(n + frames + rate)
+                    for (f in 0 until frames) {
+                        var sum = 0
+                        for (ch in 0 until each) sum += raw[f * each + ch]
+                        held[n++] = (sum / each).toShort()
+                    }
+                    if (n >= rate * 60) send(quiet(held, n, rate))
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                } else if (fed && ++idle > 500) {
+                    break // a damaged file: the decoder never says it has finished
+                }
+            }
+            if (!stopped) send(n)
+        } finally {
+            try {
+                codec?.stop()
+            } catch (e: IllegalStateException) {
+                Log.w("Dictagram", "codec: $e")
+            }
+            codec?.release()
+            extractor.release()
+        }
+    }
+
+    /** The quietest tenth of a second in the last fifteen: a good place to cut. */
+    private fun quiet(pcm: ShortArray, n: Int, rate: Int): Int {
+        val step = rate / 10
+        var best = n
+        var least = Long.MAX_VALUE
+        var at = maxOf(step, n - rate * 15)
+        while (at + step <= n) {
+            var power = 0L
+            for (i in at until at + step) power += pcm[i].toLong() * pcm[i]
+            if (power < least) {
+                least = power
+                best = at + step / 2
+            }
+            at += step
+        }
+        return best
+    }
+}
+
+/** Keeps the app alive, with a note in the shade, while a file is being transcribed. */
+class TranscribeService : Service() {
+    private var running = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) {
+            Transcriber.stop()
+            if (!running) stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(NOTE, note())
+        if (!running) {
+            running = true
+            val lock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dictagram:transcribe")
+            lock.acquire(6 * 60 * 60 * 1000L) // the screen may go off; the work goes on
+            val notes = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            Thread {
+                try {
+                    Transcriber.work(applicationContext) { notes.notify(NOTE, note()) }
+                } finally {
+                    running = false
+                    if (lock.isHeld) lock.release()
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                    stopSelf()
+                }
+            }.start()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun note(): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            val notes = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            notes.createNotificationChannel(NotificationChannel("files", "Transcribing", NotificationManager.IMPORTANCE_LOW))
+            Notification.Builder(this, "files")
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(this)
+        }
+        var fixed = PendingIntent.FLAG_UPDATE_CURRENT
+        if (Build.VERSION.SDK_INT >= 23) fixed = fixed or PendingIntent.FLAG_IMMUTABLE
+        val open = Intent(this, SettingsActivity::class.java).putExtra("page", "transcribe")
+        val halt = Intent(this, TranscribeService::class.java).setAction(STOP)
+        @Suppress("DEPRECATION")
+        builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Transcribing ${Transcriber.name}")
+            .setContentText(Transcriber.note)
+            .setProgress(100, Transcriber.percent, Transcriber.percent == 0)
+            .setContentIntent(PendingIntent.getActivity(this, 2, open, fixed))
+            .addAction(android.R.drawable.ic_media_pause, "Stop", PendingIntent.getService(this, 3, halt, fixed))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+        return builder.build()
+    }
+
+    private companion object {
+        const val NOTE = 2
+        const val STOP = "stop"
+    }
+}

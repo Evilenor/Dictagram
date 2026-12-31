@@ -12,7 +12,11 @@ object Native {
     external fun language(speech: Long, forced: String)
     external fun feed(speech: Long, pcm: ShortArray, n: Int): String
     external fun spoken(speech: Long): String
-    external fun finish(speech: Long): String
+    external fun finish(speech: Long, noPeriod: Boolean, latinDigits: Boolean): String
+    external fun configure(speech: Long, words: String, paragraphs: Boolean, mixed: Boolean)
+    /** one piece of a file at [rate]: see native/src/lib.rs */
+    external fun transcribe(speech: Long, pcm: ShortArray, n: Int, rate: Int, forced: String, hint: String): String
+    external fun subtitles(words: String, format: String, style: String): String
     external fun cancel(speech: Long)
     external fun translatorOpen(dir: String, from: String, to: String, threads: Int): Long
     external fun translate(translator: Long, text: String, beam: Int): String

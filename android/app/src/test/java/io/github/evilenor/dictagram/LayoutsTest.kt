@@ -5,30 +5,62 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LayoutsTest {
-    private val all = listOf(Layouts.english(), Layouts.persian()) +
-        listOf(0, 1).flatMap { listOf(Layouts.symbols(it, false), Layouts.symbols(it, true)) }
+    private fun reachable(code: String) = Layouts.rows(Layouts.board(code)).flatten()
+        .filter { it.act == Act.TEXT }.flatMap { listOf(it.out) + it.more }.toSet()
 
-    private fun reachable(rows: List<List<Key>>) =
-        rows.flatten().filter { it.act == Act.TEXT }.flatMap { listOf(it.out) + it.more }.toSet()
-
-    @Test
-    fun everyPersianLetterIsOnAKeyOrALongPress() {
-        val keys = reachable(Layouts.persian())
-        for (letter in "آاأإبپتثجچحخدذرزژسشصضطظعغفقکگلمنوؤهةیئء") assertTrue("missing $letter", "$letter" in keys)
+    private fun has(code: String, letters: String) {
+        val keys = reachable(code)
+        for (letter in letters) assertTrue("$code is missing $letter", "$letter" in keys)
     }
 
     @Test
-    fun everyEnglishLetterHasAKey() {
-        val keys = reachable(Layouts.english())
-        for (letter in 'a'..'z') assertTrue("missing $letter", "$letter" in keys)
+    fun everyLetterOfEveryLanguageIsOnAKeyOrALongPress() {
+        val latin = "abcdefghijklmnopqrstuvwxyz"
+        has("en", latin)
+        has("fa", "آاأإبپتثجچحخدذرزژسشصضطظعغفقکگلمنوؤهةیئء")
+        has("az", "abcçdeəfgğhxıijkqlmnoöprsştuüvyzw")
+        has("tr", "abcçdefgğhıijklmnoöprsştuüvyzqwx")
+        has("ar", "ابتثجحخدذرزسشصضطظعغفقكلمنهويءأإآؤئةى")
+        has("ru", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+        has("uk", "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя")
+        has("de", latin + "äöüß")
+        has("fr", latin + "éèêàçùâîôûœ")
+        has("es", latin + "ñáéíóú")
+        has("it", latin + "àèéìòù")
+        has("pt", latin + "ãáàâçéêíóôõú")
     }
 
     @Test
-    fun rowsAreTenWideExceptTheNineLetterRow() {
-        for (rows in all) for (row in rows) {
-            val width = row.sumOf { it.weight.toDouble() }
-            assertTrue(row.joinToString { it.label }, width == 10.0 || (width == 9.0 && row.first().label == "a"))
+    fun rowsFitTheScreen() {
+        for (board in Layouts.boards) {
+            val rows = Layouts.rows(board) + listOf(0, 1).flatMap { Layouts.symbols(it, board) }
+            for (row in rows) {
+                val width = row.sumOf { it.weight.toDouble() }
+                // the nine-letter rows leave half a key on each side; twelve keys is the narrowest that stays usable
+                assertTrue(board.code + ": " + row.joinToString { it.label }, width in 9.0..12.0)
+            }
         }
+    }
+
+    @Test
+    fun everyLanguageHasASpaceBarAndAWayToTheSymbols() {
+        for (board in Layouts.boards) {
+            val acts = Layouts.rows(board).last().map { it.act }
+            assertTrue(board.code, Act.SPACE in acts && Act.SYMBOLS in acts && Act.ENTER in acts)
+        }
+    }
+
+    @Test
+    fun atLeastOneLanguageIsAlwaysChosen() {
+        assertEquals(listOf("en", "fa"), Layouts.chosen("fa,en").map { it.code })
+        assertEquals(listOf("en"), Layouts.chosen("").map { it.code })
+    }
+
+    @Test
+    fun capitalsFollowTheLanguage() {
+        assertEquals("İ", "i".uppercase(Layouts.board("tr").locale))
+        assertEquals("İ", "i".uppercase(Layouts.board("az").locale))
+        assertEquals("I", "i".uppercase(Layouts.board("en").locale))
     }
 
     @Test

@@ -14,6 +14,7 @@ import android.util.SparseArray
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import java.util.Locale
 import kotlin.math.abs
 
 /** The keyboard's colors. Dark like the dictation panel by default; light and "as the phone" can be chosen. */
@@ -52,14 +53,14 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private enum class Zone { BAR, KEYS, ARROWS }
 
     /** A key on the screen. Its texts are made once, not in every frame. */
-    private class Cell(val key: Key, val zone: Zone) {
+    private class Cell(val key: Key, val zone: Zone, locale: Locale) {
         val box = RectF()
         val label = plain(key.label)
-        val upper = plain(key.label.uppercase())
+        val upper = plain(key.label.uppercase(locale))
         val hint = plain(key.hint)
-        val hintUpper = plain(key.hint.uppercase())
+        val hintUpper = plain(key.hint.uppercase(locale))
         val choices = key.more.map { plain(it) }
-        val choicesUpper = key.more.map { plain(it.uppercase()) }
+        val choicesUpper = key.more.map { plain(it.uppercase(locale)) }
         var down = 0L
         var up = 0L
         /** shift was on when the key went down */
@@ -89,7 +90,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private val live = ArrayList<Cell>(8)
     private var theme = Theme(context)
     private var rows = emptyList<Pair<Zone, List<Cell>>>()
-    private var persian = Models.prefs(context).getBoolean("persian", false)
+    /** the languages chosen in settings, and the one being typed */
+    private var boards = chosen()
+    private var board = current()
     private var symbols = false
     private var page = 0
     private var shift = 0 // off, once, locked
@@ -100,6 +103,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private var haptics = true
     private var sound = false
     private var motion = true
+    private var autoCaps = true
+    private var high = 1f
+    private var hold = HOLD
 
     // animation: the frame's time, whether another frame is wanted, a sliding layout, the trackpad fade
     private var now = 0L
@@ -125,6 +131,11 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         popups = prefs.getBoolean("popups", true)
         haptics = prefs.getBoolean("haptics", true)
         sound = prefs.getBoolean("sound", false)
+        autoCaps = prefs.getBoolean("autoCaps", true)
+        high = when (prefs.getString("keyHeight", "normal")) { "small" -> 0.88f; "tall" -> 1.13f; else -> 1f }
+        hold = prefs.getString("longPress", null)?.toLongOrNull() ?: HOLD
+        boards = chosen()
+        board = current()
         motion = Motion.on(context)
         theme = Theme(context)
         symbols = false
@@ -133,9 +144,21 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         build()
     }
 
+    private fun chosen() = Layouts.chosen(Models.prefs(context).getString("boards", "en,fa") ?: "en,fa")
+
+    private fun current(): Board {
+        val prefs = Models.prefs(context)
+        // before there were more than two, only "persian" was kept
+        val code = prefs.getString("board", null) ?: if (prefs.getBoolean("persian", false)) "fa" else "en"
+        return boards.firstOrNull { it.code == code } ?: boards[0]
+    }
+
+    /** the language [step] places along from this one */
+    private fun beside(step: Int) = boards[(boards.indexOf(board) + step + boards.size) % boards.size]
+
     fun autoShift(on: Boolean) {
-        if (shift == 2 || persian || symbols) return
-        val next = if (on) 1 else 0
+        if (shift == 2 || board.rtl || symbols) return
+        val next = if (on && autoCaps) 1 else 0
         if (next != shift) {
             shift = next
             invalidate()
@@ -143,22 +166,18 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     }
 
     private fun build() {
-        fun cells(zone: Zone, keys: List<Key>) = zone to keys.map { Cell(it, zone) }
-        val letters = when {
-            symbols -> Layouts.symbols(page, persian)
-            persian -> Layouts.persian()
-            else -> Layouts.english()
-        }
+        fun cells(zone: Zone, keys: List<Key>) = zone to keys.map { Cell(it, zone, board.locale) }
+        val letters = if (symbols) Layouts.symbols(page, board) else Layouts.rows(board)
         val bar = listOf(Key("emoji", Act.EMOJI), Key("clipboard", Act.PASTE), Key("translate", Act.TRANSLATE), Key("logo", Act.MIC),
             Key("globe", Act.LANGUAGE), Key("gear", Act.SETTINGS))
         val list = mutableListOf(cells(Zone.BAR, bar))
-        if (numbers && !symbols) list.add(cells(Zone.KEYS, Layouts.digits(persian)))
+        if (numbers && !symbols) list.add(cells(Zone.KEYS, Layouts.digits(board)))
         letters.forEach { list.add(cells(Zone.KEYS, it)) }
         if (arrows) {
             // right-to-left layouts have the two side arrows the other way round
             val sides = listOf(Key("left", Act.LEFT), Key("right", Act.RIGHT))
             list.add(cells(Zone.ARROWS,
-                listOf(Key("up", Act.UP), Key("down", Act.DOWN)) + if (persian) sides.reversed() else sides))
+                listOf(Key("up", Act.UP), Key("down", Act.DOWN)) + if (board.rtl) sides.reversed() else sides))
         }
         rows = list
         live.clear()
@@ -169,9 +188,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     private fun landscape() = resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
     private fun tall(zone: Zone): Float = dp * when (zone) {
-        Zone.BAR -> if (landscape()) 36 else 42
-        Zone.KEYS -> if (landscape()) 40 else 52
-        Zone.ARROWS -> if (landscape()) 32 else 44
+        Zone.BAR -> if (landscape()) 36f else 42f
+        Zone.KEYS -> (if (landscape()) 40f else 52f) * high
+        Zone.ARROWS -> if (landscape()) 32f else 44f
     }
     private fun total(): Int = rows.sumOf { tall(it.first).toInt() }
 
@@ -204,7 +223,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         return null
     }
 
-    private fun shifted() = shift > 0 && !persian && !symbols
+    private fun shifted() = shift > 0 && !board.rtl && !symbols
 
     /** 1 while a finger is on the key, then fading to 0. */
     private fun heat(cell: Cell): Float {
@@ -337,7 +356,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             else -> {
                 val text = if (shifted() && key.label.length == 1) cell.upper else cell.label
                 val persianLetter = text[0] in '\u0600'..'\u06ff'
-                val size = if (persianLetter) 24f else 26f
+                // twelve keys in a row leave less room for each letter
+                val size = (if (persianLetter) 24f else 26f) - if (box.width() < 29 * dp) 4 else 0
                 if (key.hint == Layouts.MIC_HINT) icons.draw(c, "mic", cx, box.top + 11 * dp, 13 * dp, soft)
                 else if (key.hint.isNotEmpty()) {
                     val hint = if (shifted() && key.hint.length == 1) cell.hintUpper else cell.hint
@@ -371,7 +391,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         c.save()
         c.clipRect(box.left + 28 * dp, box.top, box.right - 28 * dp, box.bottom)
         middle(c, cell.label, cx + dx, cy, 16f, fade(theme.faint, 1f - part))
-        middle(c, if (persian) "English" else "فارسی", cx + dx + gap, cy, 16f, fade(theme.text, part))
+        middle(c, beside(if (dx > 0) 1 else -1).name, cx + dx + gap, cy, 16f, fade(theme.text, part))
         c.restore()
     }
 
@@ -444,16 +464,18 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     }
 
     private fun type(text: String) {
-        send(Act.TEXT, if (shifted()) text.uppercase() else text)
+        send(Act.TEXT, if (shifted()) text.uppercase(board.locale) else text)
         if (shift == 1) shift = 0
     }
 
     /** [from] is the side the finger went to: the new layout follows it in. */
     private fun switchLanguage(from: Int) {
-        persian = !persian
+        // with one language, the globe offers the phone's other keyboards
+        if (boards.size < 2) return send(Act.LANGUAGE, "")
+        board = beside(from)
         symbols = false
         shift = 0
-        Models.prefs(context).edit().putBoolean("persian", persian).apply()
+        Models.prefs(context).edit().putString("board", board.code).apply()
         build()
         slide(-from * width * 0.22f, 0f)
     }
@@ -522,9 +544,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             }
             Act.SPACE -> later(touch, 300) { touch.cursor = true; feedback(key); track(true) }
             else -> if (key.hint == Layouts.MIC_HINT) {
-                later(touch, HOLD) { touch.done = true; feedback(key); send(Act.MIC, "") }
+                later(touch, hold) { touch.done = true; feedback(key); send(Act.MIC, "") }
             } else if (key.more.isNotEmpty()) {
-                later(touch, HOLD) { touch.choice = 0; feedback(key) }
+                later(touch, hold) { touch.choice = 0; feedback(key) }
             }
         }
         invalidate()

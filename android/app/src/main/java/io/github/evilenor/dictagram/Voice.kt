@@ -3,6 +3,7 @@ package io.github.evilenor.dictagram
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
@@ -44,7 +45,36 @@ class Voice(
     var born = 0L
         private set
 
-    // the models give their memory back after two idle minutes
+    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val focus = AudioManager.OnAudioFocusChangeListener { }
+
+    companion object {
+        /** the microphone is in use: a file being transcribed waits (dictation comes first) */
+        @Volatile var listening = false
+            private set
+    }
+
+    private fun prefs() = Models.prefs(context)
+
+    private fun rest() {
+        engine.removeCallbacks(unload)
+        engine.postDelayed(unload, (prefs().getString("unload", "120")?.toLongOrNull() ?: 120L) * 1000)
+    }
+
+    /** other apps' music waits while the person speaks */
+    @Suppress("DEPRECATION")
+    private fun hush(on: Boolean) {
+        if (!on) audio.abandonAudioFocus(focus)
+        else if (prefs().getBoolean("muteOthers", true)) {
+            audio.requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        }
+    }
+
+    private fun click(effect: Int) {
+        if (prefs().getBoolean("sounds", true)) audio.playSoundEffect(effect, 0.6f)
+    }
+
+    // the models give their memory back once idle for as long as chosen
     private val unload = Runnable {
         if (speech != 0L) Native.close(speech)
         speech = 0L
@@ -66,11 +96,17 @@ class Voice(
         state = ""; message = ""; level = 0f; paused = false; finishing = false; spoken = ""
         born = SystemClock.uptimeMillis()
         engine.removeCallbacks(unload)
+        listening = true
+        click(AudioManager.FX_KEYPRESS_STANDARD)
+        hush(true)
         run(id) {
             samples = 0
             work = 0L
             if (speech == 0L) speech = Native.open(Models.dir(context).path)
-            Native.start(speech, Models.prefs(context).getString("speech", "") ?: "", Locale.getDefault().language)
+            val prefs = prefs()
+            Native.configure(speech, Words.read(context), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true))
+            // automatic detection leans to the language of the keyboard in use
+            Native.start(speech, prefs.getString("speech", "") ?: "", prefs.getString("board", null) ?: Locale.getDefault().language)
         }
         Thread { listen(id) }.start()
     }
@@ -81,9 +117,10 @@ class Voice(
 
     fun cancel() {
         turn++
+        listening = false
+        hush(false)
         engine.post { if (speech != 0L) Native.cancel(speech) }
-        engine.removeCallbacks(unload)
-        engine.postDelayed(unload, 120_000)
+        rest()
     }
 
     fun drop() {
@@ -117,6 +154,8 @@ class Voice(
             record = mic
             mic.startRecording()
             var stopAt = 0L
+            val silence = (prefs().getString("silence", "0")?.toLongOrNull() ?: 0L) * 1000
+            var loud = SystemClock.uptimeMillis()
             while (id == turn) {
                 if (finishing) {
                     // a short tail, so the last syllable is not cut
@@ -130,6 +169,10 @@ class Voice(
                 var sum = 0f
                 for (i in 0 until n) { val x = pcm[i] / 32768f; sum += x * x }
                 level = minOf(1f, sqrt(sum / n) * 8f)
+                val now = SystemClock.uptimeMillis()
+                if (level > 0.08f) loud = now
+                // only after something was said: a slow start is not the end
+                if (silence > 0 && now - loud > silence && state.contains('\u001f')) finishing = true
                 run(id) {
                     val before = SystemClock.uptimeMillis()
                     val next = Native.feed(speech, pcm, n)
@@ -148,14 +191,19 @@ class Voice(
         } finally {
             record?.release()
             level = 0f
+            if (id == turn) {
+                listening = false
+                hush(false)
+            }
         }
         if (finishing) run(id) {
+            click(AudioManager.FX_KEYPRESS_RETURN)
             val before = SystemClock.uptimeMillis()
-            val done = Native.finish(speech)
+            val done = Native.finish(speech, prefs().getBoolean("noPeriod", false), prefs().getBoolean("latinDigits", false))
             // numbers only, never the words: how fast this phone is
             val last = SystemClock.uptimeMillis() - before
             Log.i("Dictagram", "speech: ${samples / 16} ms of audio, $work ms recognizing, $last ms to finish")
-            engine.postDelayed(unload, 120_000)
+            rest()
             main.post { if (id == turn) typed(done.substringAfter('\u001f'), done.substringBefore('\u001f')) }
         }
     }

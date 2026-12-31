@@ -1,0 +1,296 @@
+package io.github.evilenor.dictagram
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.Toast
+
+internal fun SettingsActivity.prefs() = Models.prefs(this)
+
+internal fun SettingsActivity.toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+// ---- Dictation ----
+
+internal fun SettingsActivity.dictationPage(page: LinearLayout) {
+    ui.add(page, Hero(this) {
+        if (Models.ready(this)) "Tap the mic on the keyboard and speak" else "A few steps, then just speak"
+    }, 2)
+    setupCard(page)
+    ui.tabs(page, listOf("Voice", "Text", "Translate", "Panel"), tab) { openTab(it) }
+    when (tab) {
+        1 -> textTab(page)
+        2 -> translateTab(page)
+        3 -> panelTab(page)
+        else -> voiceTab(page)
+    }
+    tryField(page)
+}
+
+private class Step(val title: String, val hint: String, val done: () -> Boolean, val act: () -> Unit)
+
+private fun SettingsActivity.steps(): List<Step> {
+    val input = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    return listOf(
+        Step("Turn on the keyboard", "In Android's keyboard list",
+            { input.enabledInputMethodList.any { it.packageName == packageName } }) {
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        },
+        Step("Switch to Dictagram", "Choose it as the current keyboard", {
+            try {
+                Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+                    ?.startsWith("$packageName/") == true
+            } catch (e: SecurityException) {
+                false
+            }
+        }) { input.showInputMethodPicker() },
+        Step("Allow the microphone", "Used only while you dictate", {
+            Build.VERSION.SDK_INT < 23 ||
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        }) {
+            if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        },
+        Step("Download a language", "Once, about 30\u201340 MB", { Models.ready(this) }) { go("languages") },
+    )
+}
+
+/** Shown until every step is done. */
+private fun SettingsActivity.setupCard(page: LinearLayout) {
+    val steps = steps()
+    val state = steps.map { it.done() }
+    live.add { if (steps.map { it.done() } != state) redraw() }
+    if (state.all { it }) return
+    ui.title(page, "Get started")
+    steps.forEachIndexed { i, step ->
+        val badge = ui.label(if (state[i]) "\u2713" else "${i + 1}", 14f, Palette.TEXT, true).apply {
+            gravity = Gravity.CENTER
+            background = if (state[i]) ui.blue(15) else ui.shape(Palette.CHIP, 15)
+            minWidth = ui.dp(30)
+            minHeight = ui.dp(30)
+        }
+        ui.card(page, null, step.title, step.hint, badge) { step.act() }
+    }
+}
+
+private fun SettingsActivity.voiceTab(page: LinearLayout) {
+    val spoken = listOf("" to "Auto-Detect") + Models.installed(this).map { it to Models.name(it) }
+    val card = ui.card(page, "globe", "Spoken language", "Auto-Detect picks it sentence by sentence")
+    ui.chips(card.body, spoken, { prefs().getString("speech", "") ?: "" }) {
+        prefs().edit().putString("speech", it).apply()
+    }
+    ui.actions(card.body, listOf("Get languages" to { go("languages") }))
+    ui.option(page, "words", "Mixed speech", "Fill gaps with your other language", "mixed", true)
+    ui.pick(page, "clock", "Stop after silence", "Ends the dictation by itself", "silence", "0",
+        listOf("0" to "Off", "2" to "2 s", "4" to "4 s", "8" to "8 s"))
+    ui.option(page, "sound", "Sounds", "A soft tick when listening starts and ends", "sounds", true)
+    ui.option(page, "mute", "Pause other sound", "Music and videos wait while you speak", "muteOthers", true)
+    ui.pick(page, "memory", "Free memory when unused", "Models kept in memory start the next dictation sooner",
+        "unload", "120", listOf("30" to "After 30 seconds", "120" to "After 2 minutes", "300" to "After 5 minutes"))
+}
+
+private fun SettingsActivity.textTab(page: LinearLayout) {
+    ui.option(page, "text", "Divide into paragraphs", "Long text is easier to read", "paragraphs", true)
+    ui.option(page, "text", "Drop the last full stop", "For chat messages and search boxes", "noPeriod", false)
+    ui.option(page, "text", "Numbers as 0-9", "Instead of Persian or Arabic digits", "latinDigits", false)
+    val card = ui.card(page, "words", "My words", "One a line: a name to favour, or  heard = written. Saved as you type.")
+    val field = ui.field("Evilenor\n\u06af\u06cc\u062a \u0647\u0627\u0628 = GitHub").apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        minLines = 4
+        gravity = Gravity.TOP
+        textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        setText(Words.read(context))
+    }
+    field.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        override fun afterTextChanged(s: Editable?) {
+            Words.write(field.context, s.toString())
+        }
+    })
+    ui.add(card.body, field, 10)
+}
+
+private fun SettingsActivity.translateTab(page: LinearLayout) {
+    val target = Translation.target(this)
+    val known = (Translation.installed(this) + target).filter { it.isNotEmpty() }.distinct()
+    val card = ui.card(page, "globe", "Translate dictation to", "Done on this phone; nothing is sent")
+    ui.chips(card.body, listOf("" to "Off") + known.map { it to Models.name(it) }, { Translation.target(this) }) {
+        Translation.choose(this, it)
+        redraw()
+    }
+    ui.actions(card.body, listOf("More languages" to { go("languages", 1) }))
+    if (target.isNotEmpty()) packStatus(page, target)
+    ui.option(page, "text", "Type the original too", "The words as spoken, then the translation", "keepOriginal", false)
+    ui.option(page, "clock", "Translate while I speak", "Small phones translate when you finish", "livePreview", true)
+    ui.note(page, "The translate key on the keyboard also translates what you typed or selected.")
+}
+
+/** Whether the chosen translation is on the phone, and getting it. */
+internal fun SettingsActivity.packStatus(page: LinearLayout, target: String) {
+    val card = ui.card(page, "download", "${Models.name(target)} translation", " ")
+    val bar = Bar(this)
+    ui.add(card.body, bar, 8)
+    val get = ui.chip("Download") { Translation.download(this, target) }
+    ui.add(card.body, ui.line().apply { addView(get) }, 8)
+    var last = -100
+    live.add {
+        val percent = Translation.progress
+        if (percent != last) {
+            last = percent
+            val missing = if (percent >= 0) emptyList() else Translation.missing(this, target)
+            card.hint.text = when {
+                percent >= 0 -> "Downloading $percent%"
+                percent == Translation.FAILED -> "The download stopped"
+                missing.isEmpty() -> "Ready"
+                else -> "${(missing.sumOf { it.size } + 999_999) / 1_000_000} MB to download"
+            }
+            bar.percent = percent.coerceAtLeast(0)
+            bar.visibility = if (percent >= 0) View.VISIBLE else View.GONE
+            get.text = if (percent == Translation.FAILED) "Retry" else "Download"
+            get.visibility = if (percent < 0 && missing.isNotEmpty()) View.VISIBLE else View.GONE
+        }
+    }
+}
+
+private fun SettingsActivity.panelTab(page: LinearLayout) {
+    ui.add(page, PanelView(this, null) {}, 10)
+    ui.pick(page, "words", "What the panel shows", "", "panelShows", "live",
+        listOf("live" to "Your words", "voice" to "Voice only")) { redraw() }
+    ui.pick(page, "text", "Panel size", "", "panelSize", "normal",
+        listOf("small" to "Small", "normal" to "Normal")) { redraw() }
+}
+
+// ---- Keyboard ----
+
+internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
+    ui.tabs(page, listOf("Languages", "Layout", "Feel", "Look"), tab) { openTab(it) }
+    when (tab) {
+        1 -> {
+            ui.option(page, "keyboard", "Number row", "Digits always above the letters", "numbers", false)
+            ui.option(page, "keyboard", "Arrow keys", "A row under the space bar to move the cursor", "arrows", true)
+            ui.pick(page, "keyboard", "Key height", "", "keyHeight", "normal",
+                listOf("small" to "Small", "normal" to "Normal", "tall" to "Tall"))
+        }
+        2 -> {
+            ui.option(page, "text", "Key pop-ups", "The letter shows above your finger", "popups", true)
+            ui.option(page, "vibrate", "Vibrate on key press", "", "haptics", true)
+            ui.option(page, "sound", "Key sound", "", "sound", false)
+            ui.option(page, "text", "Capital letters by themselves", "At the start of a sentence", "autoCaps", true)
+            ui.option(page, "text", "Double space types a period", "", "quickPeriod", true)
+            ui.pick(page, "clock", "Long press", "How long to hold a key for its other letters", "longPress", "450",
+                listOf("250" to "Short", "450" to "Normal", "650" to "Long"))
+        }
+        3 -> {
+            ui.pick(page, "palette", "Theme", "", "theme", "dark",
+                listOf("dark" to "Dictagram", "light" to "Light", "phone" to "As phone"))
+            ui.option(page, "palette", "Animations", "Off also when the phone's animations are off", "animations", true)
+        }
+        else -> boardsTab(page)
+    }
+    tryField(page)
+}
+
+private fun SettingsActivity.boardsTab(page: LinearLayout) {
+    ui.note(page, "Swipe the space bar, or tap the globe, to change language.")
+    val chosen = Layouts.chosen(prefs().getString("boards", "en,fa") ?: "en,fa").map { it.code }.toMutableSet()
+    for (board in Layouts.boards) {
+        ui.switch(page, null, board.name, board.english, board.code in chosen) { on ->
+            if (on) chosen.add(board.code)
+            else if (chosen.size > 1) chosen.remove(board.code)
+            else {
+                toast("Keep at least one language")
+                return@switch redraw()
+            }
+            val codes = Layouts.boards.filter { it.code in chosen }.joinToString(",") { it.code }
+            prefs().edit().putString("boards", codes).apply()
+        }
+    }
+}
+
+// ---- About ----
+
+private val NEWS = listOf(
+    "Settings laid out like the Windows app",
+    "Sound and video files to text and subtitles",
+    "History of your dictations, and My words",
+    "Twelve keyboard languages",
+    "On-device translation of speech and typed text",
+)
+
+internal fun SettingsActivity.aboutPage(page: LinearLayout) {
+    val logo = ImageView(this).apply {
+        setImageResource(R.drawable.icon)
+        contentDescription = "Dictagram"
+    }
+    val brand = ui.card(page, null, "Dictagram ${Updater.version(this)}",
+        "Speak and it types. Your voice never leaves this phone.")
+    ui.add(brand.body, ui.line().apply { addView(logo, ui.dp(56), ui.dp(56)) }, 10)
+
+    val updates = ui.card(page, "download", "Updates", "New versions come from GitHub")
+    val check = ui.chip("Check now") {
+        val app = applicationContext
+        val update = Updater.found
+        Updater.status = if (update == null) "Checking" else "Starting the download"
+        Thread { if (update == null) Updater.check(app) else Updater.install(app, update) }.start()
+    }
+    ui.add(updates.body, ui.line().apply { addView(check) }, 10)
+    live.add {
+        updates.hint.text = Updater.status.ifEmpty { "New versions come from GitHub" }
+        check.text = Updater.found?.let { "Install ${it.version}" } ?: "Check now"
+    }
+    ui.option(page, "clock", "Update automatically", "Looks once a day", "autoUpdate", true) { Updater.schedule(this) }
+    if (Build.VERSION.SDK_INT >= 26 && !Updater.allowed(this)) {
+        ui.card(page, "download", "Allow updates to install", "Android asks this once") {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+        }
+    }
+
+    val privacy = ui.card(page, "shield", "Private by design")
+    for (line in listOf(
+        "Speech is recognized and translated on this phone. Audio is never saved or sent.",
+        "No accounts, no ads, no analytics.",
+        "The internet is used only to download models and updates.",
+        "In password fields there is no dictation, translation, history or key pop-up.",
+        "The app's data is left out of backups and phone-to-phone copies.",
+    )) ui.add(privacy.body, ui.label("\u2022 $line", 13f, Palette.GREY), 8)
+    ui.actions(privacy.body, listOf("Clear recent emoji" to {
+        prefs().edit().remove("emoji_recent").apply()
+        toast("Recent emoji cleared")
+    }))
+
+    val news = ui.card(page, "star", "What's new")
+    for (line in NEWS) ui.add(news.body, ui.label("\u2022 $line", 13f, Palette.GREY), 8)
+
+    val support = ui.card(page, "heart", "Support Dictagram", "Free and open source. Donations help it grow.")
+    ui.actions(support.body, listOf("Donate" to { open("https://the-evilenor.vercel.app/support") }))
+
+    val links = ui.card(page, "globe", "The Evilenor")
+    ui.actions(links.body, listOf(
+        "Website" to { open("https://the-evilenor.vercel.app") },
+        "GitHub" to { open("https://github.com/Evilenor") },
+        "X" to { open("https://x.com/evilenor0") },
+        "Telegram" to { open("https://t.me/TheEvilenor") },
+    ))
+
+    val built = ui.card(page, "info", "Built on")
+    ui.actions(built.body, listOf(
+        "TinyASR models" to { open("https://huggingface.co/TelegramMessenger/TinyASR") },
+        "tinyasr engine" to { open("https://github.com/dkaraush/tinyasr") },
+        "tinytranslate" to { open("https://github.com/dkaraush/tinytranslate") },
+        "Silero VAD" to { open("https://github.com/snakers4/silero-vad") },
+    ))
+    ui.card(page, "file", "Source code", "Open source, GPL-3.0") { open("https://github.com/Evilenor/Dictagram") }
+    ui.note(page, "An independent project, not made by or affiliated with Telegram.")
+}

@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.Toast
 
@@ -24,7 +25,8 @@ class DictagramIme : InputMethodService() {
         /** the keyboard is on screen: not the moment to replace the app */
         @Volatile var visible = false
         /** settings the keys are built from */
-        private val LOOK = setOf("theme", "numbers", "arrows", "popups", "haptics", "sound", "animations")
+        private val LOOK = setOf("theme", "numbers", "arrows", "popups", "haptics", "sound", "animations",
+            "keyHeight", "longPress", "autoCaps", "boards")
     }
 
     private lateinit var voice: Voice
@@ -187,6 +189,7 @@ class DictagramIme : InputMethodService() {
             Act.MIC -> dictate()
             Act.SETTINGS -> settings()
             Act.TRANSLATE -> translateTyped()
+            Act.LANGUAGE -> (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
             else -> {}
         }
     }
@@ -316,6 +319,8 @@ class DictagramIme : InputMethodService() {
         val from = language.ifEmpty { Languages.guess(text) }
         fun type(value: String) {
             currentInputConnection?.commitText("$value ", 1)
+            // never from a password or incognito field
+            if (!incognito) History.add(this, value, from)
             showKeys()
         }
         if (text.isBlank()) return showKeys()
