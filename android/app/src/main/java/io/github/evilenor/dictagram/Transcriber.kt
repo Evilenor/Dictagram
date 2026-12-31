@@ -40,6 +40,11 @@ object Transcriber {
     /** the words so far, packed as Native.transcribe makes them */
     @Volatile var words = ""
         private set
+    /** the lines as the person corrected them, packed as Native.cues makes them; "" while untouched */
+    @Volatile var edited = ""
+        private set
+    /** the subtitle style those lines were cut in: they stand only while it is the one chosen */
+    @Volatile private var editedStyle = ""
     @Volatile private var stopped = false
     private var source: Uri? = null
     /** the format waiting while the person chooses where to save it */
@@ -52,6 +57,7 @@ object Transcriber {
         source = uri
         name = displayName(c, uri)
         words = ""
+        edited = ""
         percent = 0
         note = ""
         state = READY
@@ -61,6 +67,7 @@ object Transcriber {
         if (state == WORKING) return
         source = null
         words = ""
+        edited = ""
         note = ""
         state = IDLE
     }
@@ -71,6 +78,7 @@ object Transcriber {
         state = WORKING
         percent = 0
         words = ""
+        edited = ""
         note = "Reading the file\u2026"
         stopped = false
         val service = Intent(c, TranscribeService::class.java)
@@ -89,7 +97,24 @@ object Transcriber {
     }
 
     /** The whole file in one of the formats "srt", "vtt", "txt", "lrc" or "json". */
-    fun render(c: Context, format: String) = Native.subtitles(words, format, style(c))
+    fun render(c: Context, format: String) =
+        if (corrected(c)) Native.renderCues(edited, format) else Native.subtitles(words, format, style(c))
+
+    /** Lines cut another way are other lines; going back to the style brings the corrections back. */
+    fun corrected(c: Context) = edited.isNotEmpty() && editedStyle == style(c)
+
+    private fun packed(c: Context) = if (corrected(c)) edited else Native.cues(words, style(c))
+
+    /** The subtitle lines: when each starts, in seconds, and what it says. */
+    fun lines(c: Context): List<Pair<Float, String>> = packed(c).split('\u001f').mapNotNull {
+        val field = it.split('\u001e', limit = 3)
+        if (field.size < 3) null else field[0].toFloat() to field[2]
+    }
+
+    fun correct(c: Context, at: Int, text: String) {
+        edited = correctCue(packed(c), at, text)
+        editedStyle = style(c)
+    }
 
     fun write(c: Context, uri: Uri) {
         note = try {
@@ -384,4 +409,18 @@ class TranscribeService : Service() {
         const val NOTE = 2
         const val STOP = "stop"
     }
+}
+
+/**
+ * [packed] with the words of line [at] replaced; a line left empty is taken out, but never the last one.
+ * No Android code, so CI can unit test it.
+ */
+internal fun correctCue(packed: String, at: Int, text: String): String {
+    val rows = packed.split('\u001f').toMutableList()
+    val field = rows.getOrNull(at)?.split('\u001e', limit = 3) ?: return packed
+    if (field.size < 3) return packed
+    val said = text.replace(Regex("[\\s\u001e\u001f]+"), " ").trim()
+    if (said.isNotEmpty()) rows[at] = "${field[0]}\u001e${field[1]}\u001e$said"
+    else if (rows.size > 1) rows.removeAt(at)
+    return rows.joinToString("\u001f")
 }

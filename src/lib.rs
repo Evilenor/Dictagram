@@ -102,7 +102,7 @@ pub fn render(ext: &str, words: &[tinyasr::Word], style: subs::Style) -> String 
     if ext == "txt" { asr::join(words) } else { dressed(ext, &subs::cues(words, style)) }
 }
 
-fn dressed(ext: &str, cues: &[subs::Cue]) -> String {
+pub fn dressed(ext: &str, cues: &[subs::Cue]) -> String {
     match ext {
         "vtt" => subs::vtt(cues),
         "lrc" => subs::lrc(cues),

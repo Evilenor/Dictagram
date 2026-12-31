@@ -19,6 +19,9 @@ object Native {
     /** one piece of a file at [rate]: see native/src/lib.rs */
     external fun transcribe(speech: Long, pcm: ShortArray, n: Int, rate: Int, forced: String, hint: String): String
     external fun subtitles(words: String, format: String, style: String): String
+    /** the subtitle lines to correct by hand, and a file made from them: see native/src/lib.rs */
+    external fun cues(words: String, style: String): String
+    external fun renderCues(cues: String, format: String): String
     external fun cancel(speech: Long)
     external fun translatorOpen(dir: String, from: String, to: String, threads: Int): Long
     external fun translate(translator: Long, text: String, beam: Int): String

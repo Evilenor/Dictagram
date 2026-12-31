@@ -135,6 +135,7 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
             }
         }
     }
+    if (state == Transcriber.DONE) subtitleLines(page)
     if (state != Transcriber.WORKING) {
         ui.title(page, "Options")
         val spoken = listOf("" to "Auto-Detect") + Models.installed(this).map { it to Models.name(it) }

@@ -189,6 +189,23 @@ adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -15
 [[ $finished == 1 ]] || { echo "the file was not transcribed"; exit 1; }
 words=$(adb logcat -d | grep -o 'transcribed [0-9]* words' | tail -1 | grep -o '[0-9]\+')
 [[ ${words:-0} -ge 5 ]] || { echo "too few words came out of the clip: ${words:-none}"; exit 1; }
+# a line of the subtitles is fixed by hand: opened from the list under the file, typed into, kept
+for _ in $(seq 8); do
+  if look 'text="0:0[0-9]"'; then break; fi
+  adb shell input swipe 360 1200 360 600 300; sleep 2
+done
+tap "0:0[0-9]" || { echo "no subtitle lines under the file"; exit 1; }
+sleep 4
+adb shell input text zzfixed
+sleep 2
+adb exec-out screencap -p > shots/subtitle-fix.png
+tap "[Kk][Ee][Ee][Pp]" || { echo "the line did not open for fixing"; exit 1; }
+sleep 3
+has "zzfixed" || { echo "the fixed line is not in the list"; exit 1; }
+adb exec-out screencap -p > shots/subtitle-fixed.png
+# back to the top of the page, where the copy button is
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page transcribe
+sleep 5
 # clipboard history, end to end: the text just transcribed is copied, offered above the keys, then found in the history
 tap "[Cc]opy text" || { echo "the Files page did not offer to copy the text"; exit 1; }
 sleep 8   # Android 13 and later show a preview of the copy over the keys for a moment

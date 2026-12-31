@@ -254,6 +254,41 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_subtitles<'a>(
     })
 }
 
+/// The subtitle lines of a file, for correcting by hand: start, end and words with U+001E between them, and
+/// U+001F between lines.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_cues<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, words: JString<'a>, style: JString<'a>,
+) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let (words, style) = (read(env, &words)?, read(env, &style)?);
+        let rows: Vec<String> = dictagram::subs::cues(&unpack_words(&words), Style::from_name(&style))
+            .iter()
+            .map(|c| format!("{}\u{1e}{}\u{1e}{}", c.start, c.end, c.text()))
+            .collect();
+        give(env, &rows.join("\u{1f}"))
+    })
+}
+
+/// Lines as [`Java_io_github_evilenor_dictagram_Native_cues`] packs them, perhaps corrected, as a file.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_renderCues<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, cues: JString<'a>, format: JString<'a>,
+) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let (cues, format) = (read(env, &cues)?, read(env, &format)?);
+        let cues: Vec<dictagram::subs::Cue> = cues
+            .split('\u{1f}')
+            .filter_map(|row| {
+                let mut field = row.splitn(3, '\u{1e}');
+                let (start, end) = (field.next()?.parse().ok()?, field.next()?.parse().ok()?);
+                Some(dictagram::subs::Cue { start, end, lines: vec![field.next()?.to_string()] })
+            })
+            .collect();
+        give(env, &dictagram::dressed(&format, &cues))
+    })
+}
+
 /// One direction, loaded from the packs in `dir`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_translatorOpen<'a>(
