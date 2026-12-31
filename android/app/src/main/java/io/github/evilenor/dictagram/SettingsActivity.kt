@@ -229,7 +229,12 @@ class SettingsActivity : Activity() {
             // takes the first focus, so a page opens at the top and no keyboard pops up
             isFocusableInTouchMode = true
         }
-        scroll = ScrollView(this).apply { addView(content) }
+        // what scrolls under the header or the tabs fades out instead of being cut
+        scroll = ScrollView(this).apply {
+            addView(content)
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(ui.dp(20))
+        }
         main.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         nav = ui.column().apply {
             orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
