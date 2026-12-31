@@ -9,6 +9,8 @@ adb shell wm size; adb shell wm density
 [[ $(adb shell wm size) == *720x1560* && $(adb shell wm density) == *280* ]] || { echo "the emulator does not have the A20's screen"; exit 1; }
 adb install -r apk/emulator-x86_64.apk
 adb logcat -c
+# whatever stops the test, the log says why
+trap 'adb logcat -d > shots/logcat-exit.txt 2>/dev/null || true; grep -A30 "FATAL EXCEPTION" shots/logcat-exit.txt | head -45 || true' EXIT
 # Android 14 takes a moment to list a freshly installed keyboard
 for _ in $(seq 30); do adb shell ime enable $P/.DictagramIme && break; sleep 2; done
 adb shell ime set $P/.DictagramIme
