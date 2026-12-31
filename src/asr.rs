@@ -982,19 +982,40 @@ const SPOKEN: &[(&str, Said)] = {
         ("exclamation mark", Mark("!")), ("exclamation point", Mark("!")), ("colon", Mark(":")), ("semicolon", Mark(";")),
         ("new line", Break("\n")), ("newline", Break("\n")), ("new paragraph", Break("\n\n")),
         ("open parenthesis", Open("(")), ("close parenthesis", Mark(")")), ("open quote", Open("“")), ("close quote", Mark("”")),
+        ("open quotes", Open("“")), ("close quotes", Mark("”")),
         ("delete word", DropWord), ("delete sentence", DropSentence), ("delete line", DropLine),
         ("نقطه", Mark(".")), ("ویرگول", Mark("،")), ("نقطه ویرگول", Mark("؛")), ("دو نقطه", Mark(":")),
         ("علامت سوال", Mark("؟")), ("علامت سؤال", Mark("؟")), ("علامت تعجب", Mark("!")),
         ("خط بعد", Break("\n")), ("سطر بعد", Break("\n")), ("خط جدید", Break("\n")), ("پاراگراف جدید", Break("\n\n")),
         ("پرانتز باز", Open("(")), ("پرانتز بسته", Mark(")")), ("گیومه باز", Open("«")), ("گیومه بسته", Mark("»")),
+        ("نقل قول باز", Open("«")), ("نقل قول بسته", Mark("»")),
         ("کلمه رو پاک کن", DropWord), ("کلمه را پاک کن", DropWord), ("پاک کردن کلمه", DropWord),
         ("جمله رو پاک کن", DropSentence), ("جمله را پاک کن", DropSentence), ("پاک کردن جمله", DropSentence),
-        ("خط رو پاک کن", DropLine), ("خط را پاک کن", DropLine),
+        ("خط رو پاک کن", DropLine), ("خط را پاک کن", DropLine), ("پاک کردن خط", DropLine),
         ("nokta", Mark(".")), ("virgül", Mark(",")), ("soru işareti", Mark("?")), ("ünlem işareti", Mark("!")),
         ("yeni satır", Break("\n")), ("yeni paragraf", Break("\n\n")),
         ("nöqtə", Mark(".")), ("vergül", Mark(",")), ("sual işarəsi", Mark("?")), ("nida işarəsi", Mark("!")), ("yeni sətir", Break("\n")),
     ]
 };
+
+/// The list Settings shows: what you get, then what to say in English and in Persian.
+pub const COMMAND_LIST: [(&str, &str, &str); 15] = [
+    (".", "period", "نقطه"),
+    (",", "comma", "ویرگول"),
+    ("?", "question mark", "علامت سوال"),
+    ("!", "exclamation mark", "علامت تعجب"),
+    (":", "colon", "دو نقطه"),
+    (";", "semicolon", "نقطه ویرگول"),
+    ("(", "open parenthesis", "پرانتز باز"),
+    (")", "close parenthesis", "پرانتز بسته"),
+    ("“  «", "open quote", "نقل قول باز"),
+    ("”  »", "close quote", "نقل قول بسته"),
+    ("↵", "new line", "خط بعد"),
+    ("¶", "new paragraph", "پاراگراف جدید"),
+    ("⌫", "delete word", "کلمه رو پاک کن"),
+    ("⌫", "delete sentence", "جمله رو پاک کن"),
+    ("⌫", "delete line", "خط رو پاک کن"),
+];
 
 /// Nobody ends a sentence with these, so a command word after one is meant as a word.
 const ARTICLES: [&str; 13] = ["a", "an", "the", "each", "یک", "یه", "هر", "چند", "این", "اون", "آن", "همین", "bir"];
@@ -1178,6 +1199,20 @@ mod tests {
         assert_eq!(say("it was a period of calm period"), "it was a period of calm.");
         assert_eq!(say("add a comma here"), "add a comma here");
         assert_eq!(say("I want that period"), "I want that.");
+    }
+
+    #[test]
+    fn every_listed_command_works() {
+        for (_, english, persian) in COMMAND_LIST {
+            for phrase in [english, persian] {
+                assert!(SPOKEN.iter().any(|s| s.0 == phrase), "{phrase} is listed but not heard");
+            }
+        }
+        let say = |t: &str| tidy(t, false, false, true);
+        assert_eq!(say("گفت نقل قول باز سلام نقل قول بسته"), "گفت «سلام»");
+        assert_eq!(say("سلام خط بعد دنیا پاک کردن خط"), "سلام\n");
+        // the recognizer's own comma gives way to the one you asked for
+        assert_eq!(say("سلام، ویرگول خوبی"), "سلام، خوبی");
     }
 
     #[test]

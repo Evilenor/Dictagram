@@ -3,7 +3,7 @@ new|AI agents|One click connects Claude, Codex, Cursor and more
 new|Agent switch|Turn the agent server off when you do not use it
 new|Portable version|Carry one folder, your models go with it
 new|My words|Add names and fixes right inside the app
-new|Spoken punctuation|Say “comma”, “new line” or “delete word”
+new|Spoken punctuation|English and Persian, with the list in Settings
 new|Version history|Every release and what it brought
 better|Update notices|Sooner, and retried on a weak connection
 @0.1.6|2026-12-31|Paste again, redo and a command line

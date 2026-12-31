@@ -359,10 +359,39 @@ impl Page<'_> {
             Icon::Cross => '\u{E711}', Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
-            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => '\u{E946}', Icon::Field => '\u{E8AC}', Icon::Pick => '\u{E90E}', Icon::Note => '\u{E8BD}', Icon::Tap => '\u{E7C9}',
+            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => return self.info_mark(x + 14.0 * self.s, y + 14.0 * self.s, c), Icon::Field => '\u{E8AC}', Icon::Pick => '\u{E90E}', Icon::Note => '\u{E8BD}', Icon::Tap => '\u{E7C9}',
         };
         let s = self.s;
         self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
+    }
+
+    /// A ringed "i", drawn here so it sits dead centre and weighs as much as its neighbours.
+    fn info_mark(&mut self, cx: f32, cy: f32, c: Rgba) {
+        let s = self.s;
+        crate::canvas::ring(&mut self.pix, cx, cy, 7.3 * s, c, 1.15 * s);
+        disc(&mut self.pix, cx, cy - 3.4 * s, 1.0 * s, c);
+        crate::canvas::line(&mut self.pix, (cx, cy - 0.6 * s), (cx, cy + 3.5 * s), c, 1.45 * s);
+    }
+
+    /// What can be said while Spoken punctuation is on.
+    fn command_list(&mut self) {
+        let (s, x, w) = (self.s, self.x, self.w);
+        let list = dictagram::asr::COMMAND_LIST;
+        self.title("What you can say");
+        self.heading();
+        let (y, row) = (self.y, 28.0 * s);
+        let tall = row * list.len() as f32 + 46.0 * s;
+        self.card([x, y, w, tall], 14.0);
+        let (first, second, third) = (x + 20.0 * s, x + w * 0.34, x + w - 20.0 * s - w * 0.32);
+        for (i, (gives, english, persian)) in list.into_iter().enumerate() {
+            let at = y + 10.0 * s + row * i as f32;
+            self.text(gives, first, at + 2.0 * s, w * 0.30, 16.0, WHITE, true, Some(Align::Left));
+            self.text(english, second, at + 4.0 * s, w * 0.32, 13.0, WHITE, false, Some(Align::Left));
+            self.text(persian, third, at + 4.0 * s, w * 0.32, 13.0, WHITE, false, Some(Align::Right));
+        }
+        let at = y + 14.0 * s + row * list.len() as f32;
+        self.text("Turkish and Azerbaijani marks work too. Deleting reaches only this dictation.", first, at, w - 40.0 * s, 11.5, GREY, false, Some(Align::Left));
+        self.y += tall + 10.0 * s;
     }
 
     /// A sheet with a sound wave on it: a recording that becomes text.
@@ -1716,9 +1745,12 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
                 row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
                 row("Drop the last full stop", "For chat messages and search boxes", Right::Switch(m.no_period), Item::NoPeriod),
                 row("Numbers as 0-9", "Instead of Persian or Arabic digits", Right::Switch(m.latin_digits), Item::Digits),
-                row("Spoken punctuation", "Say \u{201c}comma\u{201d}, \u{201c}new line\u{201d} or \u{201c}delete word\u{201d}", Right::Switch(m.voice_commands), Item::Commands),
+                row("Spoken punctuation", "Say marks and edits, in English or Persian", Right::Switch(m.voice_commands), Item::Commands),
                 row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
             ]);
+            if m.voice_commands {
+                g.command_list();
+            }
             }
             if section == 3 {
             g.title("After you speak");
