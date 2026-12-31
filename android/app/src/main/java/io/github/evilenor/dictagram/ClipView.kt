@@ -12,9 +12,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /**
@@ -23,7 +25,7 @@ import kotlin.math.abs
  */
 class ClipView(
     context: Context,
-    private val paste: (String) -> Unit,
+    private val paste: (Clip) -> Unit,
     private val back: () -> Unit,
 ) : LinearLayout(context) {
 
@@ -97,15 +99,18 @@ class ClipView(
         removeCallbacks(forget)
         forget.run()
         fill()
+        Clips.tidy(context)
         scroll.scrollTo(0, 0)
     }
+
+    fun refresh() = fill()
 
     private fun fill() {
         list.removeAllViews()
         list.setPadding(px(6), px(3), px(6), px(3))
         val clips = Clips.all(context)
         if (clips.isEmpty()) {
-            val empty = word("Text you copy shows up here.\nPin a copy to keep it.", theme.faint, null)
+            val empty = word("Text and pictures you copy show up here.\nPin a copy to keep it.", theme.faint, null)
             list.addView(empty, LayoutParams.MATCH_PARENT, px(120))
         }
         for (clip in clips) {
@@ -136,7 +141,7 @@ class ClipView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(px(12), px(6), px(4), px(6))
         }
-        row.addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(if (clip.pic) picture(clip) else text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         val pin = Pin(clip.pinned)
         pin.contentDescription = if (clip.pinned) "Unpin" else "Pin"
         pin.setOnClickListener {
@@ -144,9 +149,30 @@ class ClipView(
             fill()
         }
         row.addView(pin, px(46), px(48))
-        row.setOnClickListener { paste(clip.text) }
+        row.setOnClickListener { paste(clip) }
         swipe(row, clip)
         return row
+    }
+
+    /** a small copy of the picture, read off the main thread so the list opens at once */
+    private fun picture(clip: Clip) = ImageView(context).apply {
+        contentDescription = "Picture"
+        scaleType = ImageView.ScaleType.FIT_START
+        minimumHeight = px(84)
+        maxHeight = px(84)
+        adjustViewBounds = true
+        setPadding(px(12), px(6), px(4), px(6))
+        val file = Pics.file(context, clip.text) ?: return@apply
+        val side = px(96)
+        // one at a time: many pinned pictures must not all be decoded at once on a weak phone
+        loader.execute {
+            val small = Pics.thumb(file, side)
+            post { setImageBitmap(small) }
+        }
+    }
+
+    private companion object {
+        val loader = Executors.newSingleThreadExecutor()
     }
 
     private fun remove(clip: Clip) {

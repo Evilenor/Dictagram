@@ -28,6 +28,9 @@
                 <data android:mimeType="application/ogg" />
             </intent-filter>
         </activity>
+        <!-- a copied picture, readable only by the app it is pasted into, see Pics.kt -->
+        <provider android:name=".PicProvider" android:authorities="${applicationId}.pics" android:exported="false"
+            android:grantUriPermissions="true" />
         <service android:name=".DictagramIme" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
             <meta-data android:name="android.view.im" android:resource="@xml/method" />

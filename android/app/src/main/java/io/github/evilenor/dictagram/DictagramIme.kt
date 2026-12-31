@@ -2,6 +2,7 @@ package io.github.evilenor.dictagram
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -18,6 +19,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
@@ -44,7 +47,7 @@ class DictagramIme : InputMethodService() {
     /** only the phone's current keyboard hears of copies made in other apps */
     private val copies = ClipboardManager.OnPrimaryClipChangedListener {
         // a copy made in a password or private field is not kept, and not offered
-        if (incognito) Clips.used() else Clips.copied(this)
+        if (incognito) Clips.skip(this) else Clips.copied(this)
         later()
     }
     private var lastSpace = 0L
@@ -98,7 +101,7 @@ class DictagramIme : InputMethodService() {
         keyboard.glided = ::glide
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
         val faces = EmojiView(this, ::key, ::backToKeys) { !incognito }.apply { visibility = View.GONE }
-        val copied = ClipView(this, ::insert, ::backToKeys).apply { visibility = View.GONE }
+        val copied = ClipView(this, { if (it.pic) insertPicture(it) else insert(it.text) }, ::backToKeys).apply { visibility = View.GONE }
         keys = keyboard
         panel = dictation
         emoji = faces
@@ -536,6 +539,8 @@ class DictagramIme : InputMethodService() {
         val keyboard = keys ?: return
         val history = clips ?: return
         under(history)
+        // what was copied while another keyboard was in use is taken now
+        if (!incognito) Clips.copied(this, true) { history.refresh() }
         history.open()
         keyboard.visibility = View.GONE
         history.visibility = View.VISIBLE
@@ -545,6 +550,27 @@ class DictagramIme : InputMethodService() {
     private fun insert(text: String) {
         currentInputConnection?.commitText(text, 1)
         Clips.used()
+        backToKeys()
+    }
+
+    /** Into the field where it takes pictures, else onto the clipboard for a long-press paste. */
+    private fun insertPicture(clip: Clip) {
+        val uri = Pics.uri(this, clip.text)
+        val mime = Pics.mime(clip.text)
+        val field = currentInputConnection
+        val takes = currentInputEditorInfo
+        if (Build.VERSION.SDK_INT >= 25 && field != null &&
+            takes?.contentMimeTypes?.any { ClipDescription.compareMimeTypes(mime, it) } == true
+        ) {
+            val content = InputContentInfo(uri, ClipDescription("picture", arrayOf(mime)), null)
+            if (field.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) {
+                backToKeys()
+                return
+            }
+        }
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            .setPrimaryClip(ClipData.newUri(contentResolver, "picture", uri))
+        tell("No pictures from the keyboard here. Copied: long-press to paste.")
         backToKeys()
     }
 

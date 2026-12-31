@@ -49,6 +49,21 @@ class ClipsTest {
     }
 
     @Test
+    fun aPictureStaysAPictureWhenPinnedOrCopiedAgain() {
+        var list = ClipRules.add(emptyList(), "ab.png", 1, true)
+        list = ClipRules.pin(list, "ab.png", 2)
+        list = ClipRules.add(list, "ab.png", 3, true)
+        assertTrue(list.single().pic && list.single().pinned)
+    }
+
+    @Test
+    fun pinnedOnesHaveNoLimit() {
+        var list = emptyList<Clip>()
+        for (i in 1..500) list = ClipRules.pin(ClipRules.add(list, "pin $i", i.toLong()), "pin $i", i.toLong())
+        assertEquals(500, list.size)
+    }
+
+    @Test
     fun blankAndVeryLongTextsAreLeftOut() {
         assertTrue(ClipRules.add(emptyList(), "  \n ", 1).isEmpty())
         assertTrue(ClipRules.add(emptyList(), "a".repeat(ClipRules.LONGEST + 1), 1).isEmpty())

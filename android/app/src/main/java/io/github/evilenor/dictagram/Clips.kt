@@ -1,20 +1,25 @@
 package io.github.evilenor.dictagram
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.Executors
 
-/** One copied text. */
-data class Clip(val text: String, val time: Long, val pinned: Boolean = false)
+/** One copied text, or with [pic] one copied picture, [text] being the name of our copy of it. */
+data class Clip(val text: String, val time: Long, val pinned: Boolean = false, val pic: Boolean = false)
 
 /** The rules of the clipboard history. No Android code, so CI can unit test them. */
 object ClipRules {
-    /** unpinned ones beyond this many go, the oldest first */
+    /** unpinned ones beyond this many go, the oldest first; pinned ones have no limit */
     const val MOST = 30
     /** a longer text is not kept: a cut one would paste wrong */
     const val LONGEST = 20_000
@@ -27,16 +32,16 @@ object ClipRules {
         return pinned + loose.take(MOST)
     }
 
-    /** A text copied again moves up and stays pinned if it was. */
-    fun add(list: List<Clip>, text: String, now: Long): List<Clip> {
+    /** A copy made again moves up and stays pinned if it was. */
+    fun add(list: List<Clip>, text: String, now: Long, pic: Boolean = false): List<Clip> {
         if (!keeps(text)) return list
         val pinned = list.any { it.text == text && it.pinned }
-        return sort(list.filter { it.text != text } + Clip(text, now, pinned))
+        return sort(list.filter { it.text != text } + Clip(text, now, pinned, pic))
     }
 
     /** Pins or unpins; the time starts again, so an unpinned one does not expire at once. */
     fun pin(list: List<Clip>, text: String, now: Long) =
-        sort(list.map { if (it.text == text) Clip(text, now, !it.pinned) else it })
+        sort(list.map { if (it.text == text) it.copy(time = now, pinned = !it.pinned) else it })
 
     /** [keep] is in ms; 0 keeps everything until it is deleted. */
     fun prune(list: List<Clip>, now: Long, keep: Long) =
@@ -44,7 +49,7 @@ object ClipRules {
 }
 
 /**
- * What was copied, as long as this keyboard is the phone's keyboard: text only, in the app's private storage.
+ * What was copied: texts and pictures, in the app's private storage.
  * A copy its app marks as secret, or one made in a password or private field, is never kept.
  */
 object Clips {
@@ -54,6 +59,12 @@ object Clips {
     private const val SECRET = "android.content.extra.IS_SENSITIVE"
     private var list: List<Clip>? = null
     private var fresh: Clip? = null
+    /** the file is there but could not be read: saving now would lose the pinned copies */
+    private var unread = false
+    private val work = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    /** pictures on their way in: their files are there before the list names them */
+    private var taking = 0
 
     private fun file(c: Context) = File(c.filesDir, "clips.jsonl")
 
@@ -70,23 +81,72 @@ object Clips {
         return left
     }
 
-    /** Something was just copied. */
-    fun copied(c: Context) {
+    private fun current(c: Context): ClipData? = try {
+        (c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+    } catch (e: SecurityException) {
+        null
+    }?.takeIf { it.itemCount > 0 }
+
+    /**
+     * Tells one copy from the next, so a deleted one does not come back. Only the time Android stamps on it
+     * is kept, nothing made from what was copied: a password must leave no trace.
+     */
+    private fun seen(c: Context, data: ClipData) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            Models.prefs(c).edit().putLong("clipSeen", data.description.timestamp).apply()
+        }
+    }
+
+    /** Before Android 8 a copy carries no time, so none is taken after the fact. */
+    private fun known(c: Context, data: ClipData) =
+        Build.VERSION.SDK_INT < 26 || Models.prefs(c).getLong("clipSeen", -1) == data.description.timestamp
+
+    /** A copy made in a private or password field: never taken, not even later. */
+    fun skip(c: Context) {
         fresh = null
+        current(c)?.let { seen(c, it) }
+    }
+
+    /**
+     * Something is on the phone's clipboard: just copied, or with [late] found when the panel opens
+     * (copied while another keyboard was in use). [done] runs once a picture is in.
+     */
+    fun copied(c: Context, late: Boolean = false, done: () -> Unit = {}) {
+        if (!late) fresh = null
         if (!on(c)) return
-        val data = try {
-            (c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-        } catch (e: SecurityException) {
-            null
-        } ?: return
-        if (data.itemCount == 0) return
+        val data = current(c) ?: return
         if (Build.VERSION.SDK_INT >= 24 && data.description.extras?.getBoolean(SECRET) == true) return
-        // plain text only: turning a picture or a file into text would read it
-        val text = data.getItemAt(0).text?.toString() ?: return
-        if (!ClipRules.keeps(text)) return
-        val now = System.currentTimeMillis()
-        save(c, ClipRules.add(all(c), text, now))
-        fresh = Clip(text, now)
+        if (late && known(c, data)) return
+        seen(c, data)
+        val item = data.getItemAt(0)
+        val text = item.text?.toString()
+        if (text != null) {
+            if (!ClipRules.keeps(text)) return
+            val now = System.currentTimeMillis()
+            save(c, ClipRules.add(all(c), text, now))
+            if (!late) fresh = Clip(text, now)
+            return
+        }
+        val uri = item.uri ?: return
+        val app = c.applicationContext
+        taking++
+        work.execute {
+            val name = Pics.keep(app, uri)
+            main.post {
+                taking--
+                if (name != null) {
+                    save(app, ClipRules.add(all(app), name, System.currentTimeMillis(), true))
+                    done()
+                }
+            }
+        }
+    }
+
+    /** Pictures no copy names any more. Only when nothing can be taken back. */
+    fun tidy(c: Context) {
+        val kept = all(c).filter { it.pic }.map { it.text }.toSet()
+        if (unread || taking > 0) return
+        Pics.dir(c).listFiles()?.forEach { if (it.name !in kept && !it.name.endsWith(".part")) it.delete() }
     }
 
     /** The copy to offer above the keys, or nothing. */
@@ -111,16 +171,18 @@ object Clips {
     fun clear(c: Context, pinned: Boolean = false) {
         fresh = null
         save(c, if (pinned) emptyList() else all(c).filter { it.pinned })
+        tidy(c)
     }
 
     private fun load(c: Context): List<Clip> {
         list?.let { return it }
         val read = ArrayList<Clip>()
+        unread = false
         try {
             if (file(c).exists()) file(c).forEachLine { line ->
                 try {
                     val o = JSONObject(line)
-                    read.add(Clip(o.getString("x"), o.getLong("t"), o.optBoolean("p")))
+                    read.add(Clip(o.getString("x"), o.getLong("t"), o.optBoolean("p"), o.optBoolean("i")))
                 } catch (e: JSONException) {
                     // the line itself is not logged: it is something the person copied
                     Log.w("Dictagram", "clipboard history: a line could not be read")
@@ -128,18 +190,24 @@ object Clips {
             }
         } catch (e: IOException) {
             Log.w("Dictagram", "clipboard history: $e")
+            unread = true
         }
-        return ClipRules.sort(read).also { list = it }
+        return ClipRules.sort(read).also { if (!unread) list = it }
     }
 
     private fun save(c: Context, clips: List<Clip>) {
+        if (unread) return
         list = clips
         val lines = clips.joinToString("") {
-            JSONObject().put("t", it.time).put("x", it.text).put("p", it.pinned).toString() + "\n"
+            JSONObject().put("t", it.time).put("x", it.text).put("p", it.pinned).put("i", it.pic).toString() + "\n"
         }
         try {
             val part = File(c.filesDir, "clips.tmp")
-            part.writeText(lines)
+            FileOutputStream(part).use {
+                it.write(lines.toByteArray())
+                // on the disk before it replaces the old file, or a flat battery takes the pins
+                it.fd.sync()
+            }
             if (!part.renameTo(file(c))) throw IOException("could not save")
         } catch (e: IOException) {
             Log.w("Dictagram", "clipboard history: $e")
