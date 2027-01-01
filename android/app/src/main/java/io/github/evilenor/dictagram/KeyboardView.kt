@@ -144,14 +144,14 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private var tools = false
     /** text just copied: it takes the toolbar's place while no word is offered */
     var copied = ""
-    /** the pinned text whose shortcut was just typed */
-    private var cut = ""
         set(value) {
             if (value == field) return
             field = value
             tools = false
             rebar()
         }
+    /** the pinned text whose shortcut was just typed; [suggest] draws the row when it changes */
+    private var cut = ""
     /** the language being typed changed */
     var switched: () -> Unit = {}
     val typing: Board get() = board
@@ -212,6 +212,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         page = 0
         shift = 0
         offered = emptyList()
+        cut = ""
         tools = false
         build()
     }
@@ -726,6 +727,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         shift = 0
         Models.prefs(context).edit().putString("board", board.code).apply()
         offered = emptyList()
+        cut = ""
         build()
         slide(-from * width * 0.22f, 0f)
         switched()
