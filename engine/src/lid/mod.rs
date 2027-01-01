@@ -775,22 +775,22 @@ impl Fft400 {
     fn new() -> Self {
         let mut hann = [0.0f32; N_FFT];
         for n in 0..N_FFT {
-            hann[n] = (0.5 - 0.5 * (2.0 * PI * n as f64 / N_FFT as f64).cos()) as f32;
+            hann[n] = (0.5 - 0.5 * libm::cos(2.0 * PI * n as f64 / N_FFT as f64)) as f32;
         }
         let mut tw16 = [(0.0f32, 0.0f32); 8];
         for k in 0..8 {
             let a = -2.0 * PI * k as f64 / 16.0;
-            tw16[k] = (a.cos() as f32, a.sin() as f32);
+            tw16[k] = (libm::cos(a) as f32, libm::sin(a) as f32);
         }
         let mut tw25 = [(0.0f32, 0.0f32); 25];
         for k in 0..25 {
             let a = -2.0 * PI * k as f64 / 25.0;
-            tw25[k] = (a.cos() as f32, a.sin() as f32);
+            tw25[k] = (libm::cos(a) as f32, libm::sin(a) as f32);
         }
         let mut tw400 = [(0.0f32, 0.0f32); N_FFT];
         for k in 0..N_FFT {
             let a = -2.0 * PI * k as f64 / N_FFT as f64;
-            tw400[k] = (a.cos() as f32, a.sin() as f32);
+            tw400[k] = (libm::cos(a) as f32, libm::sin(a) as f32);
         }
         Self { hann, tw16, tw25, tw400 }
     }
@@ -896,13 +896,13 @@ impl Fft400 {
 /// Whisper's fixed sinusoidal positions: [sin | cos].
 fn sinusoids(len: usize, d: usize) -> Vec<f32> {
     let half = d / 2;
-    let inc = (10000f64).ln() / (half - 1) as f64;
+    let inc = libm::log(10000f64) / (half - 1) as f64;
     let mut p = vec![0.0; len * d];
     for t in 0..len {
         for i in 0..half {
-            let a = t as f64 * (-inc * i as f64).exp();
-            p[t * d + i] = a.sin() as f32;
-            p[t * d + half + i] = a.cos() as f32;
+            let a = t as f64 * libm::exp(-inc * i as f64);
+            p[t * d + i] = libm::sin(a) as f32;
+            p[t * d + half + i] = libm::cos(a) as f32;
         }
     }
     p
@@ -943,8 +943,8 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
         for (j, w) in w.iter_mut().enumerate() {
             let dist = (j as f64 - half as f64 + 1.0) - frac;
             let x = dist * cutoff;
-            let sinc = if x.abs() < 1e-9 { 1.0 } else { (PI * x).sin() / (PI * x) };
-            let win = 0.5 + 0.5 * (PI * dist / half as f64).cos();
+            let sinc = if x.abs() < 1e-9 { 1.0 } else { libm::sin(PI * x) / (PI * x) };
+            let win = 0.5 + 0.5 * libm::cos(PI * dist / half as f64);
             *w = sinc * win.max(0.0);
             norm += *w;
         }

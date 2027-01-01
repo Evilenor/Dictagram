@@ -1318,7 +1318,7 @@ pub fn lm_head_merge_stats(stats: &[LmChunkStat], m: usize, n_chunks: usize, k_t
             if st.sum_exp > 0.0 {
                 let diff = (st.mx - g_mx) as f64;
                 if diff > -80.0 {
-                    g_sum += st.sum_exp * diff.exp();
+                    g_sum += st.sum_exp * libm::exp(diff);
                 }
             }
             for ti in 0..(st.top_len as usize) {
@@ -1335,7 +1335,7 @@ pub fn lm_head_merge_stats(stats: &[LmChunkStat], m: usize, n_chunks: usize, k_t
                 }
             }
         }
-        results.push((g_mx + (g_sum.ln() as f32), top));
+        results.push((g_mx + (libm::log(g_sum) as f32), top));
     }
     results
 }
@@ -8738,7 +8738,7 @@ pub fn lse_and_topk_skip_pad(logits: &[f32], k: usize) -> (f32, Vec<(f32, u32)>)
         for &v in &slice[n16..] {
             sum += fast_exp(v - mx) as f64;
         }
-        return (mx + (sum.ln() as f32), top);
+        return (mx + (libm::log(sum) as f32), top);
     }
     #[cfg(not(target_arch = "aarch64"))]
     {
@@ -8756,7 +8756,7 @@ pub fn lse_and_topk_skip_pad(logits: &[f32], k: usize) -> (f32, Vec<(f32, u32)>)
                 sum += fast_exp(d) as f64;
             }
         }
-        (mx + (sum.ln() as f32), top)
+        (mx + (libm::log(sum) as f32), top)
     }
 }
 
@@ -8825,7 +8825,7 @@ pub fn log_sum_exp_skip_pad(logits: &[f32]) -> f32 {
         for &v in &slice[n16..] {
             sum += fast_exp(v - mx) as f64;
         }
-        return mx + (sum.ln() as f32);
+        return mx + (libm::log(sum) as f32);
     }
     #[cfg(not(target_arch = "aarch64"))]
     {
@@ -8842,7 +8842,7 @@ pub fn log_sum_exp_skip_pad(logits: &[f32]) -> f32 {
                 sum += fast_exp(d) as f64;
             }
         }
-        mx + (sum.ln() as f32)
+        mx + (libm::log(sum) as f32)
     }
 }
 
@@ -9346,7 +9346,7 @@ pub fn silu_inplace(x: &mut [f32]) {
     #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"))))]
     {
         for v in x.iter_mut() {
-            *v = *v / (1.0 + (-*v).exp());
+            *v = *v / (1.0 + fast_exp(-*v));
         }
     }
 }
@@ -9435,7 +9435,7 @@ pub fn silu_mul_absmax_inplace(gate: &mut [f32], up: &[f32]) -> f32 {
         let mut mx = 0.0f32;
         for (g, &u) in gate.iter_mut().zip(up) {
             let v = *g;
-            let y = (v / (1.0 + (-v).exp())) * u;
+            let y = (v / (1.0 + fast_exp(-v))) * u;
             *g = y;
             let ay = y.abs();
             if ay > mx {
@@ -9596,7 +9596,7 @@ pub fn softmax_inplace(x: &mut [f32]) {
         }
         let mut sum = 0.0f32;
         for v in x.iter_mut() {
-            let e = (*v - mx).exp();
+            let e = fast_exp(*v - mx);
             *v = e;
             sum += e;
         }

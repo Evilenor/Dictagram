@@ -538,11 +538,11 @@ fn add(x: &mut [f32], y: &[f32]) {
 /// Compact relative positional encoding (CompactRelPositionalEncoding) of relative position v.
 fn rel_pe(v: f32, dim: usize, out: &mut [f32]) {
     let cl = (dim as f32).sqrt();
-    let xc = cl * v.signum() * ((v.abs() + cl).ln() - cl.ln());
+    let xc = cl * v.signum() * (libm::logf(v.abs() + cl) - libm::logf(cl));
     let ls = dim as f32 / (2.0 * core::f32::consts::PI);
-    let a = (xc / ls).atan();
+    let a = libm::atanf(xc / ls);
     for f in 0..dim / 2 {
-        let (s, c) = (a * (f + 1) as f32).sin_cos();
+        let (s, c) = libm::sincosf(a * (f + 1) as f32);
         out[2 * f] = c;
         out[2 * f + 1] = s;
     }
@@ -2196,7 +2196,7 @@ impl Model {
                 }
                 if let Some(o) = next.iter_mut().find(|o| o.toks.len() == hy.toks.len() && o.toks.iter().zip(&hy.toks).all(|(a, b)| a.id == b.id)) {
                     let (a, b) = (o.logp.max(hy.logp), o.logp.min(hy.logp));
-                    o.logp = a + (1.0 + exp(b - a)).ln();
+                    o.logp = a + libm::logf(1.0 + exp(b - a));
                 } else {
                     next.push(hy);
                 }
@@ -2232,7 +2232,7 @@ impl Model {
         let push = |list: &mut Vec<Hyp>, hy: Hyp| {
             if let Some(o) = list.iter_mut().find(|o| same(o, &hy)) {
                 let (a, b) = (o.logp.max(hy.logp), o.logp.min(hy.logp));
-                o.logp = a + (1.0 + exp(b - a)).ln();
+                o.logp = a + libm::logf(1.0 + exp(b - a));
             } else {
                 list.push(hy);
             }

@@ -23,6 +23,7 @@ the rest of the app are still to come.
 | Tray and notifications | D-Bus (`StatusNotifierItem`) | No GTK |
 | Network | `ureq` with `rustls-graviola`; the system's `curl` or `wget` where graviola cannot run | No OpenSSL |
 | Word boundaries | `icu_segmenter` | The dictionaries travel inside the program |
+| Math in the engines | `libm` on every system, Windows too | The systems' own `ln`, `exp`, `sin` differ in the last bit, enough to change a comma or a letter |
 | Look | The same drawing code and bundled fonts; symbols from Fluent System Icons (MIT) | The pixels come from one code |
 | Folders | `~/.local/share/Dictagram` | XDG; portable mode as on Windows |
 
@@ -40,7 +41,6 @@ the rest of the app are still to come.
 - `rustls-graviola` needs AVX2 and ADX, which older processors lack (Haswell and earlier, many Atom and
   Celeron). There the system's `curl` or `wget` downloads instead; without `curl`, a broken download starts
   over. Still to be tried on such a processor.
-- On one English sample, Windows wrote "Hello," and Linux "Hello.". The cause is not found yet.
 
 ## Packages
 
