@@ -70,7 +70,7 @@ private fun SettingsActivity.setupCard(page: LinearLayout) {
     val state = steps.map { it.done() }
     live.add { if (steps.map { it.done() } != state) redraw() }
     if (state.all { it }) return
-    ui.title(page, "Finish setup \u00b7 ${state.count { it }} of 4 done")
+    ui.title(page, Tongue.format("Finish setup \u00b7 %d of 4 done", state.count { it }))
     val next = state.indexOf(false)
     steps.forEachIndexed { i, step -> stepCard(page, i, step, state[i], i == next, small = true) }
 }

@@ -25,7 +25,7 @@ internal fun SettingsActivity.stepCard(page: LinearLayout, which: Int, step: Ste
             setWidth(ui.dp(22))
             setHeight(ui.dp(22))
             background = ui.shape(Palette.GREEN, 11)
-            contentDescription = "Done"
+            contentDescription = Tongue.tr("Done")
         }
         next && small -> ui.chip(SHORT[which]) { step.act() }.also { ui.paint(it, true) }
         else -> null
@@ -50,13 +50,15 @@ internal fun SettingsActivity.wizardPage(page: LinearLayout) {
     }
     live.add { if (steps.map { it.done() } != state) redraw() }
 
+    // asked first, with the phone's own language already chosen
+    if (stage == 0) languageChoice(page)
     ui.add(page, Hero(this) {
-        when {
+        Tongue.tr(when {
             stage == 0 -> "Let Dictagram hear you"
             stage == 1 -> "Set up your keyboard"
             state[3] -> "Try it now"
             else -> "Pick your languages"
-        }
+        })
     }, 2)
     // thin segments, not pills: nothing here looks pressable
     val bar = ui.line()
@@ -64,7 +66,8 @@ internal fun SettingsActivity.wizardPage(page: LinearLayout) {
         background = if (i <= stage) ui.blue(3) else ui.shape(Palette.CHIP, 3)
     }, LinearLayout.LayoutParams(0, ui.dp(5), 1f).apply { setMargins(ui.dp(3), 0, ui.dp(3), 0) })
     ui.add(page, bar, 14)
-    ui.title(page, "Step ${stage + 1} of 3 \u00b7 ${listOf("Microphone", "Keyboard", "Try it")[stage]}")
+    ui.title(page, Tongue.format("Step %d of %d \u00b7 %s", stage + 1, 3,
+        Tongue.tr(listOf("Microphone", "Keyboard", "Try it")[stage])))
 
     when (stage) {
         0 -> {

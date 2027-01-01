@@ -50,6 +50,13 @@ tap() {
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity
 sleep 5
 adb exec-out screencap -p > shots/wizard.png
+# the setup in Persian, right to left, and back
+tap "فارسی" || { echo "the setup offers no Persian"; exit 1; }
+sleep 3
+adb exec-out screencap -p > shots/wizard-fa.png
+has "رد کردن راه‌اندازی" || { echo "the setup did not turn Persian"; adb shell cat /sdcard/ui.xml > shots/ui-fail.xml; exit 1; }
+tap "English" || { echo "no way back to English from Persian"; exit 1; }
+sleep 3
 tap "Skip setup" || { echo "the first run shows no setup"; exit 1; }
 sleep 2
 # every section of the window, one after the other; the last is About, where the updates are

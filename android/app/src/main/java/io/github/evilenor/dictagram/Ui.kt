@@ -96,11 +96,19 @@ class Ui(val context: Context) {
         into.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) })
     }
 
-    fun title(into: LinearLayout, value: String) =
-        add(into, label(value, 11.5f, Palette.GREY, true).apply { isAllCaps = true; letterSpacing = 0.12f; contentDescription = value; setPadding(dp(16), 0, 0, 0) }, 24)
+    fun title(into: LinearLayout, value: String) {
+        val words = Tongue.tr(value)
+        add(into, label(words, 11.5f, Palette.GREY, true).apply {
+            isAllCaps = true
+            // spaced letters would break the joins of Persian writing
+            letterSpacing = if (Tongue.joined) 0f else 0.12f
+            contentDescription = words
+            setPaddingRelative(dp(16), 0, 0, 0)
+        }, 24)
+    }
 
     fun note(into: LinearLayout, value: String) =
-        add(into, label(value, 12.5f, Palette.GREY).apply { setPadding(dp(14), 0, dp(14), 0) }, 8)
+        add(into, label(Tongue.tr(value), 12.5f, Palette.GREY).apply { setPadding(dp(14), 0, dp(14), 0) }, 8)
 
     /** Ends a group of rows where no title or note does. */
     fun gap(into: LinearLayout) {
@@ -129,8 +137,8 @@ class Ui(val context: Context) {
         root.addView(body, LinearLayout.LayoutParams(0, -2, 1f))
         val head = line().apply { minimumHeight = dp(34) }
         val words = column()
-        val name = label(title, 15f)
-        val under = label(hint, 12.5f, Palette.GREY)
+        val name = label(Tongue.tr(title), 15f)
+        val under = label(Tongue.tr(hint), 12.5f, Palette.GREY)
         // a name in Persian or Arabic keeps its letters' order but starts where the other rows start
         name.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         under.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -170,7 +178,7 @@ class Ui(val context: Context) {
         return inner
     }
 
-    fun chip(value: String, click: () -> Unit) = label(value, 13f, Palette.TEXT, true).apply {
+    fun chip(value: String, click: () -> Unit) = label(Tongue.tr(value), 13f, Palette.TEXT, true).apply {
         gravity = Gravity.CENTER
         minHeight = dp(40)
         minWidth = dp(56)
@@ -191,7 +199,7 @@ class Ui(val context: Context) {
         isClickable = true
         isFocusable = true
         addView(IconView(context, icon, Palette.TEXT, 15), LinearLayout.LayoutParams(dp(15), dp(15)))
-        addView(label(value, 13f, Palette.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(7) })
+        addView(label(Tongue.tr(value), 13f, Palette.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(7) })
         Motion.press(this)
         setOnClickListener { click() }
     }
@@ -206,7 +214,7 @@ class Ui(val context: Context) {
 
     private fun segments(names: List<String>, at: Int, key: String, tapped: (Int) -> Unit): Segments {
         val from = stood.put(key, at) ?: at
-        return Segments(this, names, at, from) {
+        return Segments(this, names.map(Tongue::tr), at, from) {
             tapped(it)
             // only now: a page redrawn by the tap has to find the old place still here
             stood[key] = it
@@ -246,7 +254,7 @@ class Ui(val context: Context) {
 
     /** A quiet way out under the step that matters: words alone, so it does not compete with the button. */
     fun link(into: LinearLayout, value: String, color: Int = Palette.LINK, click: () -> Unit) =
-        add(into, label(value, 13.5f, color, true).apply {
+        add(into, label(Tongue.tr(value), 13.5f, color, true).apply {
             gravity = Gravity.CENTER
             minHeight = dp(48)
             background = ripple(shape(0, 24), 24)
@@ -263,7 +271,7 @@ class Ui(val context: Context) {
         isClickable = true
         isFocusable = true
         addView(IconView(context, icon, -1, 20), LinearLayout.LayoutParams(dp(20), dp(20)))
-        addView(label(value, 15.5f, -1, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+        addView(label(Tongue.tr(value), 15.5f, -1, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
         Motion.press(this, 0.97f)
         setOnClickListener { click() }
     }, 12)
@@ -277,7 +285,7 @@ class Ui(val context: Context) {
 
     fun switch(into: LinearLayout, icon: String?, title: String, hint: String, on: Boolean,
         set: (Boolean) -> Unit): Card {
-        val toggle = Toggle(context, on).apply { contentDescription = title }
+        val toggle = Toggle(context, on).apply { contentDescription = Tongue.tr(title) }
         return card(into, icon, title, hint, toggle) {
             toggle.on = !toggle.on
             set(toggle.on)
@@ -306,7 +314,7 @@ class Ui(val context: Context) {
         add(into, segments(names, at, names.joinToString(), pick), top)
 
     fun field(hint: String) = EditText(context).apply {
-        this.hint = hint
+        this.hint = Tongue.tr(hint)
         textSize = 15f
         setTextColor(Palette.TEXT)
         setHintTextColor(Palette.GREY)
@@ -318,7 +326,7 @@ class Ui(val context: Context) {
         val field = field(hint).apply {
             maxLines = 1
             setSingleLine()
-            contentDescription = hint
+            contentDescription = Tongue.tr(hint)
         }
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}

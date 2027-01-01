@@ -254,6 +254,8 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     brand(page)
 
     ui.gap(page)
+    val tongue = ui.card(page, "globe", "App language", "The words of these pages. Typing and speech are chosen separately")
+    languageChoice(tongue.body)
     val updates = ui.card(page, "download", "Updates", "New versions come from GitHub")
     val check = ui.chip("Check now") {
         val app = applicationContext

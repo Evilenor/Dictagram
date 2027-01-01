@@ -17,6 +17,7 @@ import javax.net.ssl.TrustManagerFactory
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Tongue.load(this)
         firstLanguages()
         if (Build.VERSION.SDK_INT >= 25) return
         try {

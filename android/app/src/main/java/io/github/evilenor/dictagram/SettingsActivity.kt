@@ -98,6 +98,7 @@ class SettingsActivity : Activity() {
                 if (trying) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                 else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
         )
+        Tongue.load(this)
         build()
         if (saved == null) take(intent)
         Updater.schedule(this)
@@ -289,6 +290,8 @@ class SettingsActivity : Activity() {
                 setMargins(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(8))
             })
         }
+        // the chosen language's direction, which need not be the phone's
+        root.layoutDirection = if (Tongue.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         setContentView(root)
         // the section bar steps aside while the keyboard is up, to leave the page its room
         val seen = Rect()
@@ -307,7 +310,7 @@ class SettingsActivity : Activity() {
             val on = item.id == section || item.id == "keyboard" && section == "pins"
             val cell = ui.column().apply {
                 gravity = Gravity.CENTER
-                contentDescription = item.name
+                contentDescription = Tongue.tr(item.name)
                 setPadding(ui.dp(2), 0, ui.dp(2), 0)
                 Motion.press(this, 0.88f)
                 setOnClickListener { go(item.id, tabs[item.id] ?: 0) }
@@ -334,8 +337,8 @@ class SettingsActivity : Activity() {
         if (id != "history") Player.stop()
         live.clear()
         content.removeAllViews()
-        heading.text = if (wizard) "Setup" else if (id == "pins") "Pinned"
-            else SECTIONS.firstOrNull { it.id == id }?.name ?: "Dictation"
+        heading.text = Tongue.tr(if (wizard) "Setup" else if (id == "pins") "Pinned"
+            else SECTIONS.firstOrNull { it.id == id }?.name ?: "Dictation")
         paintNav(moved)
         when (if (wizard) "wizard" else id) {
             "wizard" -> wizardPage(content)
