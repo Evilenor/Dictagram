@@ -1,0 +1,18 @@
+Dictagram for Linux, portable.
+
+While this file sits beside dictagram, everything stays in this folder:
+
+  data/      settings, history, recordings and your words
+  models/    the speech models
+
+Start:   ./dictagram
+Move:    stop it (pkill -x dictagram), then move or copy the whole folder.
+Models:  this preview cannot download speech models yet; copy them into models/,
+         for example from another PC's models folder.
+
+Keep it in a place you can write to. Some USB drive formats do not allow programs to run.
+
+This preview needs an X11 session (Mint Cinnamon has one) and the programs parec and paplay
+(Debian, Ubuntu, Mint, Fedora: pulseaudio-utils; Arch: libpulse).
+
+https://github.com/Evilenor/Dictagram

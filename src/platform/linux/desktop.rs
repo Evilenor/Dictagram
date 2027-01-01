@@ -76,8 +76,8 @@ pub fn app_icon(_id: &str, _side: u32) -> Option<(Pixmap, bool)> {
     None
 }
 
-pub fn update_asset(_portable: bool) -> &'static str {
-    "Dictagram-Linux-x86_64.tar.gz"
+pub fn update_asset(portable: bool) -> &'static str {
+    if portable { "Dictagram-Linux-x86_64-Portable.tar.gz" } else { "Dictagram-Linux-x86_64-Setup.run" }
 }
 
 /// There is no installer to start yet: 0 is a refusal.

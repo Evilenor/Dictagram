@@ -15,8 +15,6 @@ cargo build --release --target $target --features preview --bin dictagram-linux
 if ($LASTEXITCODE) { throw 'the dictation preview does not build' }
 
 $out = Join-Path $root 'dist'
-New-Item -ItemType Directory -Force $out | Out-Null
-$pack = Join-Path $out 'Dictagram-Linux-cli-x86_64.tar.gz'
-python tools\pack_linux.py $pack "target\$target\release\dictagram-cli" -- LICENSE
+python tools\pack_linux.py "target\$target\release" $out
 if ($LASTEXITCODE) { throw 'packing failed' }
-Get-Item $pack | Format-Table Name, Length
+Get-Item "$out\Dictagram-Linux-*" | Format-Table Name, Length

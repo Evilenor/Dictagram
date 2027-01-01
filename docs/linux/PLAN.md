@@ -44,10 +44,20 @@ the rest of the app are still to come.
 
 ## Packages
 
-Built by CI and attached to the same `vX.Y.Z` release as Windows, named `Dictagram-Linux-*`:
-a `tar.gz` with an install script, `.deb`, `.rpm` and AppImage. Flatpak comes after Wayland works, because its
-sandbox stands between the app and the global key. A Linux-only release is never marked latest, so installed
-Windows copies keep updating.
+`tools/pack_linux.py` makes the three files of a release:
+
+| File | For | What it does |
+|---|---|---|
+| `Dictagram-Linux-x86_64-Setup.run` | every distribution | installs for this user, no root; `--autostart`, `--uninstall` |
+| `Dictagram-Linux-x86_64-Portable.tar.gz` | every distribution | a folder to carry; `portable.txt` keeps everything inside it |
+| `Dictagram-Linux-x86_64.deb` | Debian, Ubuntu, Mint | a system package |
+
+CI installs and removes them on every push, and runs the same files on Debian, Arch and Fedora. That shows
+they install and the program starts there, not that dictation works on their desktops. Arch-based systems
+such as Omarchy run Wayland, so dictation there waits for Wayland support. Releases attach these files to
+the same `vX.Y.Z` release as Windows. An `.rpm` and an AUR package are still to come; Flatpak comes after
+Wayland works, because its sandbox stands between the app and the global key. A Linux-only release is never
+marked latest, so installed Windows copies keep updating.
 
 ## Rules for every change
 
@@ -58,7 +68,7 @@ Windows copies keep updating.
 
     powershell -File tools\linux.ps1          # from Windows
 
-Output: `dist\Dictagram-Linux-cli-x86_64.tar.gz`.
+Output: the three files above, in `dist/`.
 
 The dictation preview is one more binary. It records through `parec` and takes the speech models from the
 folder named by `DICTAGRAM_MODELS`:
@@ -70,8 +80,8 @@ To try it on a real desktop without installing Linux (Mint Cinnamon, live, in QE
 
     python tools\vm\vm.py up                  # no window; add --window to see the desktop
     python tools\vm\vm.py agent               # once the desktop is up, from another terminal
-    python tools\vm\vm.py put dist\Dictagram-Linux-cli-x86_64.tar.gz
-    python tools\vm\vm.py sh "tar -xzf *.tar.gz && ./dictagram-cli version"
+    python tools\vm\vm.py put dist\Dictagram-Linux-x86_64-Setup.run
+    python tools\vm\vm.py sh "sh Dictagram-Linux-x86_64-Setup.run"
     python tools\vm\vm.py down
 
 This computer's microphone reaches the virtual machine only with `up --mic`.

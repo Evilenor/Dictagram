@@ -60,9 +60,40 @@ jobs:
           "target/$TARGET/release/dictagram-render" shots
 
       - name: Pack
+        run: python3 tools/pack_linux.py "target/$TARGET/release" dist
+
+      - name: Install each package, and take it out again
         run: |
-          mkdir -p dist
-          python3 tools/pack_linux.py dist/Dictagram-Linux-cli-x86_64.tar.gz "target/$TARGET/release/dictagram-cli" -- LICENSE
+          sudo apt-get update -qq
+          sudo apt-get install -y ./dist/Dictagram-Linux-x86_64.deb
+          dictagram-cli version
+          sudo apt-get remove -y dictagram
+          HOME="$PWD/home" sh dist/Dictagram-Linux-x86_64-Setup.run --autostart
+          home/.local/bin/dictagram-cli version
+          HOME="$PWD/home" sh dist/Dictagram-Linux-x86_64-Setup.run --uninstall
+          test ! -e home/.local/bin/dictagram
+          tar -xzf dist/Dictagram-Linux-x86_64-Portable.tar.gz
+          test -f Dictagram/portable.txt
+          Dictagram/dictagram-cli version
+
+      - name: The same files on Debian, Arch and Fedora
+        run: |
+          for image in debian:stable archlinux:latest fedora:latest; do
+            echo "== $image"
+            docker run --rm -v "$PWD/dist:/dist:ro" "$image" sh -ec '
+              sh /dist/Dictagram-Linux-x86_64-Setup.run
+              "$HOME/.local/bin/dictagram-cli" version
+              sh /dist/Dictagram-Linux-x86_64-Setup.run --uninstall
+              cd /tmp
+              tar -xzf /dist/Dictagram-Linux-x86_64-Portable.tar.gz
+              Dictagram/dictagram-cli version
+              if command -v apt-get >/dev/null; then
+                apt-get update -qq
+                apt-get install -y /dist/Dictagram-Linux-x86_64.deb >/dev/null
+                dictagram-cli version
+              fi
+            '
+          done
 
       - uses: actions/upload-artifact@v7
         with:
@@ -71,5 +102,5 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Dictagram-Linux-cli-x86_64
+          name: Dictagram-Linux-x86_64
           path: dist

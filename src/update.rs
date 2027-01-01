@@ -324,10 +324,12 @@ mod tests {
     fn reads_the_installer_from_a_release() {
         let (good, other) = ("A".repeat(64), "b".repeat(64));
         let base = format!("{DOWNLOADS}v0.2.0");
-        let json = format!(r#"{{"tag_name":"v0.2.0","assets":[{{"name":"x.zip","digest":"sha256:{other}","browser_download_url":"{base}/x.zip"}},{{"name":"Dictagram-Setup.exe","digest": "sha256:{good}","browser_download_url": "{base}/Dictagram-Setup.exe"}}],"body":"\"tag_name\""}}"#);
+        // each system's own installer
+        let setup = asset();
+        let json = format!(r#"{{"tag_name":"v0.2.0","assets":[{{"name":"x.zip","digest":"sha256:{other}","browser_download_url":"{base}/x.zip"}},{{"name":"{setup}","digest": "sha256:{good}","browser_download_url": "{base}/{setup}"}}],"body":"\"tag_name\""}}"#);
         let r = parse(&json, "0.1.0").unwrap().unwrap();
         assert_eq!((r.version.as_str(), r.sha256.as_str()), ("0.2.0", "a".repeat(64).as_str()));
-        assert_eq!(r.url, format!("{base}/Dictagram-Setup.exe"));
+        assert_eq!(r.url, format!("{base}/{setup}"));
         assert_eq!(parse(&json, "0.2.0"), Ok(None));
         // no checksum, or an address outside the project: nothing is offered
         assert!(parse(&json.replace(&format!("\"sha256:{good}\""), "null"), "0.1.0").is_err());

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dictagram
+Comment=Offline dictation: tap Right Ctrl and speak
+Exec=dictagram
+Icon=dictagram
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=dictation;speech;voice;transcribe;
+StartupNotify=false
