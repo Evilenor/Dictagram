@@ -106,9 +106,9 @@ class EmojiView(
     private var downY = 0f
     private var paging = false
 
-    private val signs = listOf("🕘" to "Recent", "😀" to "Smileys", "👋" to "People", "🐻" to "Animals and nature",
-        "🍔" to "Food and drink", "🚗" to "Travel and places", "⚽" to "Activities", "💡" to "Objects",
-        "🔣" to "Symbols", "🏳️" to "Flags")
+    private val signs = listOf("clock" to "Recent", "emoji" to "Smileys", "person" to "People",
+        "paw" to "Animals and nature", "cup" to "Food and drink", "car" to "Travel and places",
+        "trophy" to "Activities", "bulb" to "Objects", "signs" to "Symbols", "flag" to "Flags")
 
     init {
         orientation = VERTICAL
@@ -176,16 +176,18 @@ class EmojiView(
         return paging
     }
 
-    /** One kind's sign in the top row; the chosen one is underlined. */
-    private inner class Tab(private val kind: Int) : TextView(context) {
+    /** One kind's sign in the top row, drawn in the keyboard's own lines; the chosen one sits on a soft disc. */
+    private inner class Tab(private val kind: Int) : View(context) {
         private val mark = Paint(Paint.ANTI_ALIAS_FLAG)
 
         override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            if (kind != chosen) return
-            mark.color = theme.accent
-            canvas.drawRoundRect(width / 2f - 9 * dp, height - 4 * dp, width / 2f + 9 * dp, height - 1.5f * dp,
-                2 * dp, 2 * dp, mark)
+            if (kind == chosen) {
+                mark.color = if (theme.dark) theme.key else theme.special
+                canvas.drawCircle(width / 2f, height / 2f, minOf(width, height) / 2f - 3 * dp, mark)
+            }
+            icons.weight = 1.6f
+            icons.draw(canvas, signs[kind].first, width / 2f, height / 2f, 19 * dp, theme.text)
+            icons.weight = Icons.WEIGHT
         }
     }
 
@@ -202,12 +204,8 @@ class EmojiView(
         removeAllViews()
         tabs.removeAllViews()
         tabs.setBackgroundColor(theme.bar)
-        signs.forEachIndexed { i, (sign, name) ->
+        signs.forEachIndexed { i, (_, name) ->
             val tab = Tab(i)
-            tab.text = sign
-            tab.textSize = 17f
-            tab.gravity = Gravity.CENTER
-            tab.setTextColor(theme.text)
             tab.contentDescription = name
             tab.setOnClickListener { select(i, if (i > chosen) 1 else -1) }
             tabs.addView(tab, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
@@ -283,7 +281,7 @@ class EmojiView(
         fill()
         for (i in 0 until tabs.childCount) {
             val tab = tabs.getChildAt(i)
-            tab.alpha = if (i == chosen) 1f else 0.5f
+            tab.alpha = if (i == chosen) 1f else 0.45f
             tab.invalidate()
         }
         grid.setSelection(0)

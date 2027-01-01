@@ -76,7 +76,7 @@ class ClipView(
     private fun face(color: Int, pinned: Boolean) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = 12 * dp
-        if (pinned) setStroke(max(1, px(1)), theme.accent)
+        if (pinned) setStroke(max(1, px(1)), theme.faint)
     }
 
     private fun word(text: String, color: Int, act: (() -> Unit)?) = TextView(context).apply {

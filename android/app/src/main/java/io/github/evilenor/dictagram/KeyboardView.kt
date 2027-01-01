@@ -33,18 +33,22 @@ class Theme(context: Context) {
         else -> true
     }
     private fun pick(night: Long, day: Long) = (if (dark) night else day).toInt()
-    val back = pick(0xFF0C0C0F, 0xFFE8EAED)
-    val key = pick(0xFF22232B, 0xFFFFFFFF)
+    // dark is true black with neutral keys: a blue cast on black reads as grey haze
+    val back = pick(0xFF000000, 0xFFE8EAED)
+    val key = pick(0xFF1B1B1E, 0xFFFFFFFF)
     /** shift, delete, 123, emoji, enter */
-    val special = pick(0xFF17181E, 0xFFD3D7DE)
+    val special = pick(0xFF101012, 0xFFD3D7DE)
     /** the line of depth under a key */
     val edge = pick(0xFF000000, 0xFFB4B9C2)
-    val pressed = pick(0xFF3B3E4A, 0xFFC1C6CF)
-    val bubble = pick(0xFF3B3E4A, 0xFFFFFFFF)
-    val bar = pick(0xFF0C0C0F, 0xFFF4F5F7)
-    val text = pick(0xFFF5F6F8, 0xFF17181A)
-    val faint = pick(0xFF7F828C, 0xFF767A82)
-    val accent = 0xFF3D8BFD.toInt()
+    val pressed = pick(0xFF3C3C42, 0xFFC1C6CF)
+    val bubble = pick(0xFF303035, 0xFFFFFFFF)
+    val bar = pick(0xFF000000, 0xFFF4F5F7)
+    val text = pick(0xFFF5F5F7, 0xFF17181A)
+    val faint = pick(0xFF85858C, 0xFF767A82)
+    /** what is on, chosen or being drawn: white on black, blue on white */
+    val accent = pick(0xFFFFFFFF, 0xFF3D8BFD)
+    /** the one key that calls for a tap: send, search, go, done */
+    val call = 0xFF3D8BFD.toInt()
 }
 
 /** A bare combining mark is drawn on something, so it can be seen: Arabic's on a stroke, the others on a circle. */
@@ -518,8 +522,14 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 box.set(x - r, y - r, x + r, y + r)
                 paint.color = -1
                 c.drawBitmap(logo, null, box, paint)
-            } else icons.draw(c, key.label, x, y, 23 * dp,
-                if (key.act == Act.HAND && side != 0) theme.accent else theme.text)
+            } else {
+                // the tools sit quieter than the letters: thinner lines, a softer shade, full light only when on
+                val on = key.act == Act.HAND && side != 0
+                icons.weight = 1.6f
+                icons.draw(c, key.label, x, y, 22 * dp,
+                    if (on) theme.accent else Motion.mix(theme.faint, theme.text, 0.6f + 0.4f * heat))
+                icons.weight = Icons.WEIGHT
+            }
             return
         }
         box.set(cell.box)
@@ -530,7 +540,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         box.inset(box.width() * 0.035f * heat, box.height() * 0.035f * heat)
         // send, search, go and done stand out in the accent color
         val call = key.act == Act.ENTER && enter != "enter"
-        val fill = if (call) theme.accent else if (key.act == Act.TEXT || key.act == Act.SPACE) theme.key
+        val fill = if (call) theme.call else if (key.act == Act.TEXT || key.act == Act.SPACE) theme.key
         else theme.special
         // a one-dp edge gives depth at a fraction of the cost of a shadow
         paint.color = theme.edge

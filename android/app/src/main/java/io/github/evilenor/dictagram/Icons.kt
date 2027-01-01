@@ -7,9 +7,14 @@ import android.graphics.RectF
 
 /** Thin line icons drawn in code (no image files). Coordinates are on a 24 x 24 grid. */
 class Icons {
-    private val TOOTH_ANGLE = doubleArrayOf(-15.0, -9.0, 9.0, 15.0)
+    companion object {
+        const val WEIGHT = 1.85f
+    }
+
     /** how much of the lines is there yet: an icon can draw itself in */
     var drawn = 1f
+    /** the lines' width, on the 24 grid */
+    var weight = WEIGHT
     private val path = Path()
     private val oval = RectF()
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -65,10 +70,72 @@ class Icons {
                 line(20.5f, 9.5f, 20.5f, 12.5f)
             }
             "clipboard" -> {
-                box(5f, 4f, 19f, 21.5f, 2f)
-                box(9f, 2f, 15f, 6f, 1f)
-                line(8.5f, 11f, 15.5f, 11f)
-                line(8.5f, 15f, 15.5f, 15f)
+                box(5f, 4.5f, 19f, 21.5f, 4f)
+                box(8.8f, 2.5f, 15.2f, 6.5f, 2f)
+                line(9f, 12f, 15f, 12f)
+                line(9f, 16f, 13f, 16f)
+            }
+            // ---- the kinds of emoji ----
+            "person" -> {
+                circle(12f, 7.8f, 4f)
+                path.moveTo(4.5f, 20.5f)
+                path.cubicTo(5f, 12.5f, 19f, 12.5f, 19.5f, 20.5f)
+            }
+            "paw" -> {
+                circle(5.2f, 11f, 1.8f)
+                circle(9f, 6f, 1.9f)
+                circle(15f, 6f, 1.9f)
+                circle(18.8f, 11f, 1.8f)
+                path.moveTo(12f, 11.5f)
+                path.cubicTo(8.5f, 11.5f, 5.5f, 17f, 7.8f, 19.3f)
+                path.cubicTo(9.3f, 20.6f, 10.6f, 19f, 12f, 19f)
+                path.cubicTo(13.4f, 19f, 14.7f, 20.6f, 16.2f, 19.3f)
+                path.cubicTo(18.5f, 17f, 15.5f, 11.5f, 12f, 11.5f)
+                path.close()
+            }
+            "cup" -> {
+                path.moveTo(4.5f, 9.5f)
+                path.lineTo(16.5f, 9.5f)
+                path.lineTo(16.5f, 14.5f)
+                path.cubicTo(16.5f, 22.5f, 4.5f, 22.5f, 4.5f, 14.5f)
+                path.close()
+                oval.set(14f, 11f, 20.5f, 16.5f)
+                path.addArc(oval, -75f, 160f)
+                line(8.5f, 3f, 8.5f, 6f)
+                line(12.5f, 3f, 12.5f, 6f)
+            }
+            "car" -> {
+                line(3.5f, 17f, 3.5f, 12.5f, 6.5f, 6.5f, 17.5f, 6.5f, 20.5f, 12.5f, 20.5f, 17f)
+                path.close()
+                line(3.5f, 12.5f, 20.5f, 12.5f)
+                line(6.5f, 17f, 6.5f, 19.5f)
+                line(17.5f, 17f, 17.5f, 19.5f)
+            }
+            "trophy" -> {
+                path.moveTo(7f, 3.5f)
+                path.lineTo(17f, 3.5f)
+                path.lineTo(17f, 8.5f)
+                path.cubicTo(17f, 16.5f, 7f, 16.5f, 7f, 8.5f)
+                path.close()
+                path.moveTo(7f, 5.5f)
+                path.cubicTo(2f, 5.5f, 3f, 11f, 7.5f, 11f)
+                path.moveTo(17f, 5.5f)
+                path.cubicTo(22f, 5.5f, 21f, 11f, 16.5f, 11f)
+                line(12f, 14.5f, 12f, 20.5f)
+                line(8f, 20.5f, 16f, 20.5f)
+            }
+            "bulb" -> {
+                oval.set(5.5f, 2.5f, 18.5f, 15.5f)
+                path.addArc(oval, 125f, 290f)
+                line(8.3f, 14.3f, 9.5f, 17.5f, 14.5f, 17.5f, 15.7f, 14.3f)
+                line(10f, 21f, 14f, 21f)
+            }
+            "flag" -> {
+                line(5f, 21.5f, 5f, 4f)
+                path.moveTo(5f, 4.5f)
+                path.cubicTo(9f, 2f, 13f, 7.5f, 19f, 4.5f)
+                path.lineTo(19f, 13f)
+                path.cubicTo(13f, 16f, 9f, 10.5f, 5f, 13f)
             }
             // a pushpin: head, waist, plate and needle
             "pin" -> {
@@ -90,17 +157,14 @@ class Icons {
                 path.addOval(oval, Path.Direction.CW)
                 line(2.5f, 12f, 21.5f, 12f)
             }
+            // two sliders: settings, told apart from the globe beside it at a glance
             "gear" -> {
-                circle(12f, 12f, 3f)
-                // one outline with eight flat teeth: spokes on a ring read as a sun
-                for (i in 0 until 32) {
-                    val a = Math.toRadians(45.0 * (i / 4) + TOOTH_ANGLE[i % 4])
-                    val r = if (i % 4 == 1 || i % 4 == 2) 10f else 7.6f
-                    val px = 12f + r * Math.cos(a).toFloat()
-                    val py = 12f + r * Math.sin(a).toFloat()
-                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                }
-                path.close()
+                line(3.5f, 8f, 13f, 8f)
+                circle(16f, 8f, 3f)
+                line(19f, 8f, 20.5f, 8f)
+                line(3.5f, 16f, 5f, 16f)
+                circle(8f, 16f, 3f)
+                line(11f, 16f, 20.5f, 16f)
             }
             // the half space of Persian: the space bar mark, split in two
             "zwnj" -> { line(3f, 11f, 3f, 16f, 9.5f, 16f); line(14.5f, 16f, 21f, 16f, 21f, 11f) }
@@ -239,12 +303,11 @@ class Icons {
                 line(19.6f, 3.8f, 19.1f, 8.8f, 14.1f, 8.4f)
             }
             "close" -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
-            // a small keyboard pushed to one side, and the way it went
+            // pushed to the edge: the keys move to one side
             "onehand" -> {
-                box(8.5f, 6f, 22f, 18f, 2.5f)
-                for (at in intArrayOf(12, 15, 18)) line(at.toFloat(), 10f, at + 0.1f, 10f)
-                line(12.5f, 14.5f, 18f, 14.5f)
-                line(5.5f, 8.5f, 2f, 12f, 5.5f, 15.5f)
+                line(20.5f, 4.5f, 20.5f, 19.5f)
+                line(3.5f, 12f, 16f, 12f)
+                line(11.5f, 7.5f, 16f, 12f, 11.5f, 16.5f)
             }
             // the four corners of the screen: back to full width
             "float" -> { box(4f, 4f, 20f, 15f, 2f); line(9f, 20f, 15f, 20f) }
@@ -259,7 +322,7 @@ class Icons {
         c.translate(x - size / 2, y - size / 2)
         c.scale(size / 24, size / 24)
         pen.color = color
-        pen.strokeWidth = 1.85f
+        pen.strokeWidth = weight
         pen.style = if (filled) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
         // the family mark: an icon's closed body lies softly under its lines
         val body = android.graphics.PathMeasure(path, false)
