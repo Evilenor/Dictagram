@@ -6,7 +6,12 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
@@ -19,11 +24,24 @@ fun toolbarDp(context: Context) =
     if (context.resources.displayMetrics.run { widthPixels > heightPixels }) 36f else 42f
 
 /**
- * The Windows dictation popup, drawn by the same Rust code into a bitmap and floating above the keyboard.
- * The keyboard stays as it is; only the popup's own buttons take touches from what lies under it.
+ * The Windows dictation popup, drawn by the same Rust code into a picture and floating above the keyboard.
+ * The picture is drawn on a thread of its own, so that keys and buttons answer at once however long a frame
+ * takes on this phone; the view only shows the latest one. The keyboard stays as it is; only the popup's own
+ * buttons take touches from what lies under it.
  */
 class PanelView(context: Context, private val voice: Voice?, private val hit: (Int) -> Unit) : View(context) {
-    private var bitmap: Bitmap? = null
+    /** the picture on screen, and the one the next frame is drawn into */
+    private var front: Bitmap? = null
+    private var back: Bitmap? = null
+    /** the buttons of the picture on screen, by their place in overlay::Hit */
+    private var buttons = emptyList<Pair<Int, RectF>>()
+    /** a frame is being drawn, or one is waiting for its time, or something changed while one was being drawn */
+    private var drawing = false
+    private var due = false
+    private var stale = false
+    /** counts the dictations, so that a frame of the one before is never shown */
+    private var opening = 0
+    private var started = 0L
     private var fresh = true
     private var moving = false
     private var opened = 0L
@@ -39,6 +57,10 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
     private val spoken = Spoken(this, ::parts)
     /** what the screen reader was last told about */
     private var said: String? = null
+    private val next = Runnable {
+        due = false
+        frame()
+    }
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -62,7 +84,7 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
     var translated = ""
         set(value) {
             field = value
-            invalidate()
+            if (front != null) frame()
         }
 
     /** y of the highest thing drawn: touches above it belong to the app */
@@ -71,6 +93,12 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
 
     /** A new dictation begins. */
     fun open(language: String) {
+        opening++
+        removeCallbacks(next)
+        due = false
+        back = back ?: front
+        front = null
+        buttons = emptyList()
         moving = Motion.on(context)
         opened = SystemClock.uptimeMillis()
         fresh = true
@@ -88,10 +116,17 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
         setMeasuredDimension(MeasureSpec.getSize(widthSpec), ceil(tall * scale).toInt())
     }
 
-    override fun onDraw(canvas: Canvas) {
-        if (width <= 0 || height <= 0) return
-        val image = bitmap?.takeIf { it.width == width && it.height == height }
-            ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap = it }
+    /** Has the next frame drawn, away from this thread. */
+    private fun frame() {
+        removeCallbacks(next)
+        due = false
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0) return
+        if (drawing) {
+            stale = true
+            return
+        }
         val now = SystemClock.uptimeMillis()
         if (voice?.paused == true) {
             if (heldSince == 0L) heldSince = now
@@ -100,31 +135,104 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
             heldSince = 0
         }
         val until = if (heldSince != 0L) heldSince else now
-        val spokenFor = if (voice == null) 0L else maxOf(0L, until - voice.born - held)
+        val spokenFor = if (voice == null) 0 else maxOf(0L, until - voice.born - held).toInt()
         val age = if (voice == null) 1f else if (fresh) 0f else (now - opened) / 1000f
         fresh = false
 
+        // all of it is read here: the drawing thread must not look at what this one changes
         var state = voice?.state ?: DEMO
         // "voice only": the language and the wave, without the words
         if (Models.prefs(context).getString("panelShows", "live") == "voice") state = state.substringBefore('\u001f')
         val into = if (voice == null) "" else Translation.target(context)
-        val before = System.nanoTime()
-        reach = Native.panelDraw(
-            shared, state, voice?.message ?: "", voice?.level ?: 0.4f, age, spokenFor.toInt(),
-            voice?.paused ?: false, voice?.finishing ?: false, copiedAt != 0L && now - copiedAt < 1200,
-            voice == null || moving, scale, width / scale, if (wide) 1f else 3f,
-            target, into.uppercase(java.util.Locale.ROOT), translated, image,
-        )
-        if (voice != null) tellChanges(voice)
-        val took = (System.nanoTime() - before) / 1e6f
+        val message = voice?.message ?: ""
+        val level = voice?.level ?: 0.4f
+        val paused = voice?.paused ?: false
+        val finishing = voice?.finishing ?: false
+        val copied = copiedAt != 0L && now - copiedAt < 1200
+        val motion = voice == null || moving
+        val size = scale
+        val lines = if (wide) 1f else 3f
+        val name = target
+        val code = into.uppercase(java.util.Locale.ROOT)
+        val other = translated
+        val image = back?.takeIf { it.width == w && it.height == h }
+            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        back = null
+        drawing = true
+        stale = false
+        started = now
+        val of = opening
+        painter.post {
+            val before = System.nanoTime()
+            var top = 0
+            var places: String? = null
+            try {
+                top = Native.panelDraw(
+                    shared, state, message, level, age, spokenFor, paused, finishing, copied, motion, size, w / size,
+                    lines, name, code, other, image,
+                )
+                places = Native.panelHits(shared)
+            } catch (e: RuntimeException) {
+                Log.w("Dictagram", e)
+            }
+            val took = (System.nanoTime() - before) / 1e6f
+            ui.post { show(of, image, top, places, took) }
+        }
+    }
+
+    /** A frame is ready: [places] is null when it could not be drawn. */
+    private fun show(of: Int, image: Bitmap, top: Int, places: String?, took: Float) {
+        drawing = false
+        // of the dictation before: this one's first frame is still to come
+        if (of != opening || places == null) {
+            back = image
+            if (of != opening) frame()
+            return
+        }
+        back = front
+        front = image
+        reach = top
+        buttons = read(places)
         cost = if (cost == 0f) took else cost * 0.9f + took * 0.1f
         if (voice != null) {
-            if (++frames % 90 == 0) Log.i("Dictagram", "panel: ${cost.toInt()} ms a frame")
-            dusk(canvas, if (moving) minOf(1f, age / 0.25f) else 1f)
+            if (++frames % 90 == 0) Log.i("Dictagram", "panel: ${cost.toInt()} ms a frame, one every ${pace()} ms")
+            tellChanges(voice)
         }
-        canvas.drawBitmap(image, 0f, 0f, null)
-        // drawing takes at most a quarter of one core: a slow phone's recognizer needs the rest
-        if (voice != null && isShown) postInvalidateDelayed(if (age < 0.4f) 16 else (cost * 3).toLong().coerceIn(33, 80))
+        invalidate()
+        if (stale) frame()
+    }
+
+    /**
+     * Ms from one frame to the next: as often as the screen shows one where a frame is cheap, and seldom enough on
+     * a slower phone that drawing leaves the recognizer its share.
+     */
+    private fun pace(): Long {
+        val screen = 1000f / (display?.refreshRate?.takeIf { it > 0f } ?: 60f)
+        // with few cores the recognizer and the drawing meet on the same ones
+        val spare = if (Runtime.getRuntime().availableProcessors() >= 8) 1.5f else 2.5f
+        return (cost * spare).coerceIn(minOf(screen, SLOWEST), SLOWEST).toLong()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (width <= 0 || height <= 0) return
+        val image = front?.takeIf { it.width == width && it.height == height }
+        if (image != null) {
+            val age = SystemClock.uptimeMillis() - opened
+            if (voice != null) dusk(canvas, if (moving) minOf(1f, age / 250f) else 1f)
+            canvas.drawBitmap(image, 0f, 0f, null)
+        }
+        // the next frame is asked for by showing this one, so nothing is drawn while nothing is seen
+        if (!drawing && !due && (image == null || voice != null)) {
+            due = true
+            val wait = if (image == null) 0L else started + pace() - SystemClock.uptimeMillis()
+            postDelayed(next, maxOf(0L, wait))
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        removeCallbacks(next)
+        due = false
     }
 
     /** A soft dusk behind the popup, so that what lies under it does not read through. */
@@ -156,7 +264,7 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
         if (message.isNotEmpty() && spoken.on) announceForAccessibility(message)
     }
 
-    /** The words, and over them the buttons of the last frame. */
+    /** The words, and over them the buttons of the frame on screen. */
     private fun parts(): List<Part> {
         val voice = voice ?: return emptyList()
         val language = voice.state.substringBefore('\u001f')
@@ -165,23 +273,30 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
             listOf(voice.text(), translated).filter { it.isNotBlank() }.joinToString("\n")
         }
         if (words.isNotBlank()) all.add(Part(WORDS_ID, Rect(0, reach, width, height - overlap), words))
-        for (record in Native.panelHits(shared).split(';')) {
-            val numbers = record.split(',')
-            if (numbers.size != 5) continue
-            val which = numbers[0].toInt()
+        for ((which, at) in buttons) {
             if (all.any { it.id == which }) continue
-            val (x, y, w, h) = numbers.drop(1).map { it.toFloat() }
             val name = KeyNames.button(which, language, voice.message.isNotEmpty(), voice.paused, voice.finishing, target)
-            all.add(Part(which, Rect(x.toInt(), y.toInt(), (x + w).toInt(), (y + h).toInt()), name,
+            all.add(Part(which, Rect(at.left.toInt(), at.top.toInt(), at.right.toInt(), at.bottom.toInt()), name,
                 click = { press(which) }))
         }
         return all
     }
 
+    /** "which,x,y,wide,high;" for each button, as the drawing side writes them. */
+    private fun read(places: String): List<Pair<Int, RectF>> = places.split(';').mapNotNull { record ->
+        val numbers = record.split(',')
+        if (numbers.size != 5) return@mapNotNull null
+        val (x, y, w, h) = numbers.drop(1).map { it.toFloat() }
+        numbers[0].toInt() to RectF(x, y, x + w, y + h)
+    }
+
+    private fun buttonAt(x: Float, y: Float) = buttons.firstOrNull { it.second.contains(x, y) }?.first ?: -1
+
     private fun press(button: Int) {
         if (button == 3) copiedAt = SystemClock.uptimeMillis()
         hit(button)
-        invalidate()
+        // what the press changed is drawn now, not at the next frame's time
+        if (visibility == VISIBLE) frame()
         spoken.changed()
     }
 
@@ -189,10 +304,10 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
     override fun onTouchEvent(e: MotionEvent): Boolean {
         // a touch beside the buttons, low down, belongs to the toolbar under the popup
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-            return e.y < height - overlap || Native.panelHit(shared, e.x, e.y) >= 0
+            return e.y < height - overlap || buttonAt(e.x, e.y) >= 0
         }
         if (e.actionMasked == MotionEvent.ACTION_UP) {
-            val button = Native.panelHit(shared, e.x, e.y)
+            val button = buttonAt(e.x, e.y)
             if (button >= 0) press(button)
         }
         return true
@@ -201,7 +316,14 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
     private companion object {
         /** the id of the words for a screen reader, past any button's */
         const val WORDS_ID = 100
+        /** ms between frames on the slowest phone: still 20 a second */
+        const val SLOWEST = 50f
+        /** one thread draws every popup's frames, and only it touches the drawing side's state */
+        val painter by lazy {
+            Handler(HandlerThread("popup", Process.THREAD_PRIORITY_DISPLAY).apply { start() }.looper)
+        }
         val shared by lazy { Native.panelNew() }
+        val ui = Handler(Looper.getMainLooper())
         const val DEMO = "English\u001fF0This\u001fF0is\u001fF0the\u001fF0dictation\u001fF0popup\u001fF0سلام\u001fF0دنیا"
     }
 }

@@ -383,14 +383,8 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelDraw<'a>(
     })
 }
 
-/// Which button is under the finger: the order of `overlay::Hit`, or -1.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelHit(_: JNIEnv, _: JClass, h: jlong, x: jfloat, y: jfloat) -> jint {
-    let Ok(p) = at::<Panel>(h) else { return -1 };
-    p.hits.iter().find(|(a, _)| canvas::inside(*a, x, y)).map_or(-1, |(_, hit)| *hit as jint)
-}
-
-/// Every button of the last drawn frame as "which,x,y,wide,high;", for a screen reader.
+/// Every button of the last drawn frame as "which,x,y,wide,high;", `which` being its place in `overlay::Hit`:
+/// asked for right after drawing, on the same thread, so that touches never reach into the panel.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelHits<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
@@ -432,9 +426,10 @@ fn blit(env: &mut JNIEnv, bitmap: &JObject, pix: &tiny_skia::Pixmap) -> Result<f
             return Err("the panel bitmap could not be locked".into());
         }
         let dst = std::slice::from_raw_parts_mut(addr as *mut u8, (info.stride * info.height) as usize);
-        dst.fill(0);
         let row = 4 * pix.width().min(info.width) as usize;
         let top = info.height.saturating_sub(pix.height());
+        // the rows the panel covers are written over whole: only those above it need clearing
+        if row == 4 * info.width as usize { dst[..(info.stride * top) as usize].fill(0) } else { dst.fill(0) }
         let skip = pix.height().saturating_sub(info.height);
         for y in 0..pix.height().min(info.height) {
             let from = (4 * pix.width() * (y + skip)) as usize;

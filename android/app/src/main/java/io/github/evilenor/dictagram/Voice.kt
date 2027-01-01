@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
@@ -273,6 +274,8 @@ class Voice(
         val rate = Tape.RATE
         var record: AudioRecord? = null
         val tape = if (recorded) Tape(File(History.recordings(context), Tape.name(System.currentTimeMillis()))) else null
+        // on a busy phone the recognizer must never make the microphone wait: lost sound is lost words
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         try {
             val least = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,

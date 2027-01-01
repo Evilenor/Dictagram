@@ -34,7 +34,6 @@ object Native {
         copied: Boolean, motion: Boolean, scale: Float, width: Float, lines: Float, into: String, code: String,
         translated: String, bitmap: Bitmap,
     ): Int
-    external fun panelHit(panel: Long, x: Float, y: Float): Int
     /** every button of the last frame as "which,x,y,wide,high;" */
     external fun panelHits(panel: Long): String
 }

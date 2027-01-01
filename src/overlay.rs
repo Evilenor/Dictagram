@@ -264,10 +264,10 @@ fn panel(p: &mut Painter, v: &View, s: f32, phone: Option<&Phone>) -> (Pixmap, V
     }
     // an error on the phone carries a badge, and its words make room for it
     let badge = if phone.is_some() && !v.message.is_empty() { 30.0 } else { 0.0 };
-    let text = p.lines(&spans, k(18.0), k(LINE), k(field_wide - 34.0 - badge));
+    let (said, text) = p.lines_kept(&spans, k(18.0), k(LINE), k(field_wide - 34.0 - badge));
     let other = phone.filter(|f| !f.translated.is_empty() && v.message.is_empty())
-        .map(|f| p.lines(&[(f.translated.clone(), WHITE)], k(16.0), k(LINE), k(field_wide - 34.0)));
-    let other_h = other.as_ref().map_or(0.0, |t| t.height.min(k(LINE * if lines < 3.0 { 1.0 } else { lines - 1.0 })));
+        .map(|f| p.lines_kept(&[(f.translated.clone(), WHITE)], k(16.0), k(LINE), k(field_wide - 34.0)));
+    let other_h = other.as_ref().map_or(0.0, |(_, t)| t.height.min(k(LINE * if lines < 3.0 { 1.0 } else { lines - 1.0 })));
     let below = if other_h > 0.0 { other_h + k(13.0) } else { 0.0 };
 
     // the field grows and shrinks smoothly
@@ -286,7 +286,12 @@ fn panel(p: &mut Painter, v: &View, s: f32, phone: Option<&Phone>) -> (Pixmap, V
     // the field and its light
     let field = [left.round(), box_y.round(), k(field_wide).round(), box_h];
     slab(&mut pix, field, k(22.0), FIELD, false, s);
-    glow::draw(&mut pix, field, k(22.0), s, t, level, busy);
+    // a phone's popup takes the cheaper ways of drawing the same things: its recognizer needs the cores
+    if phone.is_some() {
+        glow::draw_kept(&mut pix, field, k(22.0), s, t, level, busy);
+    } else {
+        glow::draw(&mut pix, field, k(22.0), s, t, level, busy);
+    }
 
     if voice {
         pix.fill(tiny_skia::Color::TRANSPARENT); // the field and its light stay away
@@ -320,7 +325,8 @@ fn panel(p: &mut Painter, v: &View, s: f32, phone: Option<&Phone>) -> (Pixmap, V
         for j in -4i32..=4 {
             let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
             let c = if lit { [hue[0], hue[1], hue[2], (90.0 + 165.0 * n) as u8] } else { [255, 255, 255, 14] };
-            disc(&mut pix, left + k(134.0 + 3.45 * i as f32), mid + k(3.2 * j as f32), k(1.15), c);
+            let mark = if phone.is_some() { dot } else { disc };
+            mark(&mut pix, left + k(134.0 + 3.45 * i as f32), mid + k(3.2 * j as f32), k(1.15), c);
         }
     }
 
@@ -358,7 +364,7 @@ fn panel(p: &mut Painter, v: &View, s: f32, phone: Option<&Phone>) -> (Pixmap, V
         c
     };
     p.put_fx(&mut pix, &text, text_x, text_y, box_y + k(3.0), said_bottom + k(if below > 0.0 { 3.0 } else { 8.0 }), &paint, &|i| looks[i].1);
-    if let Some(t) = &other {
+    if let Some((_, t)) = &other {
         fill(&mut pix, [left + k(17.0), said_bottom + k(6.0), k(field_wide - 34.0), s.max(1.0)], 0.0, [255, 255, 255, 34]);
         let bottom = box_y + box_h - k(11.0);
         let pending = phone.is_some_and(|f| f.translated.ends_with('\u{2026}'));
@@ -500,12 +506,41 @@ fn panel(p: &mut Painter, v: &View, s: f32, phone: Option<&Phone>) -> (Pixmap, V
         }).collect();
         polygon(&mut pix, &rim, [ACCENT[0], ACCENT[1], ACCENT[2], alpha]);
     }
-    crate::mark::button(&mut pix, bx, mid, k(32.0 + 3.0 * level), level, t);
+    if phone.is_some() {
+        if let Some((sprite, x, y)) = crate::mark::button_sprite(bx, mid, k(32.0 + 3.0 * level), level, t) {
+            lay(&mut pix, &sprite, x, y);
+        }
+    } else {
+        crate::mark::button(&mut pix, bx, mid, k(32.0 + 3.0 * level), level, t);
+    }
     hits.push(([bx - k(36.0), mid - k(36.0), k(72.0), k(72.0)], Hit::Send));
 
     let open = if chosen(STILL) { 1.0 } else { (0.2 + v.age / 0.18).min(1.0) }; // the panel fades in
     if open < 1.0 { for b in pix.data_mut() { *b = (*b as f32 * open) as u8; } }
+    p.keep_lines(said, text);
+    if let Some((key, block)) = other {
+        p.keep_lines(key, block);
+    }
     (pix, hits)
+}
+
+/// A dot of the voice's trail on a phone, drawn once for each colour and then copied: there are some 470 a frame.
+fn dot(pix: &mut Pixmap, x: f32, y: f32, r: f32, c: Rgba) {
+    type Dots = std::collections::HashMap<(Rgba, u32), Pixmap>;
+    thread_local!(static DOTS: std::cell::RefCell<Dots> = Default::default());
+    let side = (r * 2.0).ceil() as u32 + 2;
+    let half = side as f32 / 2.0;
+    DOTS.with_borrow_mut(|dots| {
+        if dots.len() > 256 {
+            dots.clear();
+        }
+        let sprite = dots.entry((c, r.to_bits())).or_insert_with(|| {
+            let mut made = Pixmap::new(side, side).expect("dot size");
+            disc(&mut made, half, half, r, c);
+            made
+        });
+        lay(pix, sprite, (x - half).round() as i32, (y - half).round() as i32);
+    });
 }
 
 /// The small note that says where the text went.
@@ -524,3 +559,7 @@ pub fn toast(p: &mut Painter, message: &str, s: f32, behind: Behind) -> Pixmap {
     p.put(&mut pix, &mut text, x, y, 0.0, bottom);
     pix
 }
+
+#[cfg(test)]
+#[path = "overlay_cost.rs"]
+mod cost;

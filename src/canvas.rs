@@ -135,7 +135,12 @@ pub struct Painter {
     laid: std::collections::HashMap<Line, Block>,
     /// What `fit` has already cut to size.
     cut: std::collections::HashMap<(String, u32, u32), String>,
+    /// Wrapped text the popup asks for again in the next frame, see `lines_kept`.
+    kept: Vec<(Shaped, Block)>,
 }
+
+/// What wrapped text depends on: the words, their size and the width.
+pub type Shaped = (String, u32, u32);
 
 pub struct Block {
     buffer: Buffer,
@@ -158,7 +163,7 @@ impl Painter {
                 fonts.db_mut().load_font_data(data);
             }
         }
-        Painter { fonts, cache: SwashCache::new(), laid: Default::default(), cut: Default::default() }
+        Painter { fonts, cache: SwashCache::new(), laid: Default::default(), cut: Default::default(), kept: Vec::new() }
     }
 
     /// Lays out runs of (text, colour), wrapped at `width`.
@@ -235,6 +240,24 @@ impl Painter {
         Block { buffer, width: w, height: h }
     }
 
+    /// [`Painter::lines`] for words asked for frame after frame: shaping grows with the length of a dictation, so
+    /// it is done once for each text. Hand the block back with `keep_lines`.
+    pub fn lines_kept(&mut self, spans: &[(String, Rgba)], size: f32, line: f32, width: f32) -> (Shaped, Block) {
+        let words = spans.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join("\u{1f}");
+        let key = (words, size.to_bits(), width.to_bits());
+        match self.kept.iter().position(|(k, _)| *k == key) {
+            Some(i) => self.kept.swap_remove(i),
+            None => (key, self.lines(spans, size, line, width)),
+        }
+    }
+
+    pub fn keep_lines(&mut self, key: Shaped, block: Block) {
+        if self.kept.len() >= 4 {
+            self.kept.remove(0);
+        }
+        self.kept.push((key, block));
+    }
+
     /// Where run `index` landed, relative to the block's corner (its first line if it wraps).
     pub fn place(block: &Block, index: usize) -> Option<Area> {
         block.buffer.layout_runs().find_map(|run| {
@@ -256,6 +279,8 @@ impl Painter {
         for run in block.buffer.layout_runs() {
             let fade = if scrolled { (run.line_height as u32).max(1) } else { 0 };
             let base = y + run.line_y;
+            // a long text is mostly scrolled out of sight
+            if base + run.line_height < top as f32 || base - run.line_height > bottom as f32 { continue; }
             for word in run.glyphs.chunk_by(|a, b| a.metadata == b.metadata) {
                 let index = word[0].metadata;
                 let (l, r) = word.iter().fold((f32::MAX, f32::MIN), |(l, r), g| (l.min(g.x), r.max(g.x + g.w)));
@@ -618,15 +643,27 @@ pub fn glass(pix: &mut Pixmap, behind: Option<(&Backdrop, f32, f32)>, a: Area, r
 }
 
 /// A Telegram icon mask, tinted, `size` wide and centred on (x, y).
-pub fn stamp(pix: &mut Pixmap, png: &[u8], x: f32, y: f32, size: f32, c: Rgba) {
-    let Ok(mut i) = Pixmap::decode_png(png) else { return };
-    for p in i.pixels_mut() {
-        let a = p.alpha();
-        let m = |v: u8| (v as u16 * a as u16 / 255) as u8;
-        if let Some(q) = tiny_skia::PremultipliedColorU8::from_rgba(m(c[0]), m(c[1]), m(c[2]), a) { *p = q; }
-    }
-    let k = size / i.width().max(i.height()) as f32;
-    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
-    let at = tiny_skia::Transform::from_row(k, 0.0, 0.0, k, x - i.width() as f32 * k / 2.0, y - i.height() as f32 * k / 2.0);
-    pix.draw_pixmap(0, 0, i.as_ref(), &paint, at, None);
+pub fn stamp(pix: &mut Pixmap, png: &'static [u8], x: f32, y: f32, size: f32, c: Rgba) {
+    // an icon is decoded and tinted once: the same few are asked for in every frame
+    type Inked = std::collections::HashMap<(usize, Rgba), Pixmap>;
+    thread_local!(static INKED: std::cell::RefCell<Inked> = Default::default());
+    INKED.with_borrow_mut(|inked| {
+        if inked.len() > 64 {
+            inked.clear();
+        }
+        if let std::collections::hash_map::Entry::Vacant(slot) = inked.entry((png.as_ptr() as usize, c)) {
+            let Ok(mut i) = Pixmap::decode_png(png) else { return };
+            for p in i.pixels_mut() {
+                let a = p.alpha();
+                let m = |v: u8| (v as u16 * a as u16 / 255) as u8;
+                if let Some(q) = tiny_skia::PremultipliedColorU8::from_rgba(m(c[0]), m(c[1]), m(c[2]), a) { *p = q; }
+            }
+            slot.insert(i);
+        }
+        let Some(i) = inked.get(&(png.as_ptr() as usize, c)) else { return };
+        let k = size / i.width().max(i.height()) as f32;
+        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+        let at = tiny_skia::Transform::from_row(k, 0.0, 0.0, k, x - i.width() as f32 * k / 2.0, y - i.height() as f32 * k / 2.0);
+        pix.draw_pixmap(0, 0, i.as_ref(), &paint, at, None);
+    });
 }
