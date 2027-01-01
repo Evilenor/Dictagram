@@ -77,3 +77,6 @@ pub fn last_word(text: &str) -> Option<usize> {
 
 mod desktop;
 pub use self::desktop::*;
+mod capture;
+pub use self::capture::Capture;
+pub mod x11;

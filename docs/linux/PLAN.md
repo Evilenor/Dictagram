@@ -4,6 +4,13 @@ The same app, the same look, the same behaviour, from the same code. No fork and
 Linux targets the 0.2 feature set (the `release/0.2` branch): what 0.2 does on Windows, it does on Linux.
 The structure rules of the porting guide (`docs/PORTING.md`, pull request #4) apply here too.
 
+## Where it stands
+
+The library, `dictagram-cli` and the drawing of every surface work. Dictation has a first preview
+(`src/bin/linux.rs`, X11 only): hold or tap Right Ctrl, the popup shows the words, and they are pasted into
+the program in front. It goes away once the behaviour in `main.rs` is shared with Linux. Tray, settings and
+the rest of the app are still to come.
+
 ## Decisions
 
 | Subject | Choice | Why |
@@ -51,6 +58,11 @@ Windows copies keep updating.
     powershell -File tools\linux.ps1          # from Windows
 
 Output: `dist\Dictagram-Linux-cli-x86_64.tar.gz`.
+
+The dictation preview is one more binary. It records through `parec` and takes the speech models from the
+folder named by `DICTAGRAM_MODELS`:
+
+    cargo build --release --target x86_64-unknown-linux-musl --features preview --bin dictagram-linux
 
 To try it on a real desktop without installing Linux (Mint Cinnamon, live, in QEMU): put QEMU in a
 `Dictagram-vm\qemu` folder and the Mint ISO next to `Dictagram-vm` (or set `DICTAGRAM_VM` and `DICTAGRAM_ISO`).

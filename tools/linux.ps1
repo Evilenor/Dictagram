@@ -10,6 +10,9 @@ if ($LASTEXITCODE) { throw 'the Linux build failed' }
 # the tests are compiled too, so a test that only builds on Windows is caught here
 cargo test --release --target $target --lib --bin dictagram-cli --no-run
 if ($LASTEXITCODE) { throw 'the Linux tests do not build' }
+# the first dictation on Linux, so a change that breaks it is seen here
+cargo build --release --target $target --features preview --bin dictagram-linux
+if ($LASTEXITCODE) { throw 'the dictation preview does not build' }
 
 $out = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $out | Out-Null

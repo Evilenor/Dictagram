@@ -48,6 +48,9 @@ jobs:
       - name: Build
         run: cargo build --release --target "$TARGET" --lib --bin dictagram-cli
 
+      - name: Build the dictation preview
+        run: cargo build --release --target "$TARGET" --features preview --bin dictagram-linux
+
       - name: Test
         run: cargo test --release --target "$TARGET" --lib --bin dictagram-cli
 

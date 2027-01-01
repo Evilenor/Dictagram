@@ -14,6 +14,8 @@ autobins = false
 uitest = []
 # `dictagram-render`: the drawing on its own, on any system.
 render = []
+# `dictagram-linux`: the first dictation on Linux, until the whole app runs there.
+preview = []
 
 [lib]
 path = "src/lib.rs"
@@ -25,6 +27,11 @@ path = "src/main.rs"
 [[bin]]
 name = "dictagram-cli"
 path = "src/bin/cli.rs"
+
+[[bin]]
+name = "dictagram-linux"
+path = "src/bin/linux.rs"
+required-features = ["preview"]
 
 [[bin]]
 name = "dictagram-render"
@@ -80,6 +87,7 @@ sha2 = "0.10"
 rustls-graviola = "0.4"
 sha1 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "socks-proxy"] }
+x11rb = { version = "0.13", default-features = false, features = ["shape", "xinput", "xtest"] }
 
 [build-dependencies]
 embed-resource = "3"

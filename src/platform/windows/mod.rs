@@ -123,3 +123,5 @@ pub fn get(host: &str, path: &str, from: u64) -> Result<Response, String> {
 
 mod desktop;
 pub use self::desktop::*;
+mod capture;
+pub use self::capture::Capture;

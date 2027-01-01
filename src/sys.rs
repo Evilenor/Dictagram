@@ -13,7 +13,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub use crate::config::*;
 pub use crate::keys::*;
-pub use dictagram::platform::{Awake, keyboard_languages};
+pub use dictagram::platform::keyboard_languages;
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
