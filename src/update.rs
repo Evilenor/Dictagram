@@ -2,20 +2,15 @@
 //! release's SHA-256, then handed to the installer, or unpacked in place by a portable copy.
 //! Nothing about the user is sent.
 use std::path::PathBuf;
-use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::time::{Duration, SystemTime};
 
-use windows_sys::Win32::Networking::WinHttp::*;
-use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
-use crate::sys::wide;
+use dictagram::platform::{fetch_all as get, sha256};
 
 const LATEST: &str = "https://api.github.com/repos/Evilenor/Dictagram/releases/latest";
 const DOWNLOADS: &str = "https://github.com/Evilenor/Dictagram/releases/download/";
-const MOST: usize = 200 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Release {
@@ -54,7 +49,7 @@ pub fn restart_wanted() -> bool {
 
 /// The file of a release this copy updates itself from.
 fn asset() -> &'static str {
-    if dictagram::portable().is_some() { "Dictagram-Portable.zip" } else { "Dictagram-Setup.exe" }
+    dictagram::platform::update_asset(dictagram::portable().is_some())
 }
 
 fn numbers(v: &str) -> Option<[u32; 3]> {
@@ -110,60 +105,11 @@ fn parse_for(json: &str, than: &str, wanted: &str) -> Result<Option<Release>, St
     Err(format!("Release {tag} has no {wanted} yet"))
 }
 
-struct Handle(*mut core::ffi::c_void);
-impl Drop for Handle {
-    fn drop(&mut self) {
-        unsafe { WinHttpCloseHandle(self.0) };
-    }
-}
-
-fn handle(h: *mut core::ffi::c_void) -> Result<Handle, String> {
-    if h.is_null() { Err(format!("No connection ({})", std::io::Error::last_os_error())) } else { Ok(Handle(h)) }
-}
-
-/// Fetches an https address, following redirects; gives the status and the body.
-fn get(url: &str) -> Result<(u32, Vec<u8>), String> {
-    let fail = || format!("No connection ({})", std::io::Error::last_os_error());
-    let (host, path) = url.strip_prefix("https://").and_then(|u| u.split_once('/')).ok_or("bad address")?;
-    unsafe {
-        let session = handle(WinHttpOpen(wide("Dictagram").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
-        WinHttpSetTimeouts(session.0, 20_000, 20_000, 30_000, 30_000);
-        let connect = handle(WinHttpConnect(session.0, wide(host).as_ptr(), 443, 0))?;
-        let path = wide(&format!("/{path}"));
-        let request = handle(WinHttpOpenRequest(connect.0, wide("GET").as_ptr(), path.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE))?;
-        if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
-            return Err(fail());
-        }
-        let (mut status, mut n) = (0u32, 4u32);
-        WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), (&mut status as *mut u32).cast(), &mut n, null_mut());
-        let (mut body, mut buf) = (Vec::new(), vec![0u8; 64 * 1024]);
-        loop {
-            let mut read = 0u32;
-            if WinHttpReadData(request.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read) == 0 {
-                return Err(fail());
-            }
-            if read == 0 {
-                return Ok((status, body));
-            }
-            body.extend_from_slice(&buf[..read as usize]);
-            if body.len() > MOST {
-                return Err("The download is far too large".into());
-            }
-        }
-    }
-}
-
-fn sha256(data: &[u8]) -> String {
-    let mut out = [0u8; 32];
-    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null(), 0, data.as_ptr(), data.len() as u32, out.as_mut_ptr(), 32) };
-    out.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn folder() -> PathBuf {
     if dictagram::portable().is_some() {
         return dictagram::data_dir().join("update");
     }
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())).join("Dictagram").join("update")
+    dictagram::platform::local_home().join("Dictagram").join("update")
 }
 
 fn file_of(r: &Release) -> PathBuf {
@@ -227,7 +173,7 @@ fn run(download: bool, quiet: bool, news: impl Fn() + Send + 'static) {
             let _ = std::fs::create_dir_all(folder()).and_then(|_| std::fs::write(file_of(&r), data));
             return set(State::Ready(r), &news);
         }
-        return crate::sys::probe("update.txt", "check");
+        return crate::config::probe("update.txt", "check");
     }
     if BUSY.swap(true, SeqCst) {
         return;
@@ -275,7 +221,7 @@ pub fn install(news: impl Fn() + Send + 'static) {
         }
         #[cfg(feature = "uitest")]
         if dictagram::portable().is_none() {
-            return crate::sys::probe("opened.txt", &file_of(&r).to_string_lossy());
+            return crate::config::probe("opened.txt", &file_of(&r).to_string_lossy());
         }
         // a second click while Windows is asking must not start a second installer
         static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -297,17 +243,16 @@ pub fn install(news: impl Fn() + Send + 'static) {
             }
             return;
         }
-        let file = wide(&file_of(&r).to_string_lossy());
-        let done = unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), file.as_ptr(), wide("--quiet").as_ptr(), null(), 1) };
-        if done as isize > 32 {
+        let done = dictagram::platform::run_installer(&file_of(&r));
+        if done > 32 {
             // it closes the app; if it gives up instead, the button works again a little later
             std::thread::sleep(std::time::Duration::from_secs(15));
         }
         RUNNING.store(false, SeqCst);
         // 5: you said no to Windows' question, so the update simply stays waiting
-        if done as isize == 5 {
+        if done == 5 {
             set(State::Ready(r), &news);
-        } else if done as isize <= 32 {
+        } else if done <= 32 {
             set(State::Failed("Windows did not allow the installer to run".into()), &news);
         }
     });

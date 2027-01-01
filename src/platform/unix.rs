@@ -41,7 +41,7 @@ pub fn has_keyboard(code: &str) -> bool {
 }
 
 /// The keyboard layouts set up here, from every usual place that names them.
-fn keyboard_layouts() -> Vec<String> {
+pub fn keyboard_layouts() -> Vec<String> {
     let read = |file: PathBuf| std::fs::read_to_string(file).unwrap_or_default();
     let mut said = vec![std::env::var("XKB_DEFAULT_LAYOUT").unwrap_or_default()];
     // the system's own, and KDE's

@@ -6,6 +6,7 @@ QEMU runs the live ISO: nothing is installed and nothing is kept. Only Python is
   python tools/vm/vm.py up [--mic]     start the desktop; closing its window ends it
   python tools/vm/vm.py agent          once the desktop shows: let this script run commands in it
   python tools/vm/vm.py put FILE...    copy files into the VM's ~/dg
+  python tools/vm/vm.py get FILE OUT   copy a file of the VM's ~/dg back here
   python tools/vm/vm.py sh "COMMAND"   run a command in the VM and print what it says
   python tools/vm/vm.py sh -f FILE     run a script file there
   python tools/vm/vm.py shot OUT.png   picture of the VM's screen
@@ -217,6 +218,10 @@ def main():
             names.append(name)
         sh("mkdir -p ~/dg && cd ~/dg && " + " && ".join(
             f"wget -qO '{n}' 'http://10.0.2.2:{HTTP}/files/{n}' && chmod 755 '{n}'" for n in names) + " && ls -l", wait=600)
+    elif what == "get":
+        number = str(time.time_ns())
+        sh(f"wget -qO- --post-file='{args[0]}' http://10.0.2.2:{HTTP}/out/{number}", wait=600)
+        shutil.move(os.path.join(SHARE, "_r", number + ".txt"), args[1])
     elif what == "sh":
         if args[:1] == ["-f"]:  # a script file, to keep the host's shell from reading it
             with open(args[1], encoding="utf-8-sig") as f:

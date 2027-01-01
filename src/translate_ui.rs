@@ -105,9 +105,9 @@ impl Page<'_> {
             row("Show the translation as you speak", "It forms under your words in the panel", Right::Switch(v.live), Item::TrLive),
         ]);
         let waiting = v.capturing_clip;
-        let standard = !waiting && v.clip == crate::sys::clip_name(0, crate::sys::CLIP_ARROW);
+        let standard = !waiting && v.clip == crate::keys::clip_name(0, crate::keys::CLIP_ARROW);
         let other = if waiting { "Press\u{2026}" } else if v.clip.is_empty() || standard { "Other\u{2026}" } else { v.clip.as_str() };
-        let keys = [("Right Ctrl + \u{2192}", standard, Item::ClipKey(crate::sys::CLIP_ARROW)), (other, waiting || (!v.clip.is_empty() && !standard), Item::ClipCapture), ("Off", !waiting && v.clip.is_empty(), Item::ClipKey(0))];
+        let keys = [("Right Ctrl + \u{2192}", standard, Item::ClipKey(crate::keys::CLIP_ARROW)), (other, waiting || (!v.clip.is_empty() && !standard), Item::ClipCapture), ("Off", !waiting && v.clip.is_empty(), Item::ClipKey(0))];
         let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc leaves it as it was" } else { "Copy any text, press it, then paste the translation" };
         self.chips("Translate the clipboard", about, &keys);
         let here = format!("{} on this PC. Add or remove them in Languages", v.installed.len());

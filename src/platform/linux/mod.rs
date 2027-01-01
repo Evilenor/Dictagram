@@ -74,3 +74,6 @@ pub fn last_word(text: &str) -> Option<usize> {
     let found = starts.into_iter().find(|&at| !text[at..].starts_with(follows) && word_ends(&text[at..]).len() == 1);
     Some(found.unwrap_or(from_left))
 }
+
+mod desktop;
+pub use self::desktop::*;

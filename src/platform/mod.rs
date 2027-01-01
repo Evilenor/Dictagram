@@ -22,3 +22,14 @@ pub struct Response {
     pub status: u32,
     pub body: Box<dyn std::io::Read>,
 }
+
+/// The wall clock where the computer is.
+pub struct LocalTime {
+    pub year: u16,
+    pub month: u16,
+    pub day: u16,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
+    pub millis: u16,
+}

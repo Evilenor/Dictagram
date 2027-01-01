@@ -12,6 +12,8 @@ autobins = false
 [features]
 # A test build with its own name that writes down, instead of doing, what would reach your desktop.
 uitest = []
+# `dictagram-render`: the drawing on its own, on any system.
+render = []
 
 [lib]
 path = "src/lib.rs"
@@ -23,6 +25,11 @@ path = "src/main.rs"
 [[bin]]
 name = "dictagram-cli"
 path = "src/bin/cli.rs"
+
+[[bin]]
+name = "dictagram-render"
+path = "src/bin/render.rs"
+required-features = ["render"]
 
 [dependencies]
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
@@ -67,7 +74,9 @@ features = [
 # Linux: everything in Rust, so one static program runs on any distribution
 [target.'cfg(target_os = "linux")'.dependencies]
 icu_segmenter = "2"
+libc = "0.2"
 rustix = { version = "1", features = ["fs"] }
+sha2 = "0.10"
 rustls-graviola = "0.4"
 sha1 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "socks-proxy"] }

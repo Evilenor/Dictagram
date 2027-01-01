@@ -120,3 +120,6 @@ pub fn get(host: &str, path: &str, from: u64) -> Result<Response, String> {
         Ok(Response { status, body: Box::new(Body { request, _connect: connect, _session: session }) })
     }
 }
+
+mod desktop;
+pub use self::desktop::*;

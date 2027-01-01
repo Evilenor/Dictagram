@@ -254,7 +254,7 @@ impl Page<'_> {
         const SAID: &str = "Meet me at six, I will bring the photos.";
         let s = self.s;
         let w = self.pix.width() as f32;
-        let key = crate::sys::talk_label(&m.talk);
+        let key = crate::keys::talk_label(&m.talk);
         let name = key.clone().unwrap_or_default();
         let tapping = m.talk_mode == "tap";
         let (k, up) = arrive(t, 0.0);

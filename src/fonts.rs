@@ -15,8 +15,6 @@ use cosmic_text::skrifa::{FontRef, MetadataProvider, Tag};
 use cosmic_text::{Attrs, Buffer, Color, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Stretch, Style, SwashCache, Weight};
 use tiny_skia::Pixmap;
 use unicode_script::Script;
-use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
-use windows_sys::Win32::Graphics::Gdi::{AddFontMemResourceEx, RemoveFontMemResourceEx};
 
 const ROBOTO: &[u8] = include_bytes!("../assets/telegram/Roboto-Regular.ttf");
 const ROBOTO_MEDIUM: &[u8] = include_bytes!("../assets/telegram/rmedium.ttf");
@@ -49,13 +47,6 @@ impl Fallback for Carried {
     }
 }
 
-/// Windows' own language tag; it decides which Han shapes are shown.
-fn locale() -> String {
-    let mut buf = [0u16; 85];
-    let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
-    if n > 1 { String::from_utf16_lossy(&buf[..n as usize - 1]) } else { "en-US".into() }
-}
-
 fn family_of(f: &FaceInfo) -> &str {
     f.families.first().map_or("", |n| n.0.as_str())
 }
@@ -71,7 +62,7 @@ pub fn system() -> FontSystem {
     }
     let windows = PlatformFallback;
     let common = std::iter::once(ARABIC).chain(windows.common_fallback().iter().copied()).collect();
-    FontSystem::new_with_locale_and_db_and_fallback(locale(), db, Carried { windows, common })
+    FontSystem::new_with_locale_and_db_and_fallback(dictagram::platform::locale(), db, Carried { windows, common })
 }
 
 /// How a family is asked for: by a weight it really has, or the library takes another font.
@@ -340,11 +331,11 @@ pub fn load(root: &Path, db: &mut Database, folder: &str) -> Option<Face> {
             }
         }
         if used {
-            lent.extend(lend(&data));
+            lent.extend(dictagram::platform::lend_font(&data));
         }
     }
     let Some([(main, normal), (_, bold)]) = choose(db, &ids) else {
-        lent.into_iter().for_each(give_back);
+        lent.into_iter().for_each(dictagram::platform::return_font);
         return None;
     };
     let hidden: Vec<FaceInfo> = db.faces().filter(|f| family_of(f) == family && !matches!(f.source, Source::Binary(_))).cloned().collect();
@@ -355,7 +346,7 @@ pub fn load(root: &Path, db: &mut Database, folder: &str) -> Option<Face> {
 pub fn unload(db: &mut Database, face: Face) {
     face.ids.into_iter().for_each(|id| db.remove_face(id));
     face.hidden.into_iter().for_each(|f| _ = db.push_face_info(f));
-    face.lent.into_iter().for_each(give_back);
+    face.lent.into_iter().for_each(dictagram::platform::return_font);
 }
 
 impl Face {
@@ -363,16 +354,6 @@ impl Face {
     pub fn writes(&self, db: &Database, text: &str) -> bool {
         db.with_face_data(self.main, |data, index| has_all(data, index, text)) == Some(true)
     }
-}
-
-fn lend(data: &[u8]) -> Option<usize> {
-    let count = 0u32;
-    let handle = unsafe { AddFontMemResourceEx(data.as_ptr().cast(), data.len() as u32, std::ptr::null(), &count) };
-    (!handle.is_null()).then_some(handle as usize)
-}
-
-fn give_back(handle: usize) {
-    unsafe { RemoveFontMemResourceEx(handle as _) };
 }
 
 /// Family and weight of the font in use, for Windows' edit boxes.
@@ -388,7 +369,7 @@ pub fn for_typing(rtl: bool) -> (String, u16) {
         return own;
     }
     static LENT: std::sync::Once = std::sync::Once::new();
-    LENT.call_once(|| _ = lend(VAZIRMATN));
+    LENT.call_once(|| _ = dictagram::platform::lend_font(VAZIRMATN));
     (if rtl { ARABIC } else { "Segoe UI" }.into(), 400)
 }
 
@@ -500,7 +481,7 @@ pub struct Previews {
 
 impl Previews {
     pub fn new(catalog: &Arc<Catalog>) -> Previews {
-        let system = FontSystem::new_with_locale_and_db(locale(), catalog.db.clone());
+        let system = FontSystem::new_with_locale_and_db(dictagram::platform::locale(), catalog.db.clone());
         Previews { system, cache: SwashCache::new(), drawn: HashMap::new(), of: Arc::as_ptr(catalog) as usize }
     }
 
