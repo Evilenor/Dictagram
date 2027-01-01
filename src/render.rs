@@ -133,6 +133,7 @@ pub fn render(dir: &Path) {
         query: String::new(),
         words: Default::default(),
         status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
+        data_folder: "C:\\Users\\you\\AppData\\Roaming\\Dictagram".into(),
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
         space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, again: crate::sys::again_name(0, crate::sys::AGAIN_ARROW), capturing_again: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
         history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into(), Some(8), true, "a.wav".into()), ("12-27 13:58".into(), fa.into(), None, false, "b".into())],

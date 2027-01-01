@@ -211,6 +211,7 @@ impl App {
             silence: crate::silence_name(self.cfg.auto_stop),
             packs,
             folder: models_dir().display().to_string(),
+            data_folder: dictagram::data_dir().display().to_string(),
             space,
             keep_history: self.cfg.history,
             update: crate::update::STATE.lock().unwrap().clone(),
@@ -521,6 +522,13 @@ impl App {
                 self.animate();
             }
             Item::DataFolder => open(&sys::data_dir()),
+            Item::ExportsOpen => {
+                if let Some(dir) = dictagram::data::exports_dir() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    open(&dir);
+                }
+            }
+            Item::DataChoose => return Some(After::ChooseData),
             Item::Forget(i) => {
                 if i < self.history.len() {
                     let at = self.history.len() - 1 - i;
