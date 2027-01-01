@@ -142,7 +142,7 @@ class DictagramIme : InputMethodService() {
         val handle = Grip(this, { ground }) { Models.prefs(this).edit().putBoolean("floating", false).apply() }
             .apply { visibility = View.GONE }
         grip = handle
-        val body = LinearLayout(this).apply {
+        val body = Shell(this).apply {
             root = this
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme(context).back)
@@ -188,7 +188,12 @@ class DictagramIme : InputMethodService() {
         super.onComputeInsets(out)
         val keyboard = root ?: return
         val whole = keyboard.parent as? View ?: return
-        if (!isInputViewShown) return
+        if (!isInputViewShown) {
+            // the default would count the whole tall window as keyboard
+            out.contentTopInsets = whole.rootView.height
+            out.visibleTopInsets = out.contentTopInsets
+            return
+        }
         val at = IntArray(2)
         keyboard.getLocationInWindow(at)
         val left = at[0]
@@ -218,11 +223,14 @@ class DictagramIme : InputMethodService() {
         fit()
     }
 
-    /** Floating, the window and all down to the ground cover the screen; docked they are as high as the keys. */
+    /**
+     * The window and all down to the ground cover the screen, floating or not: a window that grows when the popup
+     * opens can tell the app behind a wrong height for a frame, and leave its page scrolled.
+     */
     private fun fit() {
         val ground = ground ?: return
         val dialog = window?.window ?: return
-        val tall = if (ground.afloat) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
+        val tall = LayoutParams.MATCH_PARENT
         if (dialog.attributes.height != tall) dialog.setLayout(LayoutParams.MATCH_PARENT, tall)
         listOf(dialog.findViewById<View>(android.R.id.inputArea), ground).forEach { view ->
             val params = view?.layoutParams ?: return@forEach
@@ -254,7 +262,7 @@ class DictagramIme : InputMethodService() {
         grip?.visibility = if (on) View.VISIBLE else View.GONE
         keys?.reload()
         updateShift()
-        fit()
+        style()
         body.requestApplyInsets()
     }
 
@@ -638,6 +646,11 @@ class DictagramIme : InputMethodService() {
     private fun style() {
         val theme = Theme(this)
         root?.setBackgroundColor(theme.back)
+        (root as? Shell)?.edge = when {
+            ground?.afloat != true -> 0
+            theme.dark -> 0x3DFFFFFF
+            else -> 0x29000000
+        }
         grip?.ink = theme.text
         val bars = window?.window ?: return
         // before Android 8 the bar's buttons stay white, so it cannot turn light

@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -22,8 +23,9 @@ internal object Floating {
 }
 
 /**
- * Where the keyboard stands. Docked it is an ordinary keyboard along the bottom. Floating, the window covers the
- * screen, the app keeps its full height, and the sheet (the popup and the keys) is placed where it was dragged.
+ * Where the keyboard stands. The window covers the screen either way, so neither the popup nor a move changes its
+ * size. Docked, the sheet (the popup and the keys) is drawn at its foot. Floating, the app keeps its full height
+ * and the sheet is placed where it was dragged.
  */
 class Ground(context: Context, private val sheet: View) : FrameLayout(context) {
     private val dp = resources.displayMetrics.density
@@ -83,21 +85,42 @@ class Ground(context: Context, private val sheet: View) : FrameLayout(context) {
     }
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-        if (!afloat) return super.onMeasure(widthSpec, heightSpec)
+        if (MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED) return super.onMeasure(widthSpec, heightSpec)
         val width = MeasureSpec.getSize(widthSpec)
         val height = MeasureSpec.getSize(heightSpec)
-        sheet.measure(MeasureSpec.makeMeasureSpec(Floating.wide(width, height, dp), MeasureSpec.EXACTLY),
+        val wide = if (afloat) Floating.wide(width, height, dp) else width
+        sheet.measure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST))
         setMeasuredDimension(width, height)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        if (!afloat) return super.onLayout(changed, left, top, right, bottom)
         val wide = sheet.measuredWidth
         val tall = sheet.measuredHeight
+        if (!afloat) return sheet.layout(0, bottom - top - tall, wide, bottom - top)
         val x = (across * maxOf(0, width - wide)).roundToInt()
         val lift = Floating.held((up * dp).roundToInt(), floor, highest())
         sheet.layout(x, height - lift - tall, x + wide, height - lift)
+    }
+}
+
+/** The column the keys stand in. Floating, a hairline round it tells it apart from an app of the same colour. */
+class Shell(context: Context) : LinearLayout(context) {
+    private val dp = resources.displayMetrics.density
+    private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp
+    }
+    /** the hairline's colour; 0 draws none */
+    var edge = 0
+        set(color) { field = color; invalidate() }
+
+    override fun dispatchDraw(c: Canvas) {
+        super.dispatchDraw(c)
+        if (edge == 0) return
+        pen.color = edge
+        val half = dp / 2
+        c.drawRoundRect(half, half, width - half, height - half, 16 * dp, 16 * dp, pen)
     }
 }
 
