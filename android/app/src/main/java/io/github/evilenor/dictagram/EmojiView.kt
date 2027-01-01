@@ -95,6 +95,13 @@ class EmojiView(
     private var offer: PopupWindow? = null
     /** each kind's emoji that this phone can draw, worked out once */
     private val kinds = HashMap<Int, List<String>>()
+
+    /** as many columns as the panel is wide: a floating keyboard is narrower than the screen */
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val across = MeasureSpec.getSize(widthSpec)
+        if (across > 0) grid.numColumns = maxOf(6, (across / (46 * dp)).toInt())
+        super.onMeasure(widthSpec, heightSpec)
+    }
     private var downX = 0f
     private var downY = 0f
     private var paging = false
@@ -208,7 +215,7 @@ class EmojiView(
         addView(tabs, LayoutParams.MATCH_PARENT, px(42))
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(bottom(letters), LayoutParams.MATCH_PARENT, px(48))
-        grid.numColumns = maxOf(6, (resources.displayMetrics.widthPixels / (46 * dp)).toInt())
+        
         select(if (Emojis.recent(context).isEmpty()) 1 else 0, 0)
     }
 

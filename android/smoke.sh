@@ -186,6 +186,33 @@ sleep 1
 adb shell input tap 36 $(row 1)
 sleep 2; adb exec-out screencap -p > shots/onehand-off.png
 has 'text="[Qq]q"' || { echo "the keys did not come back to the full width"; exit 1; }
+# floating: holding the one-handed button lifts the keys off the bottom, narrower. They type where they now are, the
+# handle under them moves them, and the sign at the handle's end puts them back
+floating() { adb logcat -d | grep -o 'floating left=[0-9]* top=[0-9]* wide=[0-9]* high=[0-9]*' | tail -1; }
+part() { echo "$1" | grep -o "$2=[0-9]*" | cut -d= -f2; }
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+adb shell input swipe 60 $((top + 21 * 175 / 100)) 60 $((top + 21 * 175 / 100)) 900
+sleep 3; adb exec-out screencap -p > shots/floating.png
+stood=$(floating) || true
+[[ -n $stood ]] || { echo "holding the one-handed button did not float the keyboard"; exit 1; }
+l=$(part "$stood" left); t=$(part "$stood" top); w=$(part "$stood" wide); h=$(part "$stood" high)
+[[ $w -lt 720 ]] || { echo "the floating keyboard is as wide as the screen"; exit 1; }
+# q: the first of ten keys in the first letter row, whose middle is 42 + 24 dp down the keyboard
+adb shell input tap $((l + w / 20)) $((t + 66 * 175 / 100))
+sleep 2
+has 'text="[Qq]"' || { echo "a key did not type on the floating keyboard"; exit 1; }
+hold=$((t + h + 16 * 175 / 100))
+adb shell input swipe $((l + w / 2)) $hold $((l + w / 2 - 40)) $((hold - 300)) 600
+sleep 3; adb exec-out screencap -p > shots/floating-moved.png
+moved=$(floating)
+l=$(part "$moved" left); up=$(part "$moved" top)
+[[ $up -lt $((t - 200)) ]] || { echo "the handle did not move the keyboard: $stood then $moved"; exit 1; }
+adb shell input tap $((l + w - 26 * 175 / 100)) $((up + h + 16 * 175 / 100))
+sleep 3; adb exec-out screencap -p > shots/floating-docked.png
+adb shell input tap 36 $(row 1)
+sleep 2
+has 'text="[Qq]q"' || { echo "the handle's end did not dock the keyboard"; exit 1; }
 # file transcription, end to end: the speech models and a clip go where the app keeps its own files, then the
 # clip is shared to the app like any recording would be, and Start is pressed
 src=https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/models

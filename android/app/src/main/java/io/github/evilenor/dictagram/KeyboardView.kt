@@ -106,6 +106,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private var rows = emptyList<Pair<Zone, List<Cell>>>()
     /** one-handed: -1 the keys are on the left, 1 on the right, 0 they fill the width */
     private var side = 0
+    /** the keyboard left the bottom edge: narrower, a little lower, and no one-handed side */
+    private var floating = false
     /** the two buttons beside the keys: to the other side, and back to full width */
     private var hands = emptyList<Cell>()
     /** the languages chosen in settings, and the one being typed */
@@ -203,7 +205,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         autoCaps = prefs.getBoolean("autoCaps", true)
         high = when (prefs.getString("keyHeight", "normal")) { "small" -> 0.88f; "tall" -> 1.13f; else -> 1f }
         hold = prefs.getString("longPress", null)?.toLongOrNull() ?: HOLD
-        side = sideOf(prefs.getString("oneHand", null))
+        floating = prefs.getBoolean("floating", false)
+        side = if (floating) 0 else sideOf(prefs.getString("oneHand", null))
         boards = chosen()
         board = current()
         motion = Motion.on(context)
@@ -221,7 +224,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     /** Moves the keys to the side chosen in settings; nothing else about the keyboard changes. */
     fun dock() {
-        val to = sideOf(Models.prefs(context).getString("oneHand", null))
+        val to = if (floating) 0 else sideOf(Models.prefs(context).getString("oneHand", null))
         if (to == side) return
         val was = side
         side = to
@@ -236,6 +239,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         edit.apply()
         dock()
     }
+
+    private fun afloat(on: Boolean) = Models.prefs(context).edit().putBoolean("floating", on).apply()
 
     private fun chosen() = Layouts.chosen(Models.prefs(context).getString("boards", "en,fa") ?: "en,fa")
 
@@ -271,7 +276,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             return listOf(Key("right", Act.TOOLS, 0.8f), Key(line, Act.CLIP, 6.9f), Key("logo", Act.MIC))
         }
         // emoji has its key in the bottom row, so its place here goes to one-handed typing
-        if (offered.isEmpty() || tools) return listOf(Key("onehand", Act.HAND), Key("clipboard", Act.PASTE),
+        if (offered.isEmpty() || tools) return listOf(Key(if (floating) "expand" else "onehand", Act.HAND), Key("clipboard", Act.PASTE),
             Key("translate", Act.TRANSLATE), Key("logo", Act.MIC), Key("globe", Act.LANGUAGE), Key("gear", Act.SETTINGS))
         fun word(i: Int) = offered.getOrNull(i).let { if (it == null) Key("", Act.NONE, 2.3f) else Key(it, Act.SUGGEST, 2.3f) }
         // the likeliest word sits in the middle, the others beside it in reading order
@@ -326,10 +331,11 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private fun landscape() = resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
     private fun tall(zone: Zone): Float = dp * when (zone) {
         Zone.BAR -> toolbarDp(context)
-        Zone.KEYS -> (if (landscape()) 40f else 52f) * high
-        Zone.ARROWS -> if (landscape()) 32f else 44f
+        Zone.KEYS -> (if (landscape()) 40f else 52f) * high * compact()
+        Zone.ARROWS -> (if (landscape()) 32f else 44f) * compact()
         Zone.SIDE -> 0f // beside the rows, not under them
     }
+    private fun compact() = if (floating && !landscape()) 0.92f else 1f
     private fun total(): Int = rows.sumOf { tall(it.first).toInt() }
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) =
@@ -757,7 +763,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 say(if (page == 0) "Numbers and symbols" else "More symbols")
             }
             Act.LANGUAGE -> switchLanguage(1)
-            Act.HAND -> hand(when {
+            Act.HAND -> if (floating) afloat(false) else hand(when {
                 key.label != "onehand" -> key.out
                 side != 0 -> "off"
                 else -> Models.prefs(context).getString("oneHandSide", null) ?: "right"
@@ -823,6 +829,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             Act.SPACE -> later(touch, 300) { touch.cursor = true; feedback(key); track(true) }
             else -> if (key.hint == Layouts.MIC_HINT) {
                 later(touch, hold) { touch.done = true; feedback(key); send(Act.MIC, "") }
+            } else if (key.label == "onehand") {
+                later(touch, hold) { touch.done = true; feedback(key); afloat(true) }
             } else if (key.more.isNotEmpty()) {
                 later(touch, hold) { touch.choice = 0; feedback(key) }
             }
@@ -1022,6 +1030,11 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 spoken.changed()
                 say("Caps lock on")
             })
+            key.label == "onehand" -> {
+                val float = { afloat(true) }
+                hold = float
+                more.add("Floating keyboard" to float)
+            }
             cell.zone == Zone.KEYS && key.act == Act.TEXT -> {
                 if (key.hint == Layouts.MIC_HINT) {
                     val dictate = { send(Act.MIC, "") }

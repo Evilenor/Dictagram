@@ -34,6 +34,13 @@ class EmojiFind(
         private set
     private val hint = TextView(context)
     private val typed = TextView(context)
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        // what is typed gives way to the buttons beside it, in a floating keyboard's narrower row too
+        val most = MeasureSpec.getSize(widthSpec) - (150 * resources.displayMetrics.density).toInt()
+        if (most > 0) typed.maxWidth = most
+        super.onMeasure(widthSpec, heightSpec)
+    }
     private val before = View(context)
     private val after = View(context)
     private var wipe: View? = null
@@ -114,7 +121,7 @@ class EmojiFind(
         typed.setTextColor(theme.text)
         typed.maxLines = 1
         typed.ellipsize = TextUtils.TruncateAt.START
-        typed.maxWidth = resources.displayMetrics.widthPixels - px(150)
+        
         typed.setPadding(px(6), 0, px(1), 0)
         field.addView(typed, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         field.addView(after, LayoutParams(px(2), px(18)))

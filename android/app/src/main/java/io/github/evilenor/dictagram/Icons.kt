@@ -224,6 +224,7 @@ class Icons {
                 line(5.5f, 8.5f, 2f, 12f, 5.5f, 15.5f)
             }
             // the four corners of the screen: back to full width
+            "float" -> { box(4f, 4f, 20f, 15f, 2f); line(9f, 20f, 15f, 20f) }
             "expand" -> {
                 line(4f, 9f, 4f, 4f, 9f, 4f)
                 line(15f, 4f, 20f, 4f, 20f, 9f)

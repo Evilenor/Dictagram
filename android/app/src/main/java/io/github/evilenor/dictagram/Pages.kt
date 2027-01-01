@@ -227,6 +227,9 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
                 listOf("small" to "Small", "normal" to "Normal", "tall" to "Tall"))
             ui.pick(page, "onehand", "One-handed", "The keys move to one side, within your thumb's reach", "oneHand", "off",
                 listOf("off" to "Off", "left" to "Left", "right" to "Right"))
+            ui.option(page, "float", "Floating keyboard",
+                "A smaller keyboard you drag by the handle under it. Holding the one-handed button floats it too",
+                "floating", false)
         }
         2 -> {
             ui.option(page, "popup", "Key pop-ups", "The letter shows above your finger", "popups", true)

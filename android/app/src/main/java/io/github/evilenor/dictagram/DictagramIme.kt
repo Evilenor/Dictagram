@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Outline
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
@@ -17,7 +18,9 @@ import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams
+import android.view.ViewOutlineProvider
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
@@ -55,6 +58,10 @@ class DictagramIme : InputMethodService() {
     /** a field for words, where a shortcut means something */
     private var textual = false
     private var clips: ClipView? = null
+    /** where the keyboard stands, and the handle a floating one is dragged by */
+    private var ground: Ground? = null
+    private var grip: Grip? = null
+    private var stood = ""
     /** only the phone's current keyboard hears of copies made in other apps */
     private val copies = ClipboardManager.OnPrimaryClipChangedListener {
         // a copy made in a password or private field is not kept, and not offered
@@ -93,7 +100,8 @@ class DictagramIme : InputMethodService() {
     /** settings changed while the keyboard is up are shown at once */
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         // moving the keys aside must not reset the page of symbols or the offered words, as a reload would
-        if (key == "oneHand") keys?.dock()
+        if (key == "floating") stand()
+        else if (key == "oneHand") keys?.dock()
         else if (key != null && key in LOOK) {
             keys?.reload()
             style()
@@ -131,6 +139,9 @@ class DictagramIme : InputMethodService() {
         panel = dictation
         emoji = faces
         clips = copied
+        val handle = Grip(this, { ground }) { Models.prefs(this).edit().putBoolean("floating", false).apply() }
+            .apply { visibility = View.GONE }
+        grip = handle
         val body = LinearLayout(this).apply {
             root = this
             orientation = LinearLayout.VERTICAL
@@ -139,10 +150,12 @@ class DictagramIme : InputMethodService() {
             addView(keyboard, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(faces, LayoutParams.MATCH_PARENT, 0)
             addView(copied, LayoutParams.MATCH_PARENT, 0)
+            addView(handle, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             // Android 15 draws the keyboard behind the navigation bar
             @Suppress("DEPRECATION")
             setOnApplyWindowInsetsListener { view, insets ->
-                view.setPadding(0, 0, 0, insets.systemWindowInsetBottom)
+                // a floating keyboard stands clear of the system bars by where it is put
+                view.setPadding(0, 0, 0, if (ground?.afloat == true) 0 else insets.systemWindowInsetBottom)
                 insets
             }
         }
@@ -157,12 +170,16 @@ class DictagramIme : InputMethodService() {
         top.addView(body, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         top.addView(card, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             .apply { setMargins(edge, edge / 2, edge, 0) })
-        return LinearLayout(this).apply {
+        val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             addView(dictation, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = -dictation.overlap })
             addView(top, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        return Ground(this, sheet).also {
+            ground = it
+            it.addView(sheet, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
     }
 
@@ -174,9 +191,13 @@ class DictagramIme : InputMethodService() {
         if (!isInputViewShown) return
         val at = IntArray(2)
         keyboard.getLocationInWindow(at)
-        out.contentTopInsets = at[1]
+        val left = at[0]
+        val bottom = at[1] + keyboard.height
+        // floating, the app gives up no height to the keyboard at all
+        val away = ground?.afloat == true
+        out.contentTopInsets = if (away) whole.rootView.height else at[1]
         // the popup floats: an app must neither resize nor scroll for it, so it sees only the keys
-        out.visibleTopInsets = at[1]
+        out.visibleTopInsets = out.contentTopInsets
         var top = at[1]
         val popup = panel
         if (popup != null && popup.visibility == View.VISIBLE) {
@@ -184,10 +205,69 @@ class DictagramIme : InputMethodService() {
             top = minOf(top, at[1] + popup.reach)
         }
         out.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
-        out.touchableRegion.set(0, top, whole.rootView.width, whole.rootView.height)
+        if (away) {
+            out.touchableRegion.set(left, top, left + keyboard.width, bottom)
+            report()
+        } else out.touchableRegion.set(0, top, whole.rootView.width, whole.rootView.height)
     }
 
     override fun onEvaluateFullscreenMode() = false
+
+    override fun updateFullscreenMode() {
+        super.updateFullscreenMode()
+        fit()
+    }
+
+    /** Floating, the window and all down to the ground cover the screen; docked they are as high as the keys. */
+    private fun fit() {
+        val ground = ground ?: return
+        val dialog = window?.window ?: return
+        val tall = if (ground.afloat) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
+        if (dialog.attributes.height != tall) dialog.setLayout(LayoutParams.MATCH_PARENT, tall)
+        listOf(dialog.findViewById<View>(android.R.id.inputArea), ground).forEach { view ->
+            val params = view?.layoutParams ?: return@forEach
+            if (params.height != tall) {
+                params.height = tall
+                view.layoutParams = params
+            }
+        }
+    }
+
+    /** Puts the keyboard where the settings want it: along the bottom, or floating where it was last left. */
+    private fun stand() {
+        val ground = ground ?: return
+        val body = root ?: return
+        val on = Models.prefs(this).getBoolean("floating", false)
+        if (ground.afloat == on) return
+        backToKeys()
+        ground.afloat = on
+        val dp = resources.displayMetrics.density
+        body.outlineProvider = if (!on) ViewOutlineProvider.BACKGROUND else object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) =
+                outline.setRoundRect(0, 0, view.width, view.height, 16 * dp)
+        }
+        body.clipToOutline = on
+        body.elevation = if (on) 8 * dp else 0f
+        // the floating sheet's shadow reaches past it
+        (body.parent as? ViewGroup)?.clipChildren = !on
+        notice?.elevation = if (on) 9 * dp else 0f
+        grip?.visibility = if (on) View.VISIBLE else View.GONE
+        keys?.reload()
+        updateShift()
+        fit()
+        body.requestApplyInsets()
+    }
+
+    /** for the emulator test, which taps a floating keyboard where it stands */
+    private fun report() {
+        val view = keys ?: return
+        if (ground?.dragging == true || !view.isShown) return
+        val at = IntArray(2)
+        view.getLocationOnScreen(at)
+        val now = "floating left=${at[0]} top=${at[1]} wide=${view.width} high=${view.height}"
+        if (now != stood) Log.i("Dictagram", now)
+        stood = now
+    }
 
     /** Something lies over the keys: Back puts that away first, and only the next Back the keyboard. */
     private fun covered() = panel?.visibility == View.VISIBLE || emoji?.visibility == View.VISIBLE ||
@@ -237,6 +317,8 @@ class DictagramIme : InputMethodService() {
             keys?.reload()
         }
         wordsEnd = -1
+        stand()
+        fit()
         keys?.secret = passwordField()
         incognito = hidden(info)
         // expired copies leave the disk
@@ -556,6 +638,7 @@ class DictagramIme : InputMethodService() {
     private fun style() {
         val theme = Theme(this)
         root?.setBackgroundColor(theme.back)
+        grip?.ink = theme.text
         val bars = window?.window ?: return
         // before Android 8 the bar's buttons stay white, so it cannot turn light
         bars.navigationBarColor = if (theme.dark || Build.VERSION.SDK_INT >= 26) theme.back else 0xFF000000.toInt()
