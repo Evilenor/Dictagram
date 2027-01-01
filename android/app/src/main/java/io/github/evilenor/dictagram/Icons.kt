@@ -108,6 +108,30 @@ class Icons {
                 for (at in intArrayOf(6, 10, 14, 18)) line(at.toFloat(), 9.5f, at + 0.1f, 9.5f)
                 line(8f, 14.5f, 16f, 14.5f)
             }
+            // ---- what each setting of the keyboard is about ----
+            "numbers" -> {
+                line(3f, 9f, 5f, 7.5f, 5f, 16.5f)
+                line(8.5f, 9f, 9.5f, 7.5f, 12f, 7.5f, 13f, 9f, 13f, 10.5f, 8.5f, 16.5f, 13f, 16.5f)
+                line(16.5f, 7.5f, 20.5f, 7.5f, 18.3f, 11f, 20f, 11.4f, 21f, 13f, 21f, 14.8f, 19.6f, 16.5f, 16.5f, 16.5f)
+            }
+            "signs" -> { line(9.5f, 4f, 7.5f, 20f); line(16.5f, 4f, 14.5f, 20f); line(5f, 9f, 20f, 9f); line(4f, 15f, 19f, 15f) }
+            "arrows" -> {
+                line(9f, 6f, 12f, 3f, 15f, 6f)
+                line(9f, 18f, 12f, 21f, 15f, 18f)
+                line(6f, 9f, 3f, 12f, 6f, 15f)
+                line(18f, 9f, 21f, 12f, 18f, 15f)
+            }
+            "height" -> { line(12f, 3f, 12f, 21f); line(8f, 7f, 12f, 3f, 16f, 7f); line(8f, 17f, 12f, 21f, 16f, 17f) }
+            // a key and the letter that rises above it
+            "popup" -> { box(5f, 2.5f, 19f, 11f, 2.5f); line(12f, 11f, 12f, 13.5f); box(7.5f, 13.5f, 16.5f, 21.5f, 2f) }
+            "space" -> line(3f, 10f, 3f, 15f, 21f, 15f, 21f, 10f)
+            // one stroke through the letters of a word
+            "swipe" -> {
+                circle(4f, 17f, 1.2f)
+                path.moveTo(4f, 17f)
+                path.cubicTo(6f, 5f, 12f, 3f, 12.5f, 11f)
+                path.cubicTo(13f, 20f, 18f, 19f, 20.5f, 7f)
+            }
             "file" -> {
                 line(14f, 2.5f, 6f, 2.5f, 6f, 21.5f, 18f, 21.5f, 18f, 6.5f, 14f, 2.5f, 14f, 6.5f, 18f, 6.5f)
                 line(9f, 12f, 15f, 12f)

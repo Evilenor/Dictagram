@@ -214,24 +214,24 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
     ui.tabs(page, listOf("Languages", "Layout", "Feel", "Look", "Words"), tab) { openTab(it) }
     when (tab) {
         1 -> {
-            ui.option(page, "keyboard", "Number row", "Digits always above the letters", "numbers", false)
-            ui.option(page, "keyboard", "Signs on the keys", "The small sign a long press types", "keyHints", true)
-            ui.option(page, "keyboard", "Arrow keys", "A row under the space bar to move the cursor", "arrows", true)
-            ui.pick(page, "keyboard", "Key height", "", "keyHeight", "normal",
+            ui.option(page, "numbers", "Number row", "Digits always above the letters", "numbers", false)
+            ui.option(page, "signs", "Signs on the keys", "The small sign a long press types", "keyHints", true)
+            ui.option(page, "arrows", "Arrow keys", "A row under the space bar to move the cursor", "arrows", true)
+            ui.pick(page, "height", "Key height", "", "keyHeight", "normal",
                 listOf("small" to "Small", "normal" to "Normal", "tall" to "Tall"))
-            ui.pick(page, "keyboard", "One-handed", "The keys move to one side, within your thumb's reach", "oneHand", "off",
+            ui.pick(page, "onehand", "One-handed", "The keys move to one side, within your thumb's reach", "oneHand", "off",
                 listOf("off" to "Off", "left" to "Left", "right" to "Right"))
         }
         2 -> {
-            ui.option(page, "text", "Key pop-ups", "The letter shows above your finger", "popups", true)
+            ui.option(page, "popup", "Key pop-ups", "The letter shows above your finger", "popups", true)
             ui.option(page, "vibrate", "Vibrate on key press", "", "haptics", true)
             ui.pick(page, "vibrate", "Vibration", "", "vibration", "phone",
                 listOf("phone" to "As phone", "light" to "Light", "medium" to "Medium", "strong" to "Strong"))
             ui.option(page, "sound", "Key sound", "", "sound", false)
             ui.pick(page, "sound", "Key sound volume", "", "keyVolume", "medium",
                 listOf("quiet" to "Quiet", "medium" to "Medium", "loud" to "Loud"))
-            ui.option(page, "text", "Capital letters by themselves", "At the start of a sentence", "autoCaps", true)
-            ui.option(page, "text", "Double space types a period", "", "quickPeriod", true)
+            ui.option(page, "shift", "Capital letters by themselves", "At the start of a sentence", "autoCaps", true)
+            ui.option(page, "space", "Double space types a period", "", "quickPeriod", true)
             ui.pick(page, "clock", "Long press", "How long to hold a key for its other letters", "longPress", "450",
                 listOf("250" to "Short", "450" to "Normal", "650" to "Long"))
         }
@@ -247,7 +247,7 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
 }
 
 private fun SettingsActivity.wordsTab(page: LinearLayout) {
-    ui.option(page, "words", "Swipe to type", "Draw a word through its letters; it uses that language's dictionary", "swipe", true)
+    ui.option(page, "swipe", "Swipe to type", "Draw a word through its letters; it uses that language's dictionary", "swipe", true)
     ui.option(page, "text", "Suggest words", "Above the keys while you type", "suggestions", true)
     ui.option(page, "emoji", "Offer emoji for words", "Type “pizza” and 🍕 stands beside the words; comes with a language's word list", "emojiOffer", true)
     ui.option(page, "text", "Fix typos on space", "Delete right after brings your own word back", "autocorrect", false)
