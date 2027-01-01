@@ -276,10 +276,11 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
                 if (now != last) {
                     last = now
                     val size = "${pack.size / 1_000_000} MB"
+                    val about = Models.note(pack).let { if (it.isEmpty()) "" else "$it  \u00b7  " }
                     val stopped = if (percent == null && !has) Models.paused(this, pack) else null
                     card.hint.text = when {
-                        has -> "Downloaded  \u00b7  $size"
-                        percent == null -> if (stopped == null) size else "Paused at $stopped%  \u00b7  $size"
+                        has -> "${about}Downloaded  \u00b7  $size"
+                        percent == null -> about + if (stopped == null) size else "Paused at $stopped%  \u00b7  $size"
                         percent < 0 -> Stopped.why("model:${pack.name}")
                         else -> "Downloading  \u00b7  $percent% of $size"
                     }

@@ -41,6 +41,13 @@ object Models {
     fun name(code: String): String =
         if (code.isEmpty()) "Detect automatically" else Locale(code).getDisplayLanguage(Locale.ENGLISH)
     fun label(p: Pack) = codes(p).joinToString(", ") { name(it) }
+    /** what sets a pack apart from another with the same language, as measured for the choice in engine asr.rs */
+    fun note(p: Pack) = when (p.name) {
+        "fa.tzf" -> "Best for Persian"
+        "en-fa.tzf" -> "Persian mixed with English"
+        "en-ru-uk.tzf" -> "Best for English"
+        else -> ""
+    }
     /** the languages whose speech packs are on the phone */
     fun installed(c: Context) = languagePacks.filter { has(c, it) }.flatMap { codes(it) }.distinct()
 
