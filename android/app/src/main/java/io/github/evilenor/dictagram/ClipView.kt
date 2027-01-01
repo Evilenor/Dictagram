@@ -34,6 +34,7 @@ class ClipView(
     context: Context,
     private val paste: (Clip) -> Unit,
     private val back: () -> Unit,
+    private val edit: () -> Unit,
 ) : LinearLayout(context) {
 
     private val dp = resources.displayMetrics.density
@@ -103,6 +104,10 @@ class ClipView(
         title.typeface = Typeface.DEFAULT_BOLD
         title.gravity = Gravity.CENTER_VERTICAL
         head.addView(title, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        // adding by hand, shortcuts and the order are set in the app, where there is room to type
+        val change = word("Edit", theme.accent) { edit() }
+        change.contentDescription = "Add or change pinned texts"
+        head.addView(change, LayoutParams(px(56), LayoutParams.MATCH_PARENT))
         head.addView(word("Clear", theme.accent) {
             Clips.clear(context)
             forget.run()

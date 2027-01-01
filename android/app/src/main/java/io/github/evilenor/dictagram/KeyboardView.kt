@@ -141,6 +141,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private var tools = false
     /** text just copied: it takes the toolbar's place while no word is offered */
     var copied = ""
+    /** the pinned text whose shortcut was just typed */
+    private var cut = ""
         set(value) {
             if (value == field) return
             field = value
@@ -247,6 +249,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     /** the words for what is being typed, or the toolbar */
     private fun bar(): List<Key> {
+        // a shortcut's text takes the row, marked as coming from the clipboard
+        if (cut.isNotEmpty() && !tools) return listOf(Key("right", Act.TOOLS, 0.8f),
+            Key(cut.trim().take(60).replace('\n', ' '), Act.SUGGEST, 6.9f, out = cut), Key("logo", Act.MIC))
         if (offered.isEmpty() && !tools && copied.isNotEmpty()) {
             val line = copied.trim().take(60).replace('\n', ' ')
             return listOf(Key("right", Act.TOOLS, 0.8f), Key(line, Act.CLIP, 6.9f), Key("logo", Act.MIC))
@@ -260,10 +265,12 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         return listOf(Key("right", Act.TOOLS, 0.8f), sides[0], word(0), sides[1], Key("logo", Act.MIC))
     }
 
-    /** Shows [words] above the keys, the likeliest first; none brings the toolbar back. */
-    fun suggest(words: List<String>) {
-        if (words == offered) return
+    /** Shows [words] above the keys, the likeliest first; none brings the toolbar back. [pinned] is a
+     *  pinned text offered by its shortcut. */
+    fun suggest(words: List<String>, pinned: String = "") {
+        if (words == offered && pinned == cut) return
         offered = words
+        cut = pinned
         tools = false
         rebar()
     }
@@ -551,7 +558,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         paint.color = fade(theme.faint, 0.35f)
         c.drawRect(cell.box.left, cell.box.top + 11 * dp, cell.box.left + dp, cell.box.bottom - 11 * dp, paint)
         if (key.act != Act.SUGGEST && key.act != Act.CLIP) return
-        val clip = key.act == Act.CLIP
+        val clip = key.act == Act.CLIP || cut.isNotEmpty() && key.out == cut
         if (heat > 0f) {
             paint.color = fade(theme.pressed, heat)
             box.set(cell.box)

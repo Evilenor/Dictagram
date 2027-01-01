@@ -64,6 +64,39 @@ class ClipsTest {
     }
 
     @Test
+    fun aShortcutOffersItsPinnedTextAndNothingElseDoes() {
+        val list = ClipRules.keep(of("loose"), "12 Rose Street", "adr", 5000)
+        assertEquals("ADR" to list.first(), ClipRules.meant(list, "send it to ADR"))
+        assertEquals("12 Rose Street", ClipRules.meant(list, "adr")?.second?.text)
+        assertTrue(ClipRules.meant(list, "adr ") == null)
+        assertTrue(ClipRules.meant(list, "madr") == null)
+        assertTrue(ClipRules.meant(ClipRules.pin(list, "12 Rose Street", 6000), "adr") == null)
+    }
+
+    @Test
+    fun oneShortcutNamesOnePin() {
+        var list = ClipRules.keep(emptyList(), "first", "a b", 1)
+        assertEquals("ab", list.single().cut)
+        assertTrue(ClipRules.taken(list, "second", "AB"))
+        list = ClipRules.keep(list, "second", "AB", 2)
+        assertEquals("", list.first { it.text == "second" }.cut)
+        assertEquals("first", ClipRules.meant(list, "ab")?.second?.text)
+    }
+
+    @Test
+    fun aMovedPinStaysWhereItWasPutWhenCopiedAgain() {
+        var list = emptyList<Clip>()
+        for ((i, text) in listOf("one", "two", "three").withIndex()) list = ClipRules.keep(list, text, "", i + 1L)
+        assertEquals(listOf("three", "two", "one"), texts(list))
+        list = ClipRules.move(list, "one", -1)
+        assertEquals(listOf("three", "one", "two"), texts(list))
+        list = ClipRules.add(list, "two", 100)
+        assertEquals(listOf("three", "one", "two"), texts(list))
+        assertEquals(list, ClipRules.move(list, "three", -1))
+        assertEquals(list, ClipRules.sort(list))
+    }
+
+    @Test
     fun blankAndVeryLongTextsAreLeftOut() {
         assertTrue(ClipRules.add(emptyList(), "  \n ", 1).isEmpty())
         assertTrue(ClipRules.add(emptyList(), "a".repeat(ClipRules.LONGEST + 1), 1).isEmpty())

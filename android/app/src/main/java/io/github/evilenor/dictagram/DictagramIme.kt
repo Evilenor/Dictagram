@@ -50,6 +50,10 @@ class DictagramIme : InputMethodService() {
     private val searching get() = finder?.visibility == View.VISIBLE
     /** the emoji offered above the keys for the word being typed */
     private var face: String? = null
+    /** the typed shortcut and the pinned text offered for it */
+    private var shortcut: Pair<String, Clip>? = null
+    /** a field for words, where a shortcut means something */
+    private var textual = false
     private var clips: ClipView? = null
     /** only the phone's current keyboard hears of copies made in other apps */
     private val copies = ClipboardManager.OnPrimaryClipChangedListener {
@@ -121,7 +125,8 @@ class DictagramIme : InputMethodService() {
             Log.i("Dictagram", "emoji search: picked")
         }, ::openEmoji) { !incognito }.apply { visibility = View.GONE }
         finder = search
-        val copied = ClipView(this, { if (it.pic) insertPicture(it) else insert(it.text) }, ::backToKeys).apply { visibility = View.GONE }
+        val copied = ClipView(this, { if (it.pic) insertPicture(it) else insert(it.text) }, ::backToKeys,
+            { settings("pins") }).apply { visibility = View.GONE }
         keys = keyboard
         panel = dictation
         emoji = faces
@@ -237,6 +242,7 @@ class DictagramIme : InputMethodService() {
         // expired copies leave the disk
         if (!restarting) Clips.all(this)
         val kind = info.inputType and InputType.TYPE_MASK_CLASS
+        textual = kind == InputType.TYPE_CLASS_TEXT
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         offers = kind == InputType.TYPE_CLASS_TEXT && !passwordField() &&
             info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
@@ -288,14 +294,24 @@ class DictagramIme : InputMethodService() {
         // a swipe cannot wait for its word list: it is read before the first stroke
         if (!passwordField() && Models.prefs(this).getBoolean("swipe", true))
             Dictionaries.lexicon(this, keyboard.typing, ::later)
-        keyboard.suggest(words(keyboard.typing))
+        val found = words(keyboard.typing)
+        keyboard.suggest(found, shortcut?.second?.text.orEmpty())
     }
 
     private fun words(board: Board): List<String> {
         val input = currentInputConnection
         face = null
+        shortcut = null
         // after a swipe, its other readings stand above the keys, the written one in the middle
         swiped?.let { if (stands(it)) return it.readings }
+        // a pinned text's shortcut offers it, in addresses too, never in a password or private field
+        if (textual && !incognito && !selecting && input != null) {
+            val at = input.getTextBeforeCursor(64, 0)
+            if (at != null && input.getTextAfterCursor(1, 0).isNullOrBlank()) Clips.meant(this, at)?.let {
+                shortcut = it
+                return listOf(it.second.text)
+            }
+        }
         if (!offers || selecting || input == null || !Layouts.spaced(board.code)) return emptyList()
         val before = input.getTextBeforeCursor(64, 0) ?: return emptyList()
         val after = input.getTextAfterCursor(1, 0)
@@ -338,6 +354,8 @@ class DictagramIme : InputMethodService() {
         val before = input.getTextBeforeCursor(64, 0) ?: return
         val typed = Suggest.word(before)
         if (typed.isEmpty()) return
+        // a shortcut is meant as typed, not a mistake to correct or a word to learn
+        if (Clips.meant(this, before) != null) return
         var word = typed
         if (ending.isNotEmpty() && typed != kept && Models.prefs(this).getBoolean("autocorrect", false)) {
             val lexicon = Dictionaries.lexicon(this, board, ::later)
@@ -373,6 +391,21 @@ class DictagramIme : InputMethodService() {
         val board = keys?.typing ?: return
         val before = input.getTextBeforeCursor(64, 0) ?: return
         val typed = Suggest.word(before)
+        shortcut?.let { (cut, clip) ->
+            if (word == clip.text) {
+                // the shortcut gives way to the whole text, exactly as it was kept
+                if (before.toString().endsWith(cut)) {
+                    input.beginBatchEdit()
+                    input.deleteSurroundingText(cut.length, 0)
+                    input.commitText(clip.text, 1)
+                    input.endBatchEdit()
+                }
+                shortcut = null
+                autoSpace = false
+                lastSpace = 0
+                return
+            }
+        }
         if (word == face) {
             // the word stays as it was typed, and its emoji follows it
             input.commitText(if (typed.isEmpty()) "$word " else " $word ", 1)

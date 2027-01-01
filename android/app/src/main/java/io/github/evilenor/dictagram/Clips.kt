@@ -14,8 +14,12 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.Executors
 
-/** One copied text, or with [pic] one copied picture, [text] being the name of our copy of it. */
-data class Clip(val text: String, val time: Long, val pinned: Boolean = false, val pic: Boolean = false)
+/**
+ * One copied text, or with [pic] one copied picture, [text] being the name of our copy of it.
+ * [cut] is the shortcut a pinned text is offered for when it is typed.
+ */
+data class Clip(val text: String, val time: Long, val pinned: Boolean = false, val pic: Boolean = false,
+    val cut: String = "")
 
 /** The rules of the clipboard history. No Android code, so CI can unit test them. */
 object ClipRules {
@@ -23,6 +27,8 @@ object ClipRules {
     const val MOST = 30
     /** a longer text is not kept: a cut one would paste wrong */
     const val LONGEST = 20_000
+    /** a shortcut is one short word */
+    const val CUT = 32
 
     fun keeps(text: String) = text.isNotBlank() && text.length <= LONGEST
 
@@ -32,16 +38,55 @@ object ClipRules {
         return pinned + loose.take(MOST)
     }
 
-    /** A copy made again moves up and stays pinned if it was. */
+    /** A copy made again moves up; a pinned one stays where it was put. */
     fun add(list: List<Clip>, text: String, now: Long, pic: Boolean = false): List<Clip> {
         if (!keeps(text)) return list
-        val pinned = list.any { it.text == text && it.pinned }
-        return sort(list.filter { it.text != text } + Clip(text, now, pinned, pic))
+        if (list.any { it.text == text && it.pinned }) return sort(list)
+        return sort(list.filter { it.text != text } + Clip(text, now, false, pic))
     }
 
     /** Pins or unpins; the time starts again, so an unpinned one does not expire at once. */
     fun pin(list: List<Clip>, text: String, now: Long) =
-        sort(list.map { if (it.text == text) it.copy(time = now, pinned = !it.pinned) else it })
+        sort(list.map { if (it.text == text) it.copy(time = now, pinned = !it.pinned, cut = "") else it })
+
+    /** A shortcut as it is stored: no spaces, not too long. */
+    fun cut(typed: String) = typed.filterNot { it.isWhitespace() }.take(CUT)
+
+    /** Another pinned copy answers to this shortcut already. */
+    fun taken(list: List<Clip>, text: String, cut: String): Boolean {
+        val short = cut(cut)
+        return short.isNotEmpty() && list.any { it.text != text && it.cut.equals(short, ignoreCase = true) }
+    }
+
+    /** Pins [text] for good, with its shortcut unless that one is taken. A pinned one keeps its place. */
+    fun keep(list: List<Clip>, text: String, cut: String, now: Long): List<Clip> {
+        if (!keeps(text)) return list
+        val old = list.firstOrNull { it.text == text }
+        val short = if (taken(list, text, cut)) "" else cut(cut)
+        val kept = Clip(text, if (old?.pinned == true) old.time else now, true, old?.pic == true, short)
+        return sort(list.filter { it.text != text } + kept)
+    }
+
+    /** Moves a pinned copy [by] places among the pinned ones: -1 is up. */
+    fun move(list: List<Clip>, text: String, by: Int): List<Clip> {
+        val (pinned, loose) = sort(list).partition { it.pinned }
+        val from = pinned.indexOfFirst { it.text == text }
+        val to = from + by
+        if (from < 0 || to !in pinned.indices) return list
+        val order = pinned.toMutableList().apply { add(to, removeAt(from)) }
+        // the places keep their times, so the order holds after the list is read again
+        return order.mapIndexed { i, clip -> clip.copy(time = pinned[i].time) } + loose
+    }
+
+    /** The word just typed and the pinned text it is the shortcut of, or nothing. */
+    fun meant(list: List<Clip>, before: CharSequence): Pair<String, Clip>? {
+        var i = before.length
+        while (i > 0 && !before[i - 1].isWhitespace()) i--
+        val typed = before.substring(i)
+        if (typed.isEmpty()) return null
+        val clip = list.firstOrNull { it.pinned && !it.pic && it.cut.equals(typed, ignoreCase = true) }
+        return clip?.let { typed to it }
+    }
 
     /** [keep] is in ms; 0 keeps everything until it is deleted. */
     fun prune(list: List<Clip>, now: Long, keep: Long) =
@@ -159,6 +204,14 @@ object Clips {
 
     fun pin(c: Context, clip: Clip) = save(c, ClipRules.pin(all(c), clip.text, System.currentTimeMillis()))
 
+    fun keepAs(c: Context, text: String, cut: String) =
+        save(c, ClipRules.keep(all(c), text, cut, System.currentTimeMillis()))
+
+    fun move(c: Context, clip: Clip, by: Int) = save(c, ClipRules.move(all(c), clip.text, by))
+
+    /** Pinned copies never expire, so the list is not pruned on every key. */
+    fun meant(c: Context, before: CharSequence) = ClipRules.meant(load(c), before)
+
     fun delete(c: Context, clip: Clip) {
         if (fresh?.text == clip.text) fresh = null
         save(c, all(c).filter { it.text != clip.text })
@@ -182,7 +235,8 @@ object Clips {
             if (file(c).exists()) file(c).forEachLine { line ->
                 try {
                     val o = JSONObject(line)
-                    read.add(Clip(o.getString("x"), o.getLong("t"), o.optBoolean("p"), o.optBoolean("i")))
+                    read.add(Clip(o.getString("x"), o.getLong("t"), o.optBoolean("p"), o.optBoolean("i"),
+                        o.optString("s", "")))
                 } catch (e: JSONException) {
                     // the line itself is not logged: it is something the person copied
                     Log.w("Dictagram", "clipboard history: a line could not be read")
@@ -199,7 +253,9 @@ object Clips {
         if (unread) return
         list = clips
         val lines = clips.joinToString("") {
-            JSONObject().put("t", it.time).put("x", it.text).put("p", it.pinned).put("i", it.pic).toString() + "\n"
+            val o = JSONObject().put("t", it.time).put("x", it.text).put("p", it.pinned).put("i", it.pic)
+            if (it.cut.isNotEmpty()) o.put("s", it.cut)
+            o.toString() + "\n"
         }
         try {
             val part = File(c.filesDir, "clips.tmp")

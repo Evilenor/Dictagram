@@ -54,6 +54,9 @@ class SettingsActivity : Activity() {
     var wizard = false
     /** the History card that is open (its key), "" when all are folded */
     var historyOpen = ""
+    /** a text being kept by hand on the Pinned page: it outlives the redraw that leaving the app brings */
+    var pinText = ""
+    var pinCut = ""
     private var section = "dictation"
     private val tabs = HashMap<String, Int>()
     private lateinit var root: LinearLayout
@@ -77,6 +80,8 @@ class SettingsActivity : Activity() {
         ui = Ui(this)
         section = saved?.getString("page") ?: intent.getStringExtra("page") ?: "dictation"
         tabs[section] = saved?.getInt("tab") ?: intent.getIntExtra("tab", 0)
+        pinText = saved?.getString("pinText").orEmpty()
+        pinCut = saved?.getString("pinCut").orEmpty()
         trying = intent.getBooleanExtra("try", false)
         // the last file's words, if Android closed the app since they were read
         Transcriber.restore(this)
@@ -182,6 +187,8 @@ class SettingsActivity : Activity() {
         super.onSaveInstanceState(out)
         out.putString("page", section)
         out.putInt("tab", tab)
+        out.putString("pinText", pinText)
+        out.putString("pinCut", pinCut)
         // the format picked in the save window, should Android restart the app under it
         out.putString("saving", Transcriber.saving)
     }
@@ -201,7 +208,8 @@ class SettingsActivity : Activity() {
             historyOpen = ""
             Player.stop()
             redraw()
-        } else if (section != "dictation") show("dictation")
+        } else if (section == "pins") go("keyboard", 4)
+        else if (section != "dictation") show("dictation")
         else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
@@ -292,7 +300,7 @@ class SettingsActivity : Activity() {
     private fun paintNav() {
         nav.removeAllViews()
         for (item in SECTIONS) {
-            val on = item.id == section
+            val on = item.id == section || item.id == "keyboard" && section == "pins"
             val cell = ui.column().apply {
                 gravity = Gravity.CENTER
                 contentDescription = item.name
@@ -318,7 +326,8 @@ class SettingsActivity : Activity() {
         if (id != "history") Player.stop()
         live.clear()
         content.removeAllViews()
-        heading.text = if (wizard) "Setup" else SECTIONS.firstOrNull { it.id == id }?.name ?: "Dictation"
+        heading.text = if (wizard) "Setup" else if (id == "pins") "Pinned"
+            else SECTIONS.firstOrNull { it.id == id }?.name ?: "Dictation"
         paintNav()
         when (if (wizard) "wizard" else id) {
             "wizard" -> wizardPage(content)
@@ -326,6 +335,7 @@ class SettingsActivity : Activity() {
             "transcribe" -> transcribePage(content)
             "languages" -> languagesPage(content)
             "history" -> historyPage(content)
+            "pins" -> pinsPage(content)
             "about" -> aboutPage(content)
             else -> dictationPage(content)
         }

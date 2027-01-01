@@ -258,6 +258,8 @@ private fun SettingsActivity.wordsTab(page: LinearLayout) {
     }
     ui.pick(page, "clock", "Keep unpinned copies", "Pinned ones stay until you remove them", "clipKeep", "1",
         listOf("1" to "1 hour", "24" to "1 day", "0" to "Until deleted"))
+    ui.card(page, "pin", "Pinned texts and shortcuts", "Keep a text by hand, give it a shortcut, set the order",
+        click = { go("pins") })
     ui.actions(ui.card(page, "trash", "Clear the clipboard history", "Pinned copies too").body, listOf("Clear it" to {
         Clips.clear(this, true)
         toast("Clipboard history cleared")
