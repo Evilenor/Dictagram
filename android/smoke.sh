@@ -126,6 +126,19 @@ tap "Persian" || { echo "Persian is not offered as a target"; exit 1; }
 shot translation-ready
 has "Translates both ways" || { echo "the chosen translation does not say it is ready"; exit 1; }
 tap "Off"   # the dictation further down is not to be translated
+# translating the screen, end to end: the service is turned on, and the translate key with nothing typed reads the
+# page behind the keyboard. Told by the log: asking for the screen's tree would unbind the service meanwhile
+if [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') -ge 22 ]]; then
+  adb shell settings put secure enabled_accessibility_services $P/$P.ScreenReader
+  adb shell settings put secure accessibility_enabled 1
+  adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+  sleep 10
+  adb shell input tap 300 $((top + 21 * 175 / 100))
+  sleep 30; adb exec-out screencap -p > shots/screen-translated.png
+  adb logcat -d | grep 'screen: [1-9][0-9]* translated' || { echo "the screen was not translated"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -30; exit 1; }
+  adb shell settings put secure accessibility_enabled 0
+  adb shell settings delete secure enabled_accessibility_services
+fi
 # word suggestions, end to end: the list goes where a download would put it, and the word offered in the middle is tapped
 lists=https://raw.githubusercontent.com/hermitdave/FrequencyWords/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018
 curl -fsSL --retry 3 $lists/en/en_50k.txt -o en.txt

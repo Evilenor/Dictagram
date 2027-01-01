@@ -22,6 +22,7 @@ import android.widget.LinearLayout
 // to read, each folded away until it is asked for.
 
 private val NEWS = listOf(
+    "Translate the screen: read any app in your language",
     "Translate has a section of its own",
     "See where Dictagram runs; the rest of About opens as you tap",
     "A darker, cleaner design with controls that move",
@@ -75,6 +76,7 @@ private const val PRIVACY =
     "No accounts, no ads, no analytics.\n" +
     "The internet is used only to download models, word lists and updates.\n" +
     "In password fields there is no dictation, translation, history, suggestion or key pop-up.\n" +
+    "Screen translation, if you turn it on, reads the screen only when you ask and keeps none of it.\n" +
     "Copies are not kept when an app marks them as secret, or when made in a private field.\n" +
     "The app's data is left out of backups and phone-to-phone copies."
 

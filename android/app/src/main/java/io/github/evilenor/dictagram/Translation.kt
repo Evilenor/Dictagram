@@ -116,6 +116,18 @@ object Translation {
         else -> code
     }
 
+    /**
+     * The language the screen is read in: the one picked for it, else the one translated into, else one on the
+     * phone that is not English (an English phone is the usual case for someone who reads another language).
+     */
+    fun screenTarget(c: Context): String {
+        val here = installed(c)
+        return Models.prefs(c).getString("screenTo", "").orEmpty().takeIf { it in here }
+            ?: target(c).takeIf { it.isNotEmpty() }
+            ?: here.firstOrNull { it != "en" }
+            ?: phone()
+    }
+
     /** what to offer before anything is downloaded: what this person speaks, what the phone is in, English */
     fun suggested(c: Context) =
         (Models.installed(c) + phone() + "en").filter { it in languages }.distinct().take(3)

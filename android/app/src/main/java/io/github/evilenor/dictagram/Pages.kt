@@ -123,12 +123,41 @@ private fun SettingsActivity.textTab(page: LinearLayout) {
 
 internal fun SettingsActivity.translatePage(page: LinearLayout) {
     targetCard(page, true)
+    screenCard(page)
     ui.title(page, "When you dictate")
     ui.option(page, "text", "Type the original too", "The words as spoken, then the translation", "keepOriginal", false)
     ui.option(page, "clock", "Translate while I speak", "Small phones translate when you finish", "livePreview", true)
     sounds(page)
     ui.note(page, "The translate key on the keyboard also translates what you typed or selected.")
     tryField(page)
+}
+
+/** Reading any app in your own language: what it does, turning it on, and the language to read in. */
+private fun SettingsActivity.screenCard(page: LinearLayout) {
+    if (!ScreenReader.possible) return
+    ui.title(page, "Translate the screen")
+    val on = ScreenReader.enabled(this)
+    val card = ui.card(page, "translate", if (on) "On" else "Read any app in your language",
+        "In a chat or a post, tap the translate key while the field is empty")
+    if (on) {
+        val here = Translation.installed(this)
+        if (here.size > 1) {
+            ui.chips(card.body, here.map { it to Models.name(it) }, { Translation.screenTarget(this) }) {
+                prefs().edit().putString("screenTo", it).apply()
+            }
+        } else ui.actions(card.body, listOf("Download languages" to { go("languages", 1) }))
+        return
+    }
+    ui.actions(card.body, listOf("Turn on" to {
+        confirm("Dictagram reads the words on the screen only at the moment you ask, translates them on this " +
+            "phone, and keeps and sends nothing. Turn on Dictagram in Accessibility.", "Open") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+    }, "App info" to {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }))
+    if (Build.VERSION.SDK_INT >= 33) ui.note(page,
+        "If Android says the setting is restricted: open App info, tap the menu at the top and allow restricted settings.")
 }
 
 /** The translator's own choices: who speaks, to whom, how politely, and which written form. */

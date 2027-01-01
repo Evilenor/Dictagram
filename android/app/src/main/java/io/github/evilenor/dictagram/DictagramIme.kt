@@ -989,7 +989,8 @@ class DictagramIme : InputMethodService() {
         val input = currentInputConnection ?: return
         val selected = input.getSelectedText(0)?.toString().orEmpty()
         val text = selected.ifEmpty { input.getTextBeforeCursor(2000, 0)?.toString().orEmpty() }
-        if (text.isBlank()) return tell("Type or select something to translate")
+        // an empty field: the key translates what is being read instead
+        if (text.isBlank()) return translateScreen()
         val from = Languages.guess(text, Models.prefs(this).getString("speech", "") ?: "")
         val to = Languages.other(from, Translation.target(this))
         if (!Translation.ready(this, from, to)) {
@@ -1024,6 +1025,15 @@ class DictagramIme : InputMethodService() {
             5 -> { voice.cancel(); showKeys() }
             6 -> nextTarget()
         }
+    }
+
+    private fun translateScreen() {
+        if (!ScreenReader.possible) return tell("Type or select something to translate")
+        val reader = ScreenReader.live
+            ?: return tell("To translate the screen, turn it on once", false, "Turn on", "translate")
+        // the keyboard steps aside first: what it covers is part of the screen
+        requestHideSelf(0)
+        reader.translate()
     }
 
     private fun settings(page: String? = null, tab: Int = 0) {
