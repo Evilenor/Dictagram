@@ -216,9 +216,11 @@ class Ui(val context: Context) {
                 gravity = Gravity.CENTER
                 maxLines = 1
                 background = ripple(if (i == at) blue(20) else shape(0, 20), 20)
+                setPadding(dp(6), 0, dp(6), 0)
                 setOnClickListener { pick(i) }
             }
-            bar.addView(tab, LinearLayout.LayoutParams(0, dp(40), 1f))
+            // each takes its word's width and an equal share of what is left: a long name is not squeezed to the edges
+            bar.addView(tab, LinearLayout.LayoutParams(-2, dp(40), 1f))
         }
         add(into, bar, top)
     }
@@ -250,16 +252,18 @@ class Ui(val context: Context) {
 /** Children side by side, going on to the next line when one is full: the chips of a card. */
 class Flow(context: Context, private val gap: Int) : ViewGroup(context) {
     private fun walk(wide: Int, place: Boolean): Int {
+        // what is put away takes no room and no gap
+        val shown = (0 until childCount).map { getChildAt(it) }.filter { it.visibility != View.GONE }
+        if (!place) shown.forEach {
+            it.measure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        }
+        val starts = lineStarts(shown.map { it.measuredWidth }, wide, gap)
         var x = 0
         var y = 0
         var tall = 0
-        for (i in 0 until childCount) {
-            val child = getChildAt(i)
-            // what is put away takes no room and no gap
-            if (child.visibility == View.GONE) continue
-            if (!place) child.measure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.AT_MOST),
-                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-            if (x > 0 && x + child.measuredWidth > wide) {
+        shown.forEachIndexed { i, child ->
+            if (i > 0 && i in starts) {
                 x = 0
                 y += tall + gap
                 tall = 0
