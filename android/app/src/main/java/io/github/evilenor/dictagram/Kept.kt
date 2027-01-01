@@ -29,11 +29,22 @@ internal data class Kept(
         to.writeInt(VERSION)
         to.writeBoolean(working)
         to.writeInt(toldMask)
-        for (text in listOf(name, note, language, words, edited, editedStyle, told, toldInto, toldOf)) {
+        // One call for each text, and no list of them: R8 builds such a list with filled-new-array/range, and
+        // Android 6 then handed listOf a null array (the app crashed as it saved the transcript).
+        fun put(text: String) {
             val bytes = text.toByteArray()
             to.writeInt(bytes.size)
             to.write(bytes)
         }
+        put(name)
+        put(note)
+        put(language)
+        put(words)
+        put(edited)
+        put(editedStyle)
+        put(told)
+        put(toldInto)
+        put(toldOf)
         to.flush()
     }
 
