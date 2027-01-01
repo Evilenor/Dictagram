@@ -312,6 +312,27 @@ adb logcat -d > shots/logcat-scripts.txt
 # History with its recording, end to end: a dictation and its sound go where the app keeps them; its card is opened,
 # the sound played, and written out again (the speech models are there from the file test). Last, because stopping the
 # app to make it read the new list also takes the keyboard away
+# a pinned text's shortcut, end to end: typing it offers the text above the keys, a tap writes it in its place, and
+# the Pinned page lists it
+adb shell am force-stop $P
+printf '{"t":1,"x":"12 Rose Street","p":true,"i":false,"s":"adr"}\n' > clips.jsonl
+adb push clips.jsonl /data/local/tmp/ > /dev/null
+adb shell "cp /data/local/tmp/clips.jsonl /data/data/$P/files/ && chown -R $owner /data/data/$P/files && restorecon -R /data/data/$P/files"
+adb logcat -c
+# stopping the app gives the phone its own keyboard back
+adb shell ime enable $P/.DictagramIme
+adb shell ime set $P/.DictagramIme
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+adb shell input text adr
+sleep 3; adb exec-out screencap -p > shots/shortcut-offered.png
+adb shell input tap 360 $((top + 21 * 175 / 100))
+sleep 2; adb exec-out screencap -p > shots/shortcut-written.png
+has 'text="12 Rose Street"' || { echo "the shortcut did not write its pinned text"; exit 1; }
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page pins
+sleep 5; adb exec-out screencap -p > shots/pins.png
+has 'text="12 Rose Street"' || { echo "the Pinned page does not list the pinned text"; exit 1; }
+adb logcat -d > shots/logcat-pins.txt
 adb shell am force-stop $P
 rec=20260101-000000-000.wav
 printf '{"t":%s000,"l":"fa","x":"oldwords","s":false,"a":"%s"}\n' "$(adb shell date +%s | tr -d '\r')" $rec > history.jsonl
@@ -345,5 +366,5 @@ sleep 3; adb exec-out screencap -p > shots/history-written.png
 if look "oldwords"; then echo "the card kept its old words"; exit 1; fi
 adb logcat -d > shots/logcat-history.txt
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
-if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt shots/logcat-scripts.txt shots/logcat-history.txt; then exit 1; fi
+if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt shots/logcat-scripts.txt shots/logcat-pins.txt shots/logcat-history.txt; then exit 1; fi
 adb shell "pidof $P || ps | grep $P"

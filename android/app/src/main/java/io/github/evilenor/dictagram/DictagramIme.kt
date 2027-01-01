@@ -932,6 +932,8 @@ class DictagramIme : InputMethodService() {
 
     private fun settings(page: String? = null, tab: Int = 0) {
         val open = Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // the app may be open already: the page asked for must reach it, not just bring it forward
+        open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (page != null) open.putExtra("page", page).putExtra("tab", tab)
         startActivity(open)
     }
