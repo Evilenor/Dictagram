@@ -93,12 +93,12 @@ const NOTE: Glass = Glass { tint: [12, 12, 15], body: 0.95, shadow: 0.2 };
 
 struct Word { text: String, born: Instant, pops: bool, sparked: bool, draft: bool, settled: Option<Instant> }
 
-struct Motion { words: Vec<Word>, send: Option<Instant>, height: f32, level: f32, last: Instant, trail: Vec<f32>, stepped: Instant,
+struct Motion { words: Vec<Word>, copy_born: Option<Instant>, height: f32, level: f32, last: Instant, trail: Vec<f32>, stepped: Instant,
     commands: Vec<Command>, noted: Option<(Command, Instant)>,
     /// Where the last words stood (from the text's left and the field's bottom), and those a command took.
     places: Vec<(usize, String, Area)>, ghosts: Vec<(String, Area, Instant)> }
 
-static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), send: None, height: 0.0, level: 0.0, last: Instant::now(), trail: Vec::new(), stepped: Instant::now(), commands: Vec::new(), noted: None, places: Vec::new(), ghosts: Vec::new() }));
+static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), copy_born: None, height: 0.0, level: 0.0, last: Instant::now(), trail: Vec::new(), stepped: Instant::now(), commands: Vec::new(), noted: None, places: Vec::new(), ghosts: Vec::new() }));
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn ease_out(t: f32) -> f32 {
@@ -149,15 +149,6 @@ fn paint_slab(pix: &mut Pixmap, a: Area, r: f32, tint: [u8; 3], shadow: bool, s:
     fill(pix, a, r, [tint[0], tint[1], tint[2], 244]);
     let w = s.floor().max(1.0);
     outline(pix, [a[0] + w / 2.0, a[1] + w / 2.0, a[2] - w, a[3] - w], r - w / 2.0, [255, 255, 255, 30], w);
-}
-
-/// The chat bubble with two lines on the "Send as text" pill.
-fn bubble(pix: &mut Pixmap, x: f32, y: f32, s: f32) {
-    let k = |v: f32| v * s;
-    ring(pix, x, y, k(7.6), WHITE, k(1.5));
-    line(pix, (x - k(5.4), y + k(5.4)), (x - k(7.8), y + k(8.2)), WHITE, k(1.5));
-    line(pix, (x - k(3.4), y - k(2.0)), (x + k(3.4), y - k(2.0)), WHITE, k(1.4));
-    line(pix, (x - k(3.4), y + k(1.8)), (x + k(1.0), y + k(1.8)), WHITE, k(1.4));
 }
 
 /// Two letters of two scripts, in strokes on a 24-unit grid.
@@ -441,38 +432,37 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     line(&mut pix, (ax - k(4.5), cy + k(2.0)), (ax, cy - k(2.5)), WHITE, k(1.7));
     line(&mut pix, (ax, cy - k(2.5)), (ax + k(4.5), cy + k(2.0)), WHITE, k(1.7));
     hits.push((pill, Hit::Language));
-    // translate: a round button while off, with the target's name once on
+    // translate: named while it is off, showing the target once it is on
     let ink: Rgba = if v.into.is_empty() { WHITE } else { [125, 190, 255, 255] };
-    let compact = !v.into.is_empty();
-    let name_w = if compact { p.rich(&[(v.into.clone(), ink)], k(15.0), k(220.0), true, None).width } else { 0.0 };
-    let tr = [pill[0] + pill[2] + k(8.0), cy - k(18.0), if compact { name_w + k(48.0) } else { k(36.0) }, k(36.0)];
-    slab(&mut pix, tr, k(18.0), PILL, true, s);
-    translate_icon(&mut pix, tr[0] + k(18.0), cy, s, ink);
-    if compact {
-        p.text(&mut pix, &v.into, tr[0] + k(34.0), cy - k(11.5), name_w + k(8.0), k(15.0), ink, true, None);
+    let at_x = pill[0] + pill[2] + k(8.0);
+    // the copy button keeps its place at the end of the row; a long name gives way to it
+    let room = (left + k(420.0) - at_x - k(48.0) - k(44.0)).max(0.0);
+    let mut label = if v.into.is_empty() { "Translate".to_string() } else { v.into.clone() };
+    let mut name_w = p.rich(&[(label.clone(), ink)], k(15.0), k(600.0), true, None).width;
+    let mut kept = label.chars().count();
+    while name_w > room && kept > 2 {
+        kept -= 1;
+        label = format!("{}\u{2026}", label.chars().take(kept).collect::<String>().trim_end_matches([' ', '(']));
+        name_w = p.rich(&[(label.clone(), ink)], k(15.0), k(600.0), true, None).width;
     }
+    let tr = [at_x, cy - k(18.0), name_w + k(48.0), k(36.0)];
+    slab(&mut pix, tr, k(18.0), PILL, true, s);
+    translate_icon(&mut pix, tr[0] + k(19.0), cy, s, ink);
+    p.text(&mut pix, &label, tr[0] + k(34.0), cy - k(11.5), name_w + k(8.0), k(15.0), ink, true, None);
     hits.push((tr, Hit::Translate));
 
-    // "Send" as text springs in with the first words, with our copy button beside it
+    // the copy button springs in with the first words
     if v.words.is_empty() || v.finishing {
-        m.send = None;
+        m.copy_born = None;
     } else {
-        let born = *m.send.get_or_insert(now);
+        let born = *m.copy_born.get_or_insert(now);
         let at = born.elapsed().as_secs_f32();
         let grow = 0.6 + 0.4 * ease_back(at / 0.28);
         let margin = k(10.0);
-        let send = [tr[0] + tr[2] + k(8.0), cy - k(18.0), k(if compact { 36.0 } else { 92.0 }), k(36.0)];
-        let copy = [send[0] + send[2] + k(8.0), cy - k(18.0), k(36.0), k(36.0)];
-        let whole = copy[0] + copy[2] - send[0];
-        let mut row = Pixmap::new((whole + 2.0 * margin) as u32, (k(36.0) + 2.0 * margin) as u32).expect("pill row");
-        let (mx, my) = (margin, margin + k(18.0));
-        slab(&mut row, [mx, margin, send[2], send[3]], k(18.0), PILL, true, s);
-        bubble(&mut row, mx + k(if compact { 18.0 } else { 22.0 }), my, s);
-        if !compact {
-            p.text(&mut row, "Send", mx + k(38.0), my - k(11.5), k(60.0), k(15.0), WHITE, true, None);
-        }
-        let cx = mx + copy[0] - send[0] + k(18.0);
-        slab(&mut row, [cx - k(18.0), margin, k(36.0), k(36.0)], k(18.0), PILL, true, s);
+        let copy = [tr[0] + tr[2] + k(8.0), cy - k(18.0), k(36.0), k(36.0)];
+        let mut row = Pixmap::new((copy[2] + 2.0 * margin) as u32, (copy[3] + 2.0 * margin) as u32).expect("copy button");
+        let (cx, my) = (margin + k(18.0), margin + k(18.0));
+        slab(&mut row, [margin, margin, copy[2], copy[3]], k(18.0), PILL, true, s);
         if v.copied {
             let green = [70, 215, 120, 255];
             line(&mut row, (cx - k(6.0), my), (cx - k(2.0), my + k(4.0)), green, k(2.0));
@@ -481,10 +471,10 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
             stamp(&mut row, include_bytes!("../assets/telegram/copy.png"), cx, my, k(19.0), WHITE);
         }
         let look = PixmapPaint { opacity: ease_out(at / 0.18), quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
-        let (px, py) = (send[0] - margin, send[1] - margin);
-        let at_row = Transform::from_row(grow, 0.0, 0.0, grow, px * grow + send[0] * (1.0 - grow), py * grow + cy * (1.0 - grow));
+        let (px, py) = (copy[0] - margin, copy[1] - margin);
+        let mid_x = copy[0] + copy[2] / 2.0;
+        let at_row = Transform::from_row(grow, 0.0, 0.0, grow, px * grow + mid_x * (1.0 - grow), py * grow + cy * (1.0 - grow));
         pix.draw_pixmap(0, 0, row.as_ref(), &look, at_row, None);
-        hits.push((send, Hit::Send));
         hits.push((copy, Hit::Copy));
     }
 
