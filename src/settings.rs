@@ -44,7 +44,7 @@ pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, 
     Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
     Fonts, FontsBack, FontFile, FontBuiltIn, FontAdded(usize), FontForget(usize), FontInstalled(usize), FontAll(bool),
     TrFrom, TrTo, TrSwap, TrInput, TrPaste, TrClear, TrCopy, TrFile, TrGet, TrRemove(&'static str, usize), Tone(&'static str), Speaker(&'static str), Listener(&'static str), Variant(&'static str), LiveInto, TrLive, ClipKey(u32), ClipCapture, FileInto, FileBoth,
-    WordsBack, WordsOpenFile, WordsFilter(u8), WordAdd(bool), WordEdit(usize, u8), WordBox(u8), WordSave, WordDrop, WordDel(usize), WordsExamples,
+    Preview(bool), WordsBack, WordsOpenFile, WordsFilter(u8), WordAdd(bool), WordEdit(usize, u8), WordBox(u8), WordSave, WordDrop, WordDel(usize), WordsExamples,
 }
 
 /// The part of the Dictation page that is open.
@@ -52,6 +52,9 @@ pub static SECTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::n
 
 /// The subtitle line with the edit box on it.
 pub static EDITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// The finished file shows its translation instead of what was said.
+pub static SECOND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What `ARMED` holds while "reset" or "clear history" waits for its second click.
 pub const ARM_RESET: usize = usize::MAX - 1;
@@ -185,6 +188,8 @@ pub struct Model {
     /// Transcripts are also written in this language (by name, "Off"), with the original or not.
     pub file_into: String,
     pub file_both: bool,
+    /// The tone translations are written in; "" is automatic.
+    pub file_tone: String,
     /// What dictation is translated into before it is pasted, by name, or "Off".
     pub live_into: String,
     pub status: String,
@@ -1187,18 +1192,21 @@ impl Page<'_> {
 
     /// How the subtitles are cut: three choices, and what the chosen one is for.
     fn styles(&mut self, style: Style) {
+        self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         self.card([x, y, w, 100.0 * s], 16.0);
-        self.text("Subtitle style", x + 16.0 * s, y + 12.0 * s, w - 32.0 * s, 14.5, WHITE, true, None);
+        self.tile(Icon::Lines, x + 16.0 * s, y + 16.0 * s);
+        let (lead, room) = (60.0 * s, w - 76.0 * s);
+        self.text("Subtitle style", x + lead, y + 12.0 * s, room, 14.5, WHITE, true, None);
         let note = match style {
             Style::Standard => "One line at a time, for films and YouTube",
             Style::Short => "One short line, for Reels and Shorts",
             Style::Words => "One word at a time, for captions that follow the voice",
         };
-        self.text(note, x + 16.0 * s, y + 35.0 * s, w - 32.0 * s, 12.0, GREY, false, None);
-        let each = (w - 32.0 * s - 16.0 * s) / 3.0;
+        self.text(note, x + lead, y + 35.0 * s, room, 12.0, GREY, false, None);
+        let each = (room - 16.0 * s) / 3.0;
         for (i, choice) in STYLES.into_iter().enumerate() {
-            let a = [x + 16.0 * s + i as f32 * (each + 8.0 * s), y + 58.0 * s, each, 32.0 * s];
+            let a = [x + lead + i as f32 * (each + 8.0 * s), y + 58.0 * s, each, 32.0 * s];
             if choice == style {
                 crate::canvas::face(&mut self.pix, a, 16.0 * s, s, 1.0);
             } else {
@@ -1218,7 +1226,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Cross), "Paste last again" => Some(Icon::Check), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Use it for" => Some(Icon::Font), "Where it appears" => Some(Icon::Size), "Tone" => Some(Icon::Note), "Who is speaking" => Some(Icon::Mic), "Speaking to" => Some(Icon::Tap), "Written form" => Some(Icon::Globe), "Translate the clipboard" => Some(Icon::Translate), _ => None };
+        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Cross), "Paste last again" => Some(Icon::Check), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Use it for" => Some(Icon::Font), "Where it appears" => Some(Icon::Size), "Tone" => Some(Icon::Note), "Who is speaking" => Some(Icon::Mic), "Speaking to" => Some(Icon::Tap), "Written form" => Some(Icon::Globe), "Translate the clipboard" => Some(Icon::Translate), "Save as" => Some(Icon::Save), "Save to" => Some(Icon::Folder), _ => None };
         let lead = if icon.is_some() { 60.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -1350,7 +1358,25 @@ impl Page<'_> {
     /// The subtitles with their times. Only the rows in view are laid out, so a film stays smooth.
     fn preview(&mut self, j: &Job) {
         self.heading();
-        let cues = &j.cues;
+        let second = j.second();
+        if !j.other.is_empty() {
+            let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+            fill(&mut self.pix, [x, y, w, 40.0 * s], 20.0 * s, CARD);
+            let half = (w - 8.0 * s) / 2.0;
+            for (i, name) in ["Original", j.other_name.as_str()].into_iter().enumerate() {
+                let a = [x + 4.0 * s + half * i as f32, y + 4.0 * s, half, 32.0 * s];
+                let item = Item::Preview(i == 1);
+                if (i == 1) == second {
+                    crate::canvas::face(&mut self.pix, a, 16.0 * s, s, 1.0);
+                } else if self.hover == Some(item) {
+                    fill(&mut self.pix, a, 16.0 * s, [255, 255, 255, 20]);
+                }
+                self.text(name, a[0], a[1] + 6.0 * s, half, 13.0, WHITE, true, Some(Align::Center));
+                self.hits.push((a, item));
+            }
+            self.y += 50.0 * s;
+        }
+        let cues = j.shown();
         let editing = EDITING.load(std::sync::atomic::Ordering::Relaxed);
         {
             let (s, x, w, y) = (self.s, self.x, self.w, self.y);
@@ -1404,7 +1430,7 @@ impl Page<'_> {
         self.y += h + 8.0 * s;
     }
 
-    fn files(&mut self, job: &Option<Job>, style: Style, staged: &[String], queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str, folder: &str, into: &str, both: bool) {
+    fn files(&mut self, job: &Option<Job>, style: Style, staged: &[String], queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str, folder: &str, into: &str, both: bool, tone: &str) {
         let (s, x, w) = (self.s, self.x, self.w);
         let y = self.y;
         self.card([x, y, w, 96.0 * s], 18.0);
@@ -1413,7 +1439,7 @@ impl Page<'_> {
             fill(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, 22]);
         }
         outline(&mut self.pix, [x + 8.0 * s, y + 8.0 * s, w - 16.0 * s, 80.0 * s], 13.0 * s, [255, 255, 255, if over { 200 } else { 80 }], 1.3 * s);
-        self.text(if staged.is_empty() { "Drop videos or audio here, or click to choose" } else { "Drop or click to add more files" }, x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
+        self.text(if staged.is_empty() { "Drop videos, audio or subtitles here, or click to choose" } else { "Drop or click to add more files" }, x, y + 25.0 * s, w, 15.0, WHITE, true, Some(Align::Center));
         self.text("Add files from any folder, then press Start", x, y + 52.0 * s, w, 12.0, GREY, false, Some(Align::Center));
         self.hits.push(([x, y, w, 96.0 * s], Item::File));
         self.y += 108.0 * s;
@@ -1426,9 +1452,6 @@ impl Page<'_> {
         if !queue.is_empty() {
             self.waiting(queue);
         }
-        if !staged.is_empty() || job.is_some() || !queue.is_empty() {
-            self.title(if staged.is_empty() { "Options for the next files" } else { "Options, used when you press Start" });
-        }
         let name = dictagram::asr::language_name;
         let picked: Vec<&str> = langs.iter().filter(|l| l.1).map(|l| l.0).collect();
         let (value, note) = match picked.as_slice() {
@@ -1440,13 +1463,22 @@ impl Page<'_> {
             [a, b] => (format!("{} + {}", name(a), name(b)), "Switches between these two only".to_string()),
             more => (format!("{} languages", more.len()), "Switches between the chosen ones only".to_string()),
         };
-        let mut rows = vec![row("Spoken language", &note, Right::Value(value), Item::FileLangs)];
-        let about = if into == "Off" { "Subtitles in a second language, beside the originals" } else { "Saved beside the originals, with the same times" };
-        rows.push(row("Also translate into", about, Right::Value(into.to_string()), Item::FileInto));
+        self.title("Speech");
+        self.group(vec![row("Spoken language", &note, Right::Value(value), Item::FileLangs)]);
+        self.title("Translation");
+        let about = if into == "Off" { "A second set of subtitles in another language" } else { "Each sentence is read in its own language" };
+        let mut rows = vec![row("Also translate into", about, Right::Value(into.to_string()), Item::FileInto)];
         if into != "Off" {
             rows.push(row("Keep the original line under each one", "Two languages in one subtitle", Right::Switch(both), Item::FileBoth));
         }
         self.group(rows);
+        if into != "Off" {
+            let tones = [("Automatic", ""), ("Informal", "informal"), ("Formal", "formal")].map(|(n, t)| (n, tone == t, Item::Tone(t)));
+            self.y -= 14.0 * self.s; // it belongs to the rows above
+            self.chips("Tone", "How the translation addresses people", &tones);
+        }
+        self.title("Subtitles and files");
+        self.styles(style);
         let kinds = [("SRT", "srt"), ("VTT", "vtt"), ("Text", "txt"), ("Lyrics LRC", "lrc"), ("JSON", "json")].map(|(n, k)| (n, formats.split(',').any(|x| x == k), Item::Format(k)));
         self.chips("Save as", "One or several", &kinds);
         let folder = std::path::Path::new(out_dir).file_name().map_or_else(|| out_dir.to_string(), |n| n.to_string_lossy().into_owned());
@@ -1454,7 +1486,6 @@ impl Page<'_> {
         let chosen = if out_dir.is_empty() { "Choose a folder\u{2026}".to_string() } else { format!("In {folder}") };
         let place = if out_dir.is_empty() { "Next to each video or audio file" } else { out_dir };
         self.chips("Save to", place, &[("Next to the file", out_dir.is_empty(), Item::OutHere), (chosen.as_str(), !out_dir.is_empty(), Item::OutPick)]);
-        self.styles(style);
         if let Some(j) = job.as_ref().filter(|j| j.state == JobState::Done) {
             self.title("Subtitles");
             self.preview(j);
@@ -1743,7 +1774,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             ]);
             }
         }
-        Tab::Files => g.files(&m.job, m.subtitles, &m.staged, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder, &m.file_into, m.file_both),
+        Tab::Files => g.files(&m.job, m.subtitles, &m.staged, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder, &m.file_into, m.file_both, &m.file_tone),
         Tab::Translate => m.tr.iter().for_each(|v| g.translate_page(v)),
         Tab::Languages | Tab::Models => {
             g.languages(m);

@@ -41,22 +41,61 @@ pub struct Job {
     pub translating: String,
     /// What the translation did, said after the file is done.
     pub note: String,
+    /// The translated lines with their times, and their language.
+    pub other: Vec<(f32, String)>,
+    pub other_name: String,
+    /// The translation's line ends, the spoken lines kept under each one, and its files.
+    pub other_ends: Vec<f32>,
+    pub other_under: Vec<Vec<String>>,
+    pub other_files: Vec<PathBuf>,
+    /// Edits the files do not hold yet: [what was said, its translation].
+    pub changed: [bool; 2],
 }
 
 impl Job {
+    /// Whether the translated lines are the ones on screen.
+    pub fn second(&self) -> bool {
+        !self.other.is_empty() && crate::settings::SECOND.load(SeqCst)
+    }
+
+    pub fn shown(&self) -> &[(f32, String)] {
+        if self.second() { &self.other } else { &self.cues }
+    }
+
     pub fn set(&mut self, line: usize, text: String) {
-        if let Some(c) = self.cues.get_mut(line).filter(|c| c.1 != text) {
-            c.1 = text;
-            self.dirty = 1;
+        let second = self.second();
+        let lines = if second { &mut self.other } else { &mut self.cues };
+        let Some(c) = lines.get_mut(line).filter(|c| c.1 != text) else { return };
+        c.1 = text;
+        self.changed[second as usize] = true;
+        self.dirty = 1;
+        if !second {
+            // "Copy text" gives the corrected words
+            self.text = self.cues.iter().filter(|c| !c.1.is_empty()).map(|c| c.1.as_str()).collect::<Vec<_>>().join(" ");
         }
     }
 
     pub fn save(&mut self, copy: bool) -> Result<String, String> {
-        let cues: Vec<_> = self.cues.iter().zip(&self.ends).filter(|(c, _)| !c.1.is_empty()).map(|((start, text), end)| dictagram::subs::Cue { start: *start, end: *end, lines: vec![text.clone()] }).collect();
-        let out = dictagram::rewrite(&self.files, &cues, copy)?;
+        let mut out = Vec::new();
+        if self.changed[0] {
+            let cues: Vec<_> = self.cues.iter().zip(&self.ends).filter(|(c, _)| !c.1.is_empty()).map(|((start, text), end)| dictagram::subs::Cue { start: *start, end: *end, lines: vec![text.clone()] }).collect();
+            out.extend(dictagram::rewrite(&self.files, &cues, copy)?);
+        }
+        if self.changed[1] {
+            let lines = self.other.iter().zip(&self.other_ends).zip(&self.other_under);
+            let cues: Vec<_> = lines.filter(|((c, _), _)| !c.1.is_empty()).map(|(((start, text), end), under)| {
+                let mut lines = tr::wrapped(text);
+                lines.extend(under.iter().cloned());
+                dictagram::subs::Cue { start: *start, end: *end, lines }
+            }).collect();
+            out.extend(dictagram::rewrite(&self.other_files, &cues, copy)?);
+        }
         self.dirty = if copy { 2 } else { 0 };
+        if !copy {
+            self.changed = [false; 2];
+        }
         let names: Vec<_> = out.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect();
-        Ok(format!("Saved {}", names.join(", ")))
+        Ok(if names.is_empty() { "Nothing was changed".into() } else { format!("Saved {}", names.join(", ")) })
     }
 }
 
@@ -64,6 +103,12 @@ impl Job {
 pub struct Translate { pub to: String, pub both: bool, pub how: tr::How }
 
 pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style, pub only: Vec<String>, pub formats: String, pub out: Option<PathBuf>, pub translate: Option<Translate> }
+
+/// The spoken lines inside a translated line's time, as they are written under it.
+fn under(source: &[subs::Cue], start: f32, end: f32) -> Vec<String> {
+    let said = source.iter().filter(|c| c.start >= start - 0.001 && c.start < end - 0.001).map(subs::Cue::text).collect::<Vec<_>>().join(" ");
+    if said.is_empty() { Vec::new() } else { tr::wrapped(&said) }
+}
 
 pub fn plain(words: &[(String, Kind, bool)]) -> String {
     let mut s = String::new();
@@ -108,7 +153,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 if let Some(old) = s.job.as_mut().filter(|j| j.dirty == 1) {
                     let _ = old.save(true);
                 }
-                s.job = Some(Job { folder, path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0, translating: String::new(), note: String::new() });
+                s.job = Some(Job { folder, path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0, translating: String::new(), note: String::new(), other: Vec::new(), other_name: String::new(), other_ends: Vec::new(), other_under: Vec::new(), other_files: Vec::new(), changed: [false; 2] });
             }
             notify();
             // a panic fails this file only: without this the thread died and no later file ever ran
@@ -176,19 +221,51 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                     // and takes nothing with it
                     let name = language_name(tr::known(&t.to).unwrap_or("en")).to_string();
                     set(&|j| (j.translating, j.progress) = (name.clone(), 0.0));
-                    let from = tr::known(&lang).filter(|_| !lang.contains('-')).unwrap_or_else(|| tr::guess(&join(&words)));
-                    let note = if tr::known(&t.to) == Some(from) {
+                    let main = tr::of_sentence(&join(&words), tr::known(&lang).filter(|_| !lang.contains('-')));
+                    let target_code = tr::known(&t.to);
+                    // whole sentences translate far better than the few words of a vertical video
+                    let source = subs::cues(&words, Style::Standard);
+                    // each sentence is read in its own language
+                    let heard = |line: &str| tr::of_sentence(line, Some(main));
+                    let note = if source.iter().all(|c| Some(heard(&c.text())) == target_code) {
                         format!(". It is already {name}, so nothing was translated")
                     } else {
-                        let mut translator = tr::Engine::new(tr::dir());
-                        let made = tr::cues(&subs::cues(&words, r.style), t.both, &mut |line| translator.translate(from, &t.to, line, &t.how), &mut |done, all| step(done as f32 / all.max(1) as f32))
-                            .and_then(|lines| {
+                        let dir = tr::dir();
+                        let mut translator = tr::Engine::new(dir.clone());
+                        // languages met on the way that cannot be translated from: their lines stay
+                        let mut kept = std::collections::BTreeSet::new();
+                        // with both, every translation stays on its line's own time
+                        let most = if t.both { 0 } else { r.style.translated_columns(&t.to) };
+                        let made = tr::cues(&source, false, most, &mut |line| {
+                            let from = heard(line);
+                            if from != main && Some(from) != target_code && !tr::has(&dir, from) {
+                                kept.insert(language_name(from).to_string());
+                                return Ok(line.to_string());
+                            }
+                            translator.translate(from, &t.to, line, &t.how)
+                        }, &mut |done, all| step(done as f32 / all.max(1) as f32))
+                            .and_then(|mut lines| {
+                                let shown: Vec<(f32, String)> = lines.iter().map(|c| (c.start, c.lines.join(" "))).collect();
+                                let ends: Vec<f32> = lines.iter().map(|c| c.end).collect();
+                                let under: Vec<Vec<String>> = lines.iter().map(|c| if t.both { under(&source, c.start, c.end) } else { Vec::new() }).collect();
+                                for (c, said) in lines.iter_mut().zip(&under) {
+                                    c.lines.extend(said.iter().cloned());
+                                }
                                 let stem = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                                 let dir = target.parent().map(PathBuf::from).unwrap_or_default();
-                                write_new(&dir.join(format!("{stem}.{}.srt", t.to)), &lines, &r.formats, None)
+                                let files = write_new(&dir.join(format!("{stem}.{}.srt", t.to)), &lines, &r.formats, None)?;
+                                set(&|j| {
+                                    (j.other, j.other_name) = (shown.clone(), name.clone());
+                                    (j.other_ends, j.other_under, j.other_files) = (ends.clone(), under.clone(), files.clone());
+                                });
+                                Ok(files)
                             });
                         match made {
-                            Ok(files) => format!(", and the {name} translation as {}", files.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ")),
+                            Ok(files) => {
+                                let names = files.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ");
+                                let left = if kept.is_empty() { String::new() } else { format!(". Lines in {} stayed as spoken: add it under Languages, Translation", kept.iter().cloned().collect::<Vec<_>>().join(", ")) };
+                                format!(", and the {name} translation as {names}{left}")
+                            }
                             Err(e) if e == "stopped" => ". The translation was stopped".into(),
                             Err(e) => format!(". Not translated: {e}"),
                         }
@@ -281,4 +358,69 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
     log += &format!("chosen folder: {made:?} job(state, first file, folder) {job:?} left in queue {}\n", s.queue.len());
     let _ = std::fs::remove_dir_all(&folder);
     let _ = std::fs::write(report, log);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edited_translation_reaches_its_own_file() {
+        let dir = std::env::temp_dir().join(format!("dictagram-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (said, into) = (dir.join("a.srt"), dir.join("a.en.srt"));
+        std::fs::write(&said, "old").unwrap();
+        std::fs::write(&into, "old").unwrap();
+        let mut job = Job {
+            folder: dir.clone(), path: dir.join("a.mp4"), progress: 1.0, text: "salam".into(), state: JobState::Done, error: String::new(),
+            cues: vec![(0.0, "salam".into())], saved: ".srt".into(), ends: vec![1.0], files: vec![said.clone()], dirty: 0,
+            translating: String::new(), note: String::new(), other: vec![(0.0, "Hi".into())], other_name: "English".into(),
+            other_ends: vec![1.0], other_under: vec![vec!["salam".into()]], other_files: vec![into.clone()], changed: [false; 2],
+        };
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        crate::settings::SECOND.store(true, SeqCst);
+        job.set(0, "Hello".into());
+        job.save(true).unwrap();
+        assert_eq!(read(&into), "old", "a new version leaves the file alone");
+        let second = read(&dir.join("a.en.v2.srt"));
+        assert!(second.contains("Hello") && second.contains("salam"), "the spoken line stays under it");
+        job.save(false).unwrap();
+        assert!(read(&into).contains("Hello"));
+        assert_eq!(read(&said), "old", "what was said was not edited");
+        crate::settings::SECOND.store(false, SeqCst);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The window's whole path on a real recording: set DICTAGRAM_E2E to a media file and
+    /// DICTAGRAM_E2E_OUT to a folder, then
+    /// cargo test --release --bin Dictagram translated_subtitles -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn translated_subtitles() {
+        let (Ok(audio), Ok(out)) = (std::env::var("DICTAGRAM_E2E"), std::env::var("DICTAGRAM_E2E_OUT")) else { return };
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let tx = spawn(shared.clone(), || {});
+        let audio = PathBuf::from(audio);
+        shared.lock().unwrap().queue.push(audio.clone());
+        let how = tr::How { beam: 4, tone: 0, keep: Vec::new() };
+        let translate = Some(Translate { to: "en".into(), both: false, how });
+        tx.send(Request { path: audio, forced: None, mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt".into(), out: Some(out.into()), translate }).unwrap();
+        for _ in 0..12000 {
+            std::thread::sleep(Duration::from_millis(100));
+            let s = shared.lock().unwrap();
+            let Some(j) = s.job.as_ref() else { continue };
+            if matches!(j.state, JobState::Done | JobState::Failed | JobState::Stopped) {
+                println!("done={} error={:?} note={:?}", j.state == JobState::Done, j.error, j.note);
+                for c in &j.cues {
+                    println!("SPOKEN {:6.2} {}", c.0, c.1);
+                }
+                for c in &j.other {
+                    println!("OTHER  {:6.2} {}", c.0, c.1);
+                }
+                assert!(j.state == JobState::Done && !j.other.is_empty());
+                return;
+            }
+        }
+        panic!("not finished");
+    }
 }

@@ -5,6 +5,11 @@ new|One-time download|Language files arrive when first picked
 new|Formal or informal|Choose the tone, where a language has it
 new|Original kept|History shows what you said, too
 new|Files and agents|Translate text and subtitles by command
+new|Translate page|Type or paste text and pick two languages
+new|Translated subtitles|A second set while a file is transcribed
+new|Edit translations|Fix a line and save it to its own file
+better|Languages page|Speech and translation models side by side
+fix|File language|The whole file gets its main language
 @0.1.9|2027-01-01|Your own font
 new|Choose a font|Any font on this PC, or a TTF or OTF file
 new|Drop to add|Drag a font file onto the window

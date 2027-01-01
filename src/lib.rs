@@ -84,6 +84,8 @@ pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, s
     };
     let mut words: Vec<tinyasr::Word> = Vec::new();
     let mut heard_to = 0;
+    // how many words each language wrote: the file's language is the one that wrote the most
+    let mut wrote: Vec<(String, usize)> = Vec::new();
     for (a, b) in e.stretches(&audio, true) {
         if !step(a as f32 / audio.len() as f32, &words) {
             return Err("stopped".into());
@@ -93,6 +95,10 @@ pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, s
         }
         let (now, mut found) = e.sentence(&audio[a..b], &lang, forced.is_some(), false)?;
         lang = now;
+        match wrote.iter_mut().find(|w| w.0 == lang) {
+            Some(w) => w.1 += found.len(),
+            None => wrote.push((lang.clone(), found.len())),
+        }
         let offset = a as f32 / asr::RATE as f32;
         for w in &mut found {
             w.start += offset;
@@ -104,6 +110,9 @@ pub fn transcribe_file(e: &mut asr::Engine, path: &Path, forced: Option<&str>, s
         }
         words.append(&mut found);
         heard_to = b;
+    }
+    if let Some(most) = wrote.into_iter().filter(|w| w.1 > 0).max_by_key(|w| w.1) {
+        lang = most.0;
     }
     Ok((lang, words))
 }

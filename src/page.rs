@@ -224,6 +224,7 @@ impl App {
             tr: (self.tab == Tab::Translate || (self.tab == Tab::Languages && settings::translate_ui::TRANSLATION.load(std::sync::atomic::Ordering::Relaxed))).then(|| self.desk_view()),
             file_into: if self.cfg.file_into.is_empty() { "Off".into() } else { language_name(&self.cfg.file_into).to_string() },
             file_both: self.cfg.file_both,
+            file_tone: self.cfg.translate_tone.clone(),
             live_into: if self.cfg.translate_to.is_empty() { "Off".into() } else { language_name(&self.cfg.translate_to).to_string() },
             status: self.status.clone(),
             hover: self.page_hover,
@@ -673,6 +674,10 @@ impl App {
                 self.query.clear();
                 self.refresh();
             }
+            Item::Preview(second) => {
+                settings::SECOND.store(second, Ordering::Relaxed);
+                self.refresh();
+            }
             Item::Archive(code) => self.archive(code),
             Item::Select(code) => self.set_language(code.to_string()),
             Item::Stop => jobs::STOP.store(true, Ordering::SeqCst),
@@ -713,7 +718,8 @@ impl App {
                 s.job = None;
             }
             Item::Copy => {
-                let text = self.shared.lock().unwrap().job.as_ref().map(|j| j.text.clone()).unwrap_or_default();
+                // what is on screen: the translation when that is showing
+                let text = self.shared.lock().unwrap().job.as_ref().map(|j| if j.second() { j.other.iter().filter(|c| !c.1.is_empty()).map(|c| c.1.as_str()).collect::<Vec<_>>().join(" ") } else { j.text.clone() }).unwrap_or_default();
                 if sys::deliver(self.main, &text, false, false) {
                     self.status = "Copied to the clipboard.".into();
                 }
@@ -1200,7 +1206,7 @@ impl App {
 
     fn edit_line(&mut self, i: usize) {
         self.end_edit(edit::KEEP);
-        let Some((of, text)) = self.shared.lock().unwrap().job.as_ref().and_then(|j| j.cues.get(i).map(|c| (j.path.clone(), c.1.clone()))) else { return };
+        let Some((of, text)) = self.shared.lock().unwrap().job.as_ref().and_then(|j| j.shown().get(i).map(|c| (j.path.clone(), c.1.clone()))) else { return };
         self.paint_page();
         let Some(mut r) = self.cue_area(i) else { return };
         let mut c: windows_sys::Win32::Foundation::RECT = unsafe { std::mem::zeroed() };

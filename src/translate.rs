@@ -507,6 +507,7 @@ pub fn file(
         Some(cues) => cues.iter().flat_map(|c| c.lines.iter()).take(200).cloned().collect::<Vec<_>>().join(" "),
         None => text.to_string(),
     };
+    let named = from.is_some();
     let from = match from {
         Some(code) => known(code).ok_or_else(|| format!("there is no translation from '{code}'"))?,
         None => guess(&spoken),
@@ -527,7 +528,15 @@ pub fn file(
     };
     let written = match read {
         Some(read) => {
-            let out = cues(&read, both, &mut |line| engine.translate(from, to, line, how), &mut |done, all| step(done as f32 / all.max(1) as f32))?;
+            let mut line_by_line = |line: &str| {
+                // unless the language was named, a sentence in another one is read as what it is
+                let heard = if named { from } else { of_sentence(line, Some(from)) };
+                if heard != from && heard != target && !has(&engine.dir, heard) {
+                    return Ok(line.to_string());
+                }
+                engine.translate(heard, to, line, how)
+            };
+            let out = cues(&read, both, 0, &mut line_by_line, &mut |done, all| step(done as f32 / all.max(1) as f32))?;
             crate::write_new(&dir.join(format!("{stem}.{to}.{kind}")), &out, &kind, None)?.remove(0)
         }
         None => {
@@ -563,9 +572,12 @@ pub fn file(
 /// Translates subtitles without moving them: the lines of one sentence go to the model together
 /// and the answer is shared out over the same times. `both` keeps the original under it.
 /// `step` hears how many lines are done, and stops the work by answering false.
+/// `most` above zero keeps every translated line to that many columns: a longer one becomes two or
+/// more that follow each other inside the same time. With `both` the times stay as they are.
 pub fn cues(
     source: &[Cue],
     both: bool,
+    most: usize,
     translate: &mut dyn FnMut(&str) -> Result<String, String>,
     step: &mut dyn FnMut(usize, usize) -> bool,
 ) -> Result<Vec<Cue>, String> {
@@ -574,7 +586,7 @@ pub fn cues(
     let mut from = 0;
     for i in 1..=source.len() {
         let long = || source[from..i].iter().map(|c| c.lines.iter().map(|l| l.chars().count()).sum::<usize>()).sum::<usize>() > 220;
-        if i < source.len() && !subs::ends(&said(&source[i - 1])) && source[i].start - source[i - 1].end < 0.8 && i - from < 4 && !long() {
+        if i < source.len() && !subs::ends(&said(&source[i - 1])) && source[i].start - source[i - 1].end < 0.8 && i - from < 6 && !long() {
             continue;
         }
         if !step(from, source.len()) {
@@ -585,15 +597,23 @@ pub fn cues(
         let sentence = group.iter().map(said).collect::<Vec<_>>().join(" ");
         let translated = translate(&sentence)?.replace('\n', " ");
         let weights: Vec<usize> = group.iter().map(|c| said(c).chars().count().max(1)).collect();
+        let alone = most > 0 && !both;
         match shared_out(&translated, &weights) {
-            Some(pieces) => out.extend(group.iter().zip(pieces).map(|(c, piece)| {
-                let mut lines = wrapped(&piece);
-                if both {
-                    lines.extend(c.lines.iter().cloned());
+            Some(pieces) => {
+                for (c, piece) in group.iter().zip(pieces) {
+                    if alone {
+                        out.extend(one_line(c.start, c.end, &piece, most));
+                        continue;
+                    }
+                    let mut lines = wrapped(&piece);
+                    if both {
+                        lines.extend(c.lines.iter().cloned());
+                    }
+                    out.push(Cue { start: c.start, end: c.end, lines });
                 }
-                Cue { start: c.start, end: c.end, lines }
-            })),
+            }
             // too short to share out: one line over the whole sentence
+            None if alone => out.extend(one_line(group[0].start, group[group.len() - 1].end, &translated, most)),
             None => {
                 let mut lines = wrapped(&translated);
                 if both {
@@ -649,8 +669,37 @@ fn shared_out(text: &str, weights: &[usize]) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// A translation too long for its line is shown as several, one after another, each for its share
+/// of the time. When that would flash past too fast to read, it stays and takes two rows.
+fn one_line(start: f32, end: f32, text: &str, most: usize) -> Vec<Cue> {
+    let whole = |lines| vec![Cue { start, end, lines }];
+    let first = subs::width(text).div_ceil(most).max(1);
+    if first == 1 {
+        return whole(vec![text.to_string()]);
+    }
+    for n in first..first + 3 {
+        if (end - start) / (n as f32) < 0.8 {
+            break;
+        }
+        let Some(parts) = shared_out(text, &vec![1; n]) else { break };
+        if parts.iter().all(|p| subs::width(p) <= most) {
+            let all = parts.iter().map(|p| subs::width(p)).sum::<usize>().max(1);
+            let mut at = start;
+            return parts
+                .into_iter()
+                .map(|p| {
+                    let from = at;
+                    at += (end - start) * subs::width(&p) as f32 / all as f32;
+                    Cue { start: from, end: at.min(end), lines: vec![p] }
+                })
+                .collect();
+        }
+    }
+    whole(wrapped(text))
+}
+
 /// One line as it is, or two of about the same length when it is too long to read in one.
-fn wrapped(line: &str) -> Vec<String> {
+pub fn wrapped(line: &str) -> Vec<String> {
     if subs::width(line) <= 44 {
         return vec![line.to_string()];
     }
@@ -668,6 +717,15 @@ mod tests {
 
     fn cue(start: f32, end: f32, text: &str) -> Cue {
         Cue { start, end, lines: vec![text.into()] }
+    }
+
+    #[test]
+    fn a_persian_file_stays_persian_without_persian_only_letters() {
+        // the engine said English for the file, the letters say Persian
+        let main = of_sentence("بعد از نسترن هیچی دیگه برام نمونده. خونمون، پر از گل بود.", Some("en"));
+        assert_eq!(main, "fa");
+        assert_eq!(of_sentence("خونمون،", Some(main)), "fa");
+        assert_eq!(of_sentence("This one is English.", Some(main)), "en");
     }
 
     #[test]
@@ -713,14 +771,21 @@ mod tests {
     fn a_sentence_is_translated_whole_and_shared_over_its_times() {
         let source = [cue(0.0, 1.0, "one two three four"), cue(1.0, 2.0, "five six seven eight."), cue(5.0, 6.0, "next.")];
         let mut asked = Vec::new();
-        let out = cues(&source, false, &mut |t| { asked.push(t.to_string()); Ok(if t == "next." { "بعدی".into() } else { "یک دو سه چهار پنج شش هفت هشت".into() }) }, &mut |_, _| true).unwrap();
+        let out = cues(&source, false, 0, &mut |t| { asked.push(t.to_string()); Ok(if t == "next." { "بعدی".into() } else { "یک دو سه چهار پنج شش هفت هشت".into() }) }, &mut |_, _| true).unwrap();
         assert_eq!(asked, ["one two three four five six seven eight.", "next."]);
         assert_eq!(out.len(), 3);
         assert_eq!((out[0].start, out[1].end), (0.0, 2.0));
         assert_eq!(format!("{} {}", out[0].lines.concat(), out[1].lines.concat()), "یک دو سه چهار پنج شش هفت هشت");
-        let both = cues(&source[2..], true, &mut |_| Ok("بعدی".into()), &mut |_, _| true).unwrap();
+        let both = cues(&source[2..], true, 42, &mut |_| Ok("بعدی".into()), &mut |_, _| true).unwrap();
         assert_eq!(both[0].lines, ["بعدی", "next."]);
-        assert_eq!(cues(&source, false, &mut |t| Ok(t.into()), &mut |done, _| done == 0).unwrap_err(), "stopped");
+        let long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+        let split = cues(&[cue(1.0, 7.0, "x.")], false, 42, &mut |_| Ok(long.into()), &mut |_, _| true).unwrap();
+        assert!(split.len() > 1 && split.iter().all(|c| c.lines.len() == 1 && c.lines[0].len() <= 42), "one line each");
+        assert_eq!(split.iter().map(|c| c.lines[0].as_str()).collect::<Vec<_>>().join(" "), long, "no word lost");
+        assert!(split[0].start == 1.0 && split.last().unwrap().end <= 7.0 && split.windows(2).all(|p| p[0].end <= p[1].start + 1e-3), "inside its time");
+        let quick = cues(&[cue(1.0, 1.9, "x.")], false, 42, &mut |_| Ok(long.into()), &mut |_, _| true).unwrap();
+        assert_eq!((quick.len(), quick[0].lines.len()), (1, 2), "too brief to cut: two rows that stay");
+        assert_eq!(cues(&source, false, 0, &mut |t| Ok(t.into()), &mut |done, _| done == 0).unwrap_err(), "stopped");
     }
 
     #[test]

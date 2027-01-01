@@ -137,7 +137,7 @@ pub fn render(dir: &Path) {
         words: Default::default(),
         font_name: "Built in".into(),
         font: None,
-        tr: None, file_into: "Off".into(), file_both: false, live_into: "Off".into(),
+        tr: None, file_into: "Off".into(), file_both: false, file_tone: String::new(), live_into: "Off".into(),
         status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
         space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, again: crate::sys::again_name(0, crate::sys::AGAIN_ARROW), capturing_again: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
@@ -202,7 +202,7 @@ pub fn render(dir: &Path) {
     model.packs = packs;
     model.languages = kept;
     model.tab = Tab::Files;
-    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0, folder: Default::default(), translating: String::new(), note: String::new() });
+    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0, folder: Default::default(), translating: String::new(), note: String::new(), other: Vec::new(), other_name: String::new(), other_ends: Vec::new(), other_under: Vec::new(), other_files: Vec::new(), changed: [false; 2] });
     model.queue = vec!["interview.mkv".into(), "lecture.mp4".into()];
     page("files.png", &model, &mut p, 0.0);
     let running = (model.job.take(), std::mem::take(&mut model.queue));
@@ -218,6 +218,19 @@ pub fn render(dir: &Path) {
         j.cues = vec![(0.0, "این فایل رو push کردم روی GitHub.".into()), (3.0, "هذا التقرير يعتمد على الوثائق.".into()), (6.0, "הדוח מבוסס על המסמכים.".into()), (9.0, "यह रिपोर्ट दस्तावेज़ों पर आधारित है।".into()), (12.0, "এই প্রতিবেদন নথির উপর ভিত্তি করে।".into()), (15.0, "这份报告基于泄露的文件。".into()), (18.0, "この報告は文書に基づいています。".into()), (21.0, "이 보고서는 문서를 바탕으로 합니다.".into()), (24.0, "รายงานนี้อ้างอิงจากเอกสาร".into()), (27.0, "របាយការណ៍នេះផ្អែកលើឯកសារ".into()), (30.0, "ဤအစီရင်ခံစာသည် မှတ်တမ်းများ".into()), (33.0, "Այս զեկույցը հիմնված է։".into()), (36.0, "ეს ანგარიში ეფუძნება.".into()), (39.0, "ይህ ዘገባ የተመሠረተ ነው።".into()), (42.0, "Этот отчёт основан на документах.".into())];
     }
     page("files_done.png", &model, &mut p, 0.0);
+    // the finished file with its translation showing
+    if let Some(j) = model.job.as_mut() {
+        (j.other, j.other_name) = (vec![(0.0, "I pushed this file to GitHub.".into()), (3.0, "This report is based on the documents.".into())], "English".into());
+    }
+    (model.file_into, model.file_tone) = ("English".into(), "formal".into());
+    let _ = settings::draw(&mut p, &model, 885, 1900, 1.5, 0.0, false).0.save_png(dir.join("files_tall.png"));
+    settings::SECOND.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = settings::draw(&mut p, &model, 885, 1900, 1.5, 0.0, false).0.save_png(dir.join("files_translated.png"));
+    settings::SECOND.store(false, std::sync::atomic::Ordering::Relaxed);
+    (model.file_into, model.file_tone) = ("Off".into(), String::new());
+    if let Some(j) = model.job.as_mut() {
+        j.other.clear();
+    }
     if let Some(j) = model.job.as_mut() { j.dirty = 1; }
         let _ = settings::draw(&mut p, &model, 885, 1500, 1.5, 0.0, false).0.save_png(dir.join("scripts.png"));
     model.tab = Tab::Models;

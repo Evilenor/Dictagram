@@ -25,6 +25,12 @@ impl Style {
     fn times(self) -> (f32, f32, f32) {
         match self { Style::Standard => (7.0, 1.0, 0.8), Style::Short => (3.0, 0.6, 0.5), Style::Words => (1.0, 0.2, 0.5) }
     }
+    /// The widest line a translation in this style may be. Word by word does not carry over into
+    /// another language, so it gets short lines.
+    pub fn translated_columns(self, to: &str) -> usize {
+        let wide = matches!(to.split('-').next().unwrap_or(to), "zh" | "yue" | "ja" | "ko");
+        match self { Style::Words => Style::Short.columns(wide), other => other.columns(wide) }
+    }
     /// Columns in a cue, which is always one line. Chinese, Japanese and Korean read slower per column.
     fn columns(self, wide: bool) -> usize {
         match (self, wide) { (Style::Standard, false) => 42, (Style::Standard, true) => 32, (Style::Short, false) => 18, (Style::Short, true) => 20, (Style::Words, _) => 0 }
