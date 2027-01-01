@@ -1,12 +1,11 @@
 //! `dictagram-cli translate`: text, subtitles and text files into another language, offline.
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use dictagram::asr::language_name;
 use dictagram::json::quote;
 use dictagram::translate::{self, Engine, How};
-use dictagram::{download, write_new};
+use dictagram::download;
 
 use super::{Fail, app_file, setting};
 
@@ -78,8 +77,10 @@ pub fn run(job: &Job, step: &mut dyn FnMut(f32) -> bool) -> Result<Vec<Out>, Fai
     }
     let mut keep = translate::names(&app_file("words.txt"));
     keep.extend(job.names.iter().cloned());
-    let tone = if job.tone.is_empty() { setting(&app_file("settings.txt"), "tone") } else { job.tone.clone() };
-    let how = How { beam: translate::beam(&job.quality), tone: translate::tone(&tone), keep };
+    let settings = app_file("settings.txt");
+    let tone = if job.tone.is_empty() { setting(&settings, "translate_tone") } else { job.tone.clone() };
+    let address = translate::address(&setting(&settings, "translate_speaker"), &setting(&settings, "translate_listener"));
+    let how = How { beam: translate::beam(&job.quality), tone: translate::tone(&tone) | address, keep };
     let mut engine = Engine::new(translate::dir());
     let mut done = Vec::new();
     if let Some(text) = &job.text {
@@ -89,8 +90,9 @@ pub fn run(job: &Job, step: &mut dyn FnMut(f32) -> bool) -> Result<Vec<Out>, Fai
     }
     let all = job.files.len() as f32;
     for (n, file) in job.files.iter().enumerate() {
-        let mut from = "en";
-        let result = one(&mut engine, job, file, to, &how, &mut from, &mut |part| step((n as f32 + part) / all));
+        let made = translate::file(&mut engine, file, job.from.as_deref(), to, job.both, &how, job.out.as_deref(), &mut |part| step((n as f32 + part) / all));
+        let from = made.as_ref().map_or_else(|_| job.from.as_deref().and_then(translate::known).unwrap_or("en"), |m| m.0);
+        let result = made.map(|(_, written)| (String::new(), Some(written)));
         let stopped = result.as_ref().is_err_and(|e| e == "stopped");
         done.push(Out { file: Some(file.clone()), from, result });
         if stopped {
@@ -105,70 +107,6 @@ fn source(job: &Job, text: &str) -> Result<&'static str, Fail> {
         Some(given) => code(given),
         None => Ok(translate::guess(text)),
     }
-}
-
-fn one(engine: &mut Engine, job: &Job, file: &Path, to: &str, how: &How, from: &mut &'static str, step: &mut dyn FnMut(f32) -> bool) -> Result<(String, Option<PathBuf>), String> {
-    let kind = file.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    if !["srt", "vtt", "txt"].contains(&kind.as_str()) {
-        return Err("only .srt, .vtt and .txt files are translated; transcribe audio and video first".into());
-    }
-    let bytes = std::fs::read(file).map_err(|e| format!("cannot be read: {e}"))?;
-    let text = String::from_utf8(bytes).map_err(|_| "it is not UTF-8 text".to_string())?;
-    let text = text.trim_start_matches('\u{feff}');
-    let cues = (kind != "txt").then(|| translate::read_subtitles(text));
-    if cues.as_ref().is_some_and(Vec::is_empty) {
-        return Err("there are no subtitle lines in it".into());
-    }
-    let spoken = match &cues {
-        Some(cues) => cues.iter().flat_map(|c| c.lines.iter()).take(200).cloned().collect::<Vec<_>>().join(" "),
-        None => text.to_string(),
-    };
-    *from = source(job, &spoken).map_err(|e| match e {
-        Fail::Usage(t) | Fail::Run(t) => t,
-    })?;
-    let from = *from;
-    if translate::known(from) == translate::known(to) {
-        return Err(format!("it is already {}; say --from if that is wrong", language_name(from)));
-    }
-    // talk.fa.srt becomes talk.en.srt, never talk.fa.en.srt
-    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let stem = stem.strip_suffix(&format!(".{from}")).unwrap_or(&stem);
-    let dir = match &job.out {
-        Some(dir) => {
-            std::fs::create_dir_all(dir).map_err(|e| format!("cannot write to {}: {e}", dir.display()))?;
-            dir.clone()
-        }
-        None => file.parent().map(Path::to_path_buf).unwrap_or_default(),
-    };
-    let written = match cues {
-        Some(cues) => {
-            let cues = translate::cues(&cues, job.both, &mut |line| engine.translate(from, to, line, how), &mut |done, all| step(done as f32 / all.max(1) as f32))?;
-            write_new(&dir.join(format!("{stem}.{to}.{kind}")), &cues, &kind, None)?.remove(0)
-        }
-        None => {
-            // line by line, so a long file shows how far it is and keeps its lines
-            let lines: Vec<&str> = text.lines().collect();
-            let mut out = String::new();
-            for (i, line) in lines.iter().enumerate() {
-                if !step(i as f32 / lines.len() as f32) {
-                    return Err("stopped".into());
-                }
-                if !line.trim().is_empty() {
-                    out.push_str(&engine.translate(from, to, line, how)?);
-                }
-                out.push('\n');
-            }
-            let mut target = dir.join(format!("{stem}.{to}.txt"));
-            let mut n = 1;
-            while target.exists() {
-                target = dir.join(format!("{stem}.{to}.dictagram{n}.txt"));
-                n += 1;
-            }
-            std::fs::write(&target, out).map_err(|e| format!("{}: {e}", target.display()))?;
-            target
-        }
-    };
-    Ok((String::new(), Some(written)))
 }
 
 /// The results as one JSON object.

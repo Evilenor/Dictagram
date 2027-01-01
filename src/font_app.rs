@@ -27,6 +27,9 @@ impl App {
 
     /// Font files dropped anywhere on the window are added; anything else waits to be transcribed.
     pub(crate) fn drop_files(&mut self, files: Vec<PathBuf>) {
+        if self.are_texts(&files) && self.onboard.is_none() {
+            return self.translate_files(files);
+        }
         if files.is_empty() || !files.iter().all(|p| fonts::is_font(p)) || self.onboard.is_some() {
             return self.stage(files);
         }

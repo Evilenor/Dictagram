@@ -94,6 +94,23 @@ pub struct Config {
     pub translate_to: String,
     /// "", "informal" or "formal".
     pub translate_tone: String,
+    /// Who speaks ("", "female", "male") and who is addressed (also "group").
+    pub translate_speaker: String,
+    pub translate_listener: String,
+    /// The written form, such as "en-GB"; "" is the model's own.
+    pub translate_variant: String,
+    /// The translation forms under your words while you speak.
+    pub translate_live: bool,
+    /// The Translate page's two sides ("" from: told by the letters).
+    pub tab_from: String,
+    pub tab_to: String,
+    /// Transcripts are also written in this language; "" is off. `file_both` keeps the original
+    /// line under it.
+    pub file_into: String,
+    pub file_both: bool,
+    /// Translates the clipboard; 0 is off. `CLIP_ARROW` without modifiers: Right Ctrl + →.
+    pub clip_vk: u32,
+    pub clip_mods: u32,
 }
 
 /// Whether this launch follows an update, and the version you came from while its news is unread.
@@ -147,7 +164,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { font: String::new(), font_all: false, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: true, live_commands: true, say_lang: String::new(), agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, translate_to: String::new(), translate_tone: String::new(), again_vk: AGAIN_ARROW, again_mods: 0 }
+        Config { font: String::new(), font_all: false, lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: true, live_commands: true, say_lang: String::new(), agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, translate_to: String::new(), translate_tone: String::new(), again_vk: AGAIN_ARROW, again_mods: 0, translate_speaker: String::new(), translate_listener: String::new(), translate_variant: String::new(), translate_live: true, tab_from: String::new(), tab_to: "en".into(), file_into: String::new(), file_both: false, clip_vk: CLIP_ARROW, clip_mods: 0 }
     }
 
     pub fn load() -> Config {
@@ -212,6 +229,16 @@ impl Config {
                 "keep_audio" => c.keep_audio = v.parse().unwrap_or(c.keep_audio),
                 "translate_to" => c.translate_to = v.to_string(),
                 "translate_tone" => c.translate_tone = v.to_string(),
+                "translate_speaker" => c.translate_speaker = v.to_string(),
+                "translate_listener" => c.translate_listener = v.to_string(),
+                "translate_variant" => c.translate_variant = v.to_string(),
+                "translate_live" => c.translate_live = v != "false",
+                "tab_from" => c.tab_from = v.to_string(),
+                "tab_to" if !v.is_empty() => c.tab_to = v.to_string(),
+                "file_into" => c.file_into = v.to_string(),
+                "file_both" => c.file_both = v == "true",
+                "clip_vk" => c.clip_vk = v.parse().unwrap_or(c.clip_vk),
+                "clip_mods" => c.clip_mods = v.parse().unwrap_or(c.clip_mods),
                 _ => {}
             }
         }
@@ -221,6 +248,9 @@ impl Config {
         // a damaged file must never turn a plain letter into a shortcut for the whole PC
         if c.again_vk != 0 && (c.again_mods, c.again_vk) != (0, AGAIN_ARROW) && !shortcut_fits(c.again_mods, c.again_vk) {
             (c.again_mods, c.again_vk) = (0, AGAIN_ARROW);
+        }
+        if c.clip_vk != 0 && (c.clip_mods, c.clip_vk) != (0, CLIP_ARROW) && !shortcut_fits(c.clip_mods, c.clip_vk) {
+            (c.clip_mods, c.clip_vk) = (0, CLIP_ARROW);
         }
         // up to 0.1.5 a second, press-to-start shortcut existed; with no talk key it was the only way in
         if c.talk_key == "off" {
@@ -243,7 +273,11 @@ impl Config {
             "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nlive_commands={}\nsay_lang={}\nfont={}\nfont_all={}\nmute_set=1\nvoice_set=1\ntranslate_to={}\ntranslate_tone={}\n",
             c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods, c.live_commands, c.say_lang, c.font, c.font_all, c.translate_to, c.translate_tone
         );
-        let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
+        let translation = format!(
+            "translate_speaker={}\ntranslate_listener={}\ntranslate_variant={}\ntranslate_live={}\ntab_from={}\ntab_to={}\nfile_into={}\nfile_both={}\nclip_vk={}\nclip_mods={}\n",
+            c.translate_speaker, c.translate_listener, c.translate_variant, c.translate_live, c.tab_from, c.tab_to, c.file_into, c.file_both, c.clip_vk, c.clip_mods
+        );
+        let _ = std::fs::write(data_dir().join("settings.txt"), text + &more + &translation);
     }
 
     pub fn panel_scale(&self) -> f32 {
@@ -282,6 +316,52 @@ pub fn chord_name(mods: u32, vk: u32) -> String {
 /// watched by the keyboard hook, so no program loses a shortcut to it (Left Ctrl + arrows still
 /// jump over words, and Ctrl + . stays the editor's).
 pub const AGAIN_ARROW: u32 = 0x25;
+/// The Right arrow: with no modifiers it stands for Right Ctrl + →, translating the clipboard.
+pub const CLIP_ARROW: u32 = 0x27;
+
+/// What the "translate the clipboard" shortcut is called; empty when it is off.
+pub fn clip_name(mods: u32, vk: u32) -> String {
+    match (mods, vk) {
+        (_, 0) => String::new(),
+        (0, CLIP_ARROW) => "Right Ctrl + \u{2192}".into(),
+        _ => chord_name(mods, vk),
+    }
+}
+
+/// The text on the clipboard, if there is any.
+pub fn clipboard_text(owner: HWND) -> Option<String> {
+    #[cfg(feature = "uitest")]
+    return { let _ = owner; std::fs::read_to_string(data_dir().join("clipboard-in.txt")).ok() };
+    #[cfg(not(feature = "uitest"))]
+    {
+        use windows_sys::Win32::System::DataExchange::GetClipboardData;
+        use windows_sys::Win32::System::Memory::GlobalSize;
+        for attempt in 0..8 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            unsafe {
+                if OpenClipboard(owner) == 0 {
+                    continue;
+                }
+                let handle = GetClipboardData(13); // CF_UNICODETEXT
+                let mut out = None;
+                if !handle.is_null() {
+                    let start = GlobalLock(handle as _) as *const u16;
+                    if !start.is_null() {
+                        let most = GlobalSize(handle as _) / 2;
+                        let len = (0..most).position(|i| *start.add(i) == 0).unwrap_or(most);
+                        out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(start, len)));
+                        GlobalUnlock(handle as _);
+                    }
+                }
+                CloseClipboard();
+                return out;
+            }
+        }
+        None
+    }
+}
 
 /// What the "paste last again" shortcut is called; empty when it is off.
 pub fn again_name(mods: u32, vk: u32) -> String {
@@ -1003,15 +1083,21 @@ pub fn talk_label(name: &str) -> Option<String> {
     TALK_KEYS.iter().find(|k| k.0 == code).map(|k| k.1.to_string())
 }
 
-/// Right Ctrl + ← is switched on.
-static ARROW_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// When the ← of that shortcut last came down (its repeats and release are kept); 0: not held.
-static ARROW_TAKEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// A ← that went on to Windows is still down: its release has to follow it.
-static ARROW_PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The two arrows Right Ctrl can take: ← pastes the last words again, → translates the clipboard.
+const ARROWS: [(u32, usize); 2] = [(AGAIN_ARROW, 7), (CLIP_ARROW, 8)];
+/// Right Ctrl + that arrow is switched on.
+static ARROW_ON: [std::sync::atomic::AtomicBool; 2] = [const { std::sync::atomic::AtomicBool::new(false) }; 2];
+/// When the arrow of that shortcut last came down (its repeats and release are kept); 0: not held.
+static ARROW_TAKEN: [std::sync::atomic::AtomicU32; 2] = [const { std::sync::atomic::AtomicU32::new(0) }; 2];
+/// An arrow that went on to Windows is still down: its release has to follow it.
+static ARROW_PLAIN: [std::sync::atomic::AtomicBool; 2] = [const { std::sync::atomic::AtomicBool::new(false) }; 2];
 
 pub fn arrow_again(on: bool) {
-    ARROW_AGAIN.store(on, Relaxed);
+    ARROW_ON[0].store(on, Relaxed);
+}
+
+pub fn arrow_clip(on: bool) {
+    ARROW_ON[1].store(on, Relaxed);
 }
 
 #[cfg(test)]
@@ -1238,27 +1324,27 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                     return 1;
                 }
             }
-            // Right Ctrl + ←: the last words again. The arrow, its repeats and its release are kept
-            if key.vkCode == AGAIN_ARROW {
+            // Right Ctrl + an arrow: the arrow, its repeats and its release are kept
+            if let Some(i) = ARROWS.iter().position(|a| a.0 == key.vkCode) {
                 if down {
-                    let before = ARROW_TAKEN.load(Relaxed);
+                    let before = ARROW_TAKEN[i].load(Relaxed);
                     let repeat = before != 0 && key.time.wrapping_sub(before) <= 2500;
-                    if repeat || (!ARROW_PLAIN.load(Relaxed) && ARROW_AGAIN.load(Relaxed) && right_ctrl_alone()) {
-                        ARROW_TAKEN.store(key.time.max(1), Relaxed);
+                    if repeat || (!ARROW_PLAIN[i].load(Relaxed) && ARROW_ON[i].load(Relaxed) && right_ctrl_alone()) {
+                        ARROW_TAKEN[i].store(key.time.max(1), Relaxed);
                         if !repeat {
                             // what Right Ctrl began to record was this shortcut: drop it first
                             if talk == 0xA3 && HELD.load(Relaxed) {
                                 send(2);
                             }
-                            send(7);
+                            send(ARROWS[i].1);
                         }
                         return 1;
                     }
-                    ARROW_TAKEN.store(0, Relaxed);
-                    ARROW_PLAIN.store(true, Relaxed);
+                    ARROW_TAKEN[i].store(0, Relaxed);
+                    ARROW_PLAIN[i].store(true, Relaxed);
                 } else {
-                    ARROW_PLAIN.store(false, Relaxed);
-                    if ARROW_TAKEN.swap(0, Relaxed) != 0 {
+                    ARROW_PLAIN[i].store(false, Relaxed);
+                    if ARROW_TAKEN[i].swap(0, Relaxed) != 0 {
                         return 1;
                     }
                 }
@@ -1516,6 +1602,15 @@ mod tests {
         arrow_again(false);
         assert!(!press(0x25, true).1);
         press(0x25, false);
+        // the right arrow is its own switch: the clipboard, translated
+        arrow_clip(true);
+        assert_eq!(press(0xA3, true), (vec![1], false));
+        assert_eq!(press_at(0x27, true, 20_000), (vec![2, 8], true));
+        assert_eq!(press_at(0x27, false, 20_100), (vec![], true));
+        assert_eq!(press(0xA3, false), (vec![0], false));
+        arrow_clip(false);
+        assert!(!press(0x27, true).1);
+        press(0x27, false);
         ctrl(false);
     }
 

@@ -6,9 +6,10 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dictagram::asr::{Engine, Kind, join};
+use dictagram::asr::{Engine, Kind, join, language_name};
 use dictagram::subs::{self, Style};
-use dictagram::{export, models_dir, transcribe_file};
+use dictagram::translate as tr;
+use dictagram::{export, models_dir, transcribe_file, write_new};
 
 use crate::worker::Shared;
 
@@ -36,6 +37,10 @@ pub struct Job {
     pub files: Vec<PathBuf>,
     /// 0 as saved, 1 edited, 2 edited and kept only as a new version.
     pub dirty: u8,
+    /// The language being translated into, while that runs.
+    pub translating: String,
+    /// What the translation did, said after the file is done.
+    pub note: String,
 }
 
 impl Job {
@@ -55,7 +60,10 @@ impl Job {
     }
 }
 
-pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style, pub only: Vec<String>, pub formats: String, pub out: Option<PathBuf> }
+/// Also write the result in this language; `both` keeps the original line under each one.
+pub struct Translate { pub to: String, pub both: bool, pub how: tr::How }
+
+pub struct Request { pub path: PathBuf, pub forced: Option<String>, pub mixed: bool, pub style: Style, pub only: Vec<String>, pub formats: String, pub out: Option<PathBuf>, pub translate: Option<Translate> }
 
 pub fn plain(words: &[(String, Kind, bool)]) -> String {
     let mut s = String::new();
@@ -100,11 +108,36 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 if let Some(old) = s.job.as_mut().filter(|j| j.dirty == 1) {
                     let _ = old.save(true);
                 }
-                s.job = Some(Job { folder, path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0 });
+                s.job = Some(Job { folder, path: r.path.clone(), progress: 0.0, text: String::new(), state: JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0, translating: String::new(), note: String::new() });
             }
             notify();
             // a panic fails this file only: without this the thread died and no later file ever ran
+            // a line of the translation is done: step aside while the person speaks, stop when asked
+            let step = |p: f32| {
+                if DICTATING.load(SeqCst) {
+                    set(&|j| j.state = JobState::Waiting);
+                    while DICTATING.load(SeqCst) && !STOP.load(SeqCst) {
+                        std::thread::sleep(Duration::from_millis(40));
+                    }
+                }
+                set(&|j| (j.progress, j.state) = (p, JobState::Running));
+                !STOP.load(SeqCst)
+            };
             let out = catch_unwind(AssertUnwindSafe(|| -> Result<(String, Vec<(f32, String)>, String), String> {
+                let kind = r.path.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                // subtitles and text are translated as they are; there is nothing to listen to
+                if tr::TEXTS.contains(&kind.as_str()) {
+                    let t = r.translate.as_ref().ok_or("Choose a language under Translate to, then press Redo")?;
+                    let _awake = crate::sys::Awake::default();
+                    let name = language_name(tr::known(&t.to).unwrap_or("en")).to_string();
+                    set(&|j| j.translating = name.clone());
+                    let mut translator = tr::Engine::new(tr::dir());
+                    let (_, written) = tr::file(&mut translator, &r.path, None, &t.to, t.both, &t.how, r.out.as_deref(), &mut |p| step(p))?;
+                    let folder = written.parent().map(PathBuf::from).unwrap_or_default();
+                    set(&|j| j.folder = folder.clone());
+                    let file = written.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    return Ok((std::fs::read_to_string(&written).unwrap_or_default().trim_start_matches('\u{feff}').to_string(), Vec::new(), file));
+                }
                 if engine.is_none() {
                     let mut new = Engine::open(models_dir())?;
                     new.prefer(&crate::sys::keyboard_languages());
@@ -115,7 +148,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 let _awake = crate::sys::Awake::default();
                 (e.phrases, e.rules) = crate::sys::phrases();
                 e.set_paragraphs(crate::sys::Config::load().paragraphs);
-                let (_, words) = transcribe_file(e, &r.path, r.forced.as_deref(), &mut |p, words| {
+                let (lang, words) = transcribe_file(e, &r.path, r.forced.as_deref(), &mut |p, words| {
                     let text = join(words);
                     if DICTATING.load(SeqCst) {
                         set(&|j| (j.progress, j.state, j.text) = (p, JobState::Waiting, text.clone()));
@@ -138,6 +171,30 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 let cues = subs::cues(&words, r.style).iter().map(|c| (c.start, c.text())).collect();
                 let ends: Vec<f32> = subs::cues(&words, r.style).iter().map(|c| c.end).collect();
                 set(&|j| (j.ends, j.files) = (ends.clone(), written.clone()));
+                if let Some(t) = &r.translate {
+                    // the transcript is saved already: a translation that fails or is stopped says so
+                    // and takes nothing with it
+                    let name = language_name(tr::known(&t.to).unwrap_or("en")).to_string();
+                    set(&|j| (j.translating, j.progress) = (name.clone(), 0.0));
+                    let from = tr::known(&lang).filter(|_| !lang.contains('-')).unwrap_or_else(|| tr::guess(&join(&words)));
+                    let note = if tr::known(&t.to) == Some(from) {
+                        format!(". It is already {name}, so nothing was translated")
+                    } else {
+                        let mut translator = tr::Engine::new(tr::dir());
+                        let made = tr::cues(&subs::cues(&words, r.style), t.both, &mut |line| translator.translate(from, &t.to, line, &t.how), &mut |done, all| step(done as f32 / all.max(1) as f32))
+                            .and_then(|lines| {
+                                let stem = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                                let dir = target.parent().map(PathBuf::from).unwrap_or_default();
+                                write_new(&dir.join(format!("{stem}.{}.srt", t.to)), &lines, &r.formats, None)
+                            });
+                        match made {
+                            Ok(files) => format!(", and the {name} translation as {}", files.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ")),
+                            Err(e) if e == "stopped" => ". The translation was stopped".into(),
+                            Err(e) => format!(". Not translated: {e}"),
+                        }
+                    };
+                    set(&|j| j.note = note.clone());
+                }
                 Ok((join(&words), cues, saved.join(" ")))
             }))
             .unwrap_or_else(|_| {
@@ -152,6 +209,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                     set(&|j| {
                         (j.progress, j.state, j.text) = (1.0, JobState::Done, text.clone());
                         (j.cues, j.saved) = (cues.clone(), saved.clone());
+                        j.translating.clear();
                     });
                 }
                 Err(_) if STOP.load(SeqCst) => set(&|j| j.state = JobState::Stopped),
@@ -173,7 +231,7 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
     let get = || shared.lock().unwrap().job.as_ref().map(|j| (j.state, j.progress, j.text.len(), j.error.clone()));
     let send = || {
         shared.lock().unwrap().queue.push(audio.clone());
-        drop(tx.send(Request { path: audio.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt".into(), out: None }));
+        drop(tx.send(Request { path: audio.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt".into(), out: None, translate: None }));
     };
     let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
     let finish = || {
@@ -209,7 +267,7 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
     DICTATING.store(true, SeqCst);
     for path in [&audio, &other] {
         shared.lock().unwrap().queue.push(path.clone());
-        drop(tx.send(Request { path: path.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt,txt".into(), out: Some(folder.clone()) }));
+        drop(tx.send(Request { path: path.clone(), forced: Some("en".into()), mixed: false, style: Style::Standard, only: Vec::new(), formats: "srt,txt".into(), out: Some(folder.clone()), translate: None }));
     }
     wait(1000);
     shared.lock().unwrap().queue.retain(|p| p != &other);

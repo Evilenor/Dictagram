@@ -143,6 +143,8 @@ impl Page<'_> {
         let each = (w - 10.0 * s) / 2.0;
         for pair in list.chunks(2) {
             let y = self.y;
+            // one left over takes the whole row, so it never looks forgotten
+            let each = if pair.len() == 1 && list.len() > 1 { w } else { each };
             for (i, &(name, note, item)) in pair.iter().enumerate() {
                 let a = [x + i as f32 * (each + 10.0 * s), y, each, 62.0 * s];
                 self.card(a, 16.0);

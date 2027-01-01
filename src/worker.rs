@@ -39,6 +39,8 @@ pub struct Shared {
     pub again: Option<(String, Result<String, String>)>,
     pub error: String,
     pub notice: Option<String>,
+    /// What the translator thread has ready.
+    pub translated: crate::translator::Mail,
     /// Recordings of dictations the recognizer failed on part-way.
     pub rescued: Vec<String>,
 }
@@ -76,6 +78,14 @@ pub fn again(shared: Arc<Mutex<Shared>>, audio: String, forced: Option<String>, 
         shared.lock().unwrap().again = Some((audio, outcome));
         notify();
     });
+}
+
+/// How a dictation or a page is translated: the chosen tone and address, and the person's own
+/// names kept as written.
+pub fn how(cfg: &crate::sys::Config, effort: &str) -> dictagram::translate::How {
+    use dictagram::translate as tr;
+    let words = std::fs::read_to_string(dictagram::data_dir().join("words.txt")).unwrap_or_default();
+    tr::How { beam: tr::beam(effort), tone: tr::tone(&cfg.translate_tone) | tr::address(&cfg.translate_speaker, &cfg.translate_listener), keep: tr::names(&words) }
 }
 
 fn ready(engine: &mut Option<Engine>) -> Result<&mut Engine, String> {
@@ -219,7 +229,8 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         let from = spoken.unwrap_or_else(|| tr::guess(&text));
                         // a long one takes seconds at full effort, and the person is waiting
                         let effort = if text.chars().count() > 300 { "balanced" } else { "best" };
-                        match tr::Engine::new(tr::dir()).translate(from, &cfg.translate_to, &text, &tr::How { beam: tr::beam(effort), tone: tr::tone(&cfg.translate_tone), keep: Vec::new() }) {
+                        let to = tr::localized(&cfg.translate_to, &cfg.translate_variant).to_string();
+                        match crate::translator::finished(from, &to, &text, how(&cfg, effort)) {
                             Ok(out) if out != text => {
                                 // the model writes its own full stops and digits
                                 let out = if cfg.no_period || cfg.latin_digits { dictagram::asr::tidy(&out, cfg.no_period, cfg.latin_digits, None) } else { out };

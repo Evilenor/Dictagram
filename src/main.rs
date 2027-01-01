@@ -22,6 +22,7 @@ mod popup;
 mod render;
 mod settings;
 mod sys;
+mod translator;
 mod unpack;
 mod update;
 mod words;
@@ -88,6 +89,8 @@ const ESCAPE: i32 = 2;
 /// The key chosen for throwing a dictation away (Esc unless changed).
 const CANCEL: i32 = 3;
 const AGAIN: i32 = 4;
+/// The shortcut that translates the clipboard, when it is not Right Ctrl + →.
+const CLIP: i32 = 5;
 /// The talk key is still down from a press that went hands-free with Shift: a letter now means it was a shortcut.
 static FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The top of the screen the panel opened on.
@@ -121,6 +124,7 @@ static TASKBAR: AtomicU32 = AtomicU32::new(0);
 /// Work that runs a message loop of its own, so it happens outside the borrow of the app.
 enum After {
     OpenFile,
+    Subtitles,
     FontFile,
     Import,
     ChooseFolder,
@@ -131,7 +135,7 @@ enum After {
 
 /// Which list the floating menu shows.
 #[derive(Clone, Copy)]
-enum Menu { Tray, Language, Mic, Silence, Files, Translate }
+enum Menu { Tray, Language, Mic, Silence, Files, Translate, From, To, Into }
 
 /// Set by "All languages" in the translation menu.
 static EVERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -237,6 +241,15 @@ struct App {
     capturing_talk: bool,
     capturing_cancel: bool,
     capturing_again: bool,
+    capturing_clip: bool,
+    /// The Translate page's text and answer.
+    desk: settings::translate_ui::Desk,
+    /// The downloaded translation languages, as last read from the disk.
+    translations: std::cell::RefCell<Option<(Instant, Vec<(&'static str, String, u64)>)>>,
+    /// What the words being said mean in the other language: (dictation, text).
+    translated: (u64, String),
+    /// The words last sent to be translated while speaking.
+    asked: (u64, String),
     /// The last words dictated, for pasting them again.
     last: String,
     page_hits: Vec<(Area, Item)>,
@@ -315,6 +328,7 @@ impl App {
         sys::set_talk_key(&self.cfg.talk_key);
         sys::hook_right_ctrl(self.main, WM_CTRL as i32);
         self.bind_again();
+        self.bind_clip();
         overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
         worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
         worker::RECORD.store(self.cfg.history && self.cfg.keep_audio > 0, Ordering::SeqCst);
@@ -329,6 +343,77 @@ impl App {
             UnregisterHotKey(self.main, AGAIN);
             arrow || self.cfg.again_vk == 0 || RegisterHotKey(self.main, AGAIN, self.cfg.again_mods | MOD_NOREPEAT, self.cfg.again_vk) != 0
         }
+    }
+
+    /// False when another program already holds the combination.
+    fn bind_clip(&self) -> bool {
+        let arrow = (self.cfg.clip_mods, self.cfg.clip_vk) == (0, sys::CLIP_ARROW);
+        sys::arrow_clip(arrow);
+        unsafe {
+            UnregisterHotKey(self.main, CLIP);
+            arrow || self.cfg.clip_vk == 0 || RegisterHotKey(self.main, CLIP, self.cfg.clip_mods | MOD_NOREPEAT, self.cfg.clip_vk) != 0
+        }
+    }
+
+    /// What was copied, in the other language, back on the clipboard.
+    fn clip_translate(&mut self) {
+        use dictagram::translate as tr;
+        if self.visible {
+            return;
+        }
+        let Some(text) = sys::clipboard_text(self.main).map(|t| t.replace('\r', "")).filter(|t| !t.trim().is_empty()) else {
+            return self.toast("Copy some text first, then translate it.");
+        };
+        if text.chars().count() > 20_000 {
+            return self.toast("That is too long. Paste it on the Translate page.");
+        }
+        // into the page's language; what is already in it goes back into your own
+        let from = tr::guess(&text);
+        let mut to = tr::known(&self.cfg.tab_to).unwrap_or("en");
+        if to == from {
+            to = self.spoken().into_iter().find(|c| *c != from).unwrap_or(if from == "en" { "fa" } else { "en" });
+        }
+        let dir = tr::dir();
+        if !tr::has(&dir, from) || !tr::has(&dir, to) {
+            self.fetch_translation(&[from, to]);
+            return self.toast(&format!("Downloading {} and {}. Try again when they are ready.", language_name(from), language_name(to)));
+        }
+        let how = worker::how(&self.cfg, "best");
+        let to = tr::localized(to, &self.cfg.translate_variant).to_string();
+        if translator::ask(translator::Ask::Clip { from, to, text, how }) {
+            self.toast("Translating\u{2026}");
+        }
+    }
+
+    fn clip_done(&mut self, said: &str, out: Result<String, String>) {
+        let note = match out {
+            Ok(text) if sys::deliver(self.main, &text, false, false) => {
+                if self.cfg.history {
+                    history::add(&mut self.history, &text, said, "", self.cfg.keep_audio as usize);
+                    self.refresh();
+                }
+                "Translated. Press Ctrl + V to paste it.".to_string()
+            }
+            Ok(_) => "The clipboard is busy, the translation was not copied.".into(),
+            Err(e) => format!("Not translated: {e}"),
+        };
+        if self.visible { self.balloon(&note) } else { self.toast(&note) }
+    }
+
+    /// What the words on screen say in the chosen language; asks again as they change.
+    fn live_translation(&mut self, words: &[(String, dictagram::asr::Kind, bool)]) -> String {
+        use dictagram::translate as tr;
+        if !self.cfg.translate_live || self.cfg.translate_to.is_empty() || words.is_empty() {
+            return String::new();
+        }
+        let said = jobs::plain(words);
+        if self.asked.0 != self.utterance || self.asked.1 != said {
+            let spoken = if self.heard.contains('-') { None } else { tr::known(&self.heard) };
+            let to = tr::localized(&self.cfg.translate_to, &self.cfg.translate_variant).to_string();
+            translator::ask(translator::Ask::Live { id: self.utterance, spoken, text: said.clone(), to, how: worker::how(&self.cfg, "balanced") });
+            self.asked = (self.utterance, said);
+        }
+        if self.translated.0 == self.utterance { self.translated.1.clone() } else { String::new() }
     }
 
     fn again(&mut self) {
@@ -400,6 +485,7 @@ impl App {
         (self.latched, self.tap, self.down, self.stopping, self.spoiled) = (true, false, None, false, false);
         (self.pill, self.copied) = (Default::default(), None);
         self.heard.clear();
+        (self.translated, self.asked) = Default::default();
         jobs::DICTATING.store(true, Ordering::SeqCst);
         field::warm_up(if self.cfg.paste { self.seek() } else { field::Seek::Off });
         unsafe {
@@ -408,14 +494,7 @@ impl App {
                 KillTimer(self.main, timer);
             }
             if !open {
-                let monitor = MonitorFromWindow(self.target, MONITOR_DEFAULTTONEAREST);
-                let mut info: MONITORINFO = std::mem::zeroed();
-                info.cbSize = size_of::<MONITORINFO>() as u32;
-                GetMonitorInfoW(monitor, &mut info);
-                self.ps = scale_of(monitor) * self.cfg.panel_scale();
-                self.centre = (info.rcWork.left + info.rcWork.right) / 2;
-                WORK_TOP.store(info.rcWork.top, Ordering::SeqCst);
-                self.bottom = info.rcWork.bottom - (24.0 * self.ps) as i32;
+                self.aim(self.target);
                 // take the picture of what is behind before the panel covers it
                 if IsWindowVisible(self.main) != 0 {
                     ShowWindow(self.main, SW_HIDE);
@@ -439,6 +518,18 @@ impl App {
         }
         sys::raise(self.main);
         self.raised = Instant::now();
+    }
+
+    /// Where the panel and its notes stand: the foot of the screen that holds `window`.
+    fn aim(&mut self, window: HWND) {
+        let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+        unsafe { GetMonitorInfoW(monitor, &mut info) };
+        self.ps = scale_of(monitor) * self.cfg.panel_scale();
+        self.centre = (info.rcWork.left + info.rcWork.right) / 2;
+        WORK_TOP.store(info.rcWork.top, Ordering::SeqCst);
+        self.bottom = info.rcWork.bottom - (24.0 * self.ps) as i32;
     }
 
     /// The sound and the hush that say listening has begun.
@@ -559,6 +650,8 @@ impl App {
             5 => (self.stopping, self.spoiled) = (false, true),
             // Right Ctrl + ←
             7 => self.again(),
+            // Right Ctrl + →
+            8 => self.clip_translate(),
             _ if !self.visible || self.finishing => {
                 self.quiet = what == 1 && !self.visible;
                 self.start();
@@ -690,7 +783,9 @@ impl App {
         } else {
             dictagram::asr::Live { words, ..Default::default() }
         };
+        let translated = self.live_translation(&live.words);
         let view = overlay::View {
+            translated,
             made: live.made,
             commands: live.commands,
             language: self.pill.1.clone(),
@@ -760,6 +855,10 @@ impl App {
     #[cfg(feature = "uitest")]
     sys::note("toast.txt", &format!("{message}\n"));
         self.hits.clear();
+        // a note may come before the first dictation, or for a window on another screen
+        if !self.visible {
+            self.aim(unsafe { GetForegroundWindow() });
+        }
         unsafe {
             ShowWindow(self.main, SW_HIDE);
             DwmFlush();
@@ -949,6 +1048,17 @@ impl App {
             self.status = n;
         }
         self.mark_update();
+        let mail = std::mem::take(&mut self.shared.lock().unwrap().translated);
+        if mail.live.0 != 0 && mail.live.0 == self.utterance {
+            self.translated = mail.live;
+        }
+        if let Some((id, out, done)) = mail.page {
+            self.desk_answer(id, out, done);
+        }
+        if let Some((_, _, said, out)) = mail.clip {
+            self.clip_done(&said, out);
+        }
+        self.desk_arrived();
         for (id, text, audio, said) in results {
             let Some(target) = self.pending.remove(&id) else {
                 history::discard(&audio);
@@ -998,6 +1108,7 @@ impl App {
             }
             Menu::Silence => return SILENCE.iter().enumerate().map(|(i, &s)| popup::entry(300 + i as u32, &silence_name(s), s == self.cfg.auto_stop)).collect(),
             Menu::Files => return self.file_entries(),
+            Menu::From | Menu::To | Menu::Into => return self.pick_entries(kind),
             Menu::Translate => {
                 self.translate_entries(&mut list);
                 return list;
@@ -1105,15 +1216,24 @@ impl App {
         self.cfg.translate_to = code.unwrap_or("").into();
         self.cfg.save();
         let Some(code) = code else { return };
-        let dir = tr::dir();
         let mut wanted = self.spoken();
         wanted.push(code);
-        wanted.retain(|c| !tr::has(&dir, c));
+        self.fetch_translation(&wanted);
+    }
+
+    /// Downloads what is missing of these languages, saying when each is ready.
+    pub(crate) fn fetch_translation(&self, wanted: &[&'static str]) {
+        let dir = dictagram::translate::dir();
+        let mut wanted: Vec<&str> = wanted.iter().copied().filter(|c| !dictagram::translate::has(&dir, c)).collect();
         wanted.sort_unstable();
         wanted.dedup();
         for c in wanted {
             let (shared, hwnd, name) = (self.shared.clone(), self.main as isize, language_name(c).to_string());
-            downloads::start_translation(&self.board, c, move || news(hwnd), move |result| {
+            let progress = move || {
+                PAGE_NEWS.store(true, Ordering::SeqCst);
+                news(hwnd);
+            };
+            downloads::start_translation(&self.board, c, progress, move |result| {
                 let said = match result {
                     Ok(()) => format!("{name} translation is ready"),
                     Err(e) => format!("Translation download stopped: {e}"),
@@ -1202,6 +1322,12 @@ impl App {
     fn click_menu(&mut self, x: f32, y: f32) -> Option<After> {
         let i = self.menu_hits.iter().find(|h| inside(h.0, x, y))?.1;
         let id = self.menu.get(i)?.id;
+        // the Translate page's lists of languages
+        if id >= 50_000 {
+            self.close_menu();
+            self.pick_language(id);
+            return None;
+        }
         // the list stays open while you tick languages for a file, or choose a model
         if id >= 500 {
             self.pick_for_files(id);
@@ -1442,7 +1568,12 @@ impl App {
             // one chosen language is a lock: nothing else is written
             let forced = (only.len() == 1).then(|| only[0].clone());
             let only = if only.is_empty() { self.cfg.active() } else { only };
-            let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir)) });
+            let translate = dictagram::translate::known(&self.cfg.file_into).map(|to| jobs::Translate {
+                to: dictagram::translate::localized(to, &self.cfg.translate_variant).to_string(),
+                both: self.cfg.file_both,
+                how: worker::how(&self.cfg, "best"),
+            });
+            let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir)), translate });
     }
 }
 
@@ -1492,6 +1623,7 @@ fn set_tray(hwnd: HWND, action: u32) {
     }
 }
 
+const SUBTITLES: &str = "Subtitles and text\0*.srt;*.vtt;*.txt\0All files\0*.*\0";
 const AUDIO: &str = "Video and audio\0*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.mpg;*.mpeg;*.3gp;*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.oga;*.opus\0All files\0*.*\0";
 const FONTS: &str = "Fonts (TTF, OTF)\0*.ttf;*.otf;*.ttc;*.otc\0All files\0*.*\0";
 const MODELS: &str = "Model files\0*.gz;*.tzf\0All files\0*.*\0";
@@ -1609,6 +1741,15 @@ fn after(what: After) {
                 });
             }
         }
+        After::Subtitles => {
+            let chosen = pick_files(owner, SUBTITLES, true);
+            if !chosen.is_empty() {
+                with(|a| {
+                    a.translate_files(chosen);
+                    None
+                });
+            }
+        }
         After::Import => {
             if let Some(p) = pick_file(owner, MODELS) {
                 let result = download::import(&dictagram::models_dir(), &p);
@@ -1666,6 +1807,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 TOGGLE if a.visible && !a.finishing => a.finish(),
                 TOGGLE => a.start(),
                 AGAIN => a.again(),
+                CLIP => a.clip_translate(),
                 _ if a.menu_open => a.close_menu(),
                 _ => a.cancel(),
             }
@@ -1875,6 +2017,7 @@ fn main() {
             PAGE_NEWS.store(true, Ordering::SeqCst);
             news(target);
         });
+        translator::spawn(shared.clone(), move || news(target));
         let now = Instant::now();
         let mut app = App {
             main, page, popup, painter: Painter::new(), cfg: Config::load(), shared, tx, files, staged: Vec::new(), status: String::new(),
@@ -1882,7 +2025,7 @@ fn main() {
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
             heard: String::new(), commands: Default::default(), say_open: false, say_picking: false, fonts_open: false, pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
-            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, capturing_again: false, last: String::new(), page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
+            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, capturing_again: false, capturing_clip: false, desk: Default::default(), translations: Default::default(), translated: Default::default(), asked: Default::default(), last: String::new(), page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
             onboard: None, listed: Default::default(), agents: Vec::new(), query: String::new(), words: Default::default(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();

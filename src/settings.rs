@@ -21,8 +21,11 @@ mod font_ui;
 #[path = "say_ui.rs"]
 mod say_ui;
 
+#[path = "translate_ui.rs"]
+pub mod translate_ui;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Dictation, Files, Languages, Models, History, About, Agents }
+pub enum Tab { Dictation, Files, Languages, Models, History, About, Agents, Translate }
 
 /// About shows every release instead of itself.
 pub static NEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -37,6 +40,7 @@ pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, 
     News, Release(u8), Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, AgainKey(u32), AgainCapture, Redo, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
     Fonts, FontsBack, FontFile, FontBuiltIn, FontAdded(usize), FontForget(usize), FontInstalled(usize), FontAll(bool),
+    TrFrom, TrTo, TrSwap, TrInput, TrPaste, TrClear, TrCopy, TrFile, TrGet, TrRemove(&'static str, usize), Tone(&'static str), Speaker(&'static str), Listener(&'static str), Variant(&'static str), LiveInto, TrLive, ClipKey(u32), ClipCapture, FileInto, FileBoth,
     WordsBack, WordsOpenFile, WordsFilter(u8), WordAdd(bool), WordEdit(usize, u8), WordBox(u8), WordSave, WordDrop, WordDel(usize), WordsExamples,
 }
 
@@ -238,6 +242,13 @@ pub struct Model {
     /// The chosen font's name, and its page while that is open.
     pub font_name: String,
     pub font: Option<crate::fonts::Sheet>,
+    /// The Translate page, while it is shown.
+    pub tr: Option<translate_ui::View>,
+    /// Transcripts are also written in this language (by name, "Off"), with the original or not.
+    pub file_into: String,
+    pub file_both: bool,
+    /// What dictation is translated into before it is pasted, by name, or "Off".
+    pub live_into: String,
     pub status: String,
     pub hover: Option<Item>,
     /// The switch that is moving, and how far it got (0..1).
@@ -308,7 +319,7 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap, Cross, Font }
+enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap, Cross, Font, Translate }
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
@@ -319,6 +330,7 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
         Item::Commands => Icon::Mic, Item::LiveCommands => Icon::Transcribe, Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
         Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::Motion => Icon::Swap, Item::News => Icon::Lines,
+        Item::LiveInto | Item::FileInto => Icon::Translate, Item::TrLive => Icon::Transcribe, Item::FileBoth => Icon::Lines,
         _ => return None,
     })
 }
@@ -375,6 +387,7 @@ impl Page<'_> {
     fn icon(&mut self, kind: Icon, x: f32, y: f32, c: Rgba) {
         let g = match kind {
             Icon::Transcribe => return self.sheet_wave(x + 14.0 * self.s, y + 14.0 * self.s, c),
+            Icon::Translate => return crate::overlay::translate_icon(&mut self.pix, x + 14.0 * self.s, y + 14.0 * self.s, self.s, c),
             Icon::Cross => '\u{E711}', Icon::Font => '\u{E8D2}', Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
@@ -570,7 +583,7 @@ impl Page<'_> {
                     fill(&mut self.pix, a, 14.0 * s, [255, 255, 255, 20]);
                     self.text(t, a[0], a[1] + 5.0 * s, a[2] - 16.0 * s, 13.0, WHITE, true, Some(Align::Center));
                     // down for a list that drops, right for what opens elsewhere
-                    let drops = matches!(r.item, Some(Item::Language | Item::Mic | Item::Silence | Item::FileLangs));
+                    let drops = matches!(r.item, Some(Item::Language | Item::Mic | Item::Silence | Item::FileLangs | Item::LiveInto | Item::FileInto));
                     self.p.glyph(&mut self.pix, if drops { '\u{E70D}' } else { '\u{E76C}' }, a[0] + wide - 15.0 * s, y + h / 2.0, 9.0 * s, GREY);
                 }
                 Right::Pill(t) => {
@@ -1007,7 +1020,7 @@ impl Page<'_> {
     }
 
     /// The pages as icons in one floating dock; a name shows only while the pointer is on its icon.
-    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 6]) {
+    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 7]) {
         use crate::overlay::slab;
         let s = self.s;
         thread_local!(static LOGO: std::cell::RefCell<Option<Pixmap>> = const { std::cell::RefCell::new(None) });
@@ -1017,9 +1030,9 @@ impl Page<'_> {
             if logo.as_ref().is_none_or(|l| l.width() != side) { *logo = Some(crate::mark::draw(side)); }
             if let Some(l) = logo { self.pix.draw_pixmap(x, y, l.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None); }
         });
-        let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock), (Tab::Agents, "AI agents", Icon::Chip), (Tab::About, "About", Icon::Info)];
+        let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Translate, "Translate", Icon::Translate), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock), (Tab::Agents, "AI agents", Icon::Chip), (Tab::About, "About", Icon::Info)];
         let (cx, top, step) = (40.0 * s, 78.0 * s, 54.0 * s);
-        let dock = [cx - 28.0 * s, top, 56.0 * s, 6.0 * step + 8.0 * s];
+        let dock = [cx - 28.0 * s, top, 56.0 * s, 7.0 * step + 8.0 * s];
         slab(&mut self.pix, dock, 28.0 * s, [13, 14, 19], true, s);
         crate::canvas::toplight(&mut self.pix, dock, 28.0 * s, 20);
         let first = top + 4.0 * s + step / 2.0;
@@ -1345,7 +1358,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Cross), "Paste last again" => Some(Icon::Check), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Use it for" => Some(Icon::Font), "Where it appears" => Some(Icon::Size), _ => None };
+        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Cross), "Paste last again" => Some(Icon::Check), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Use it for" => Some(Icon::Font), "Where it appears" => Some(Icon::Size), "Tone" => Some(Icon::Note), "Who is speaking" => Some(Icon::Mic), "Speaking to" => Some(Icon::Tap), "Written form" => Some(Icon::Globe), "Translate the clipboard" => Some(Icon::Translate), _ => None };
         let lead = if icon.is_some() { 60.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -1531,7 +1544,7 @@ impl Page<'_> {
         self.y += h + 8.0 * s;
     }
 
-    fn files(&mut self, job: &Option<Job>, style: Style, staged: &[String], queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str, folder: &str) {
+    fn files(&mut self, job: &Option<Job>, style: Style, staged: &[String], queue: &[String], langs: &[(&'static str, bool)], formats: &str, out_dir: &str, folder: &str, into: &str, both: bool) {
         let (s, x, w) = (self.s, self.x, self.w);
         let y = self.y;
         self.card([x, y, w, 96.0 * s], 18.0);
@@ -1567,7 +1580,13 @@ impl Page<'_> {
             [a, b] => (format!("{} + {}", name(a), name(b)), "Switches between these two only".to_string()),
             more => (format!("{} languages", more.len()), "Switches between the chosen ones only".to_string()),
         };
-        self.group(vec![row("Spoken language", &note, Right::Value(value), Item::FileLangs)]);
+        let mut rows = vec![row("Spoken language", &note, Right::Value(value), Item::FileLangs)];
+        let about = if into == "Off" { "Subtitles in a second language, beside the originals" } else { "Saved beside the originals, with the same times" };
+        rows.push(row("Also translate into", about, Right::Value(into.to_string()), Item::FileInto));
+        if into != "Off" {
+            rows.push(row("Keep the original line under each one", "Two languages in one subtitle", Right::Switch(both), Item::FileBoth));
+        }
+        self.group(rows);
         let kinds = [("SRT", "srt"), ("VTT", "vtt"), ("Text", "txt"), ("Lyrics LRC", "lrc"), ("JSON", "json")].map(|(n, k)| (n, formats.split(',').any(|x| x == k), Item::Format(k)));
         self.chips("Save as", "One or several", &kinds);
         let folder = std::path::Path::new(out_dir).file_name().map_or_else(|| out_dir.to_string(), |n| n.to_string_lossy().into_owned());
@@ -1588,6 +1607,7 @@ impl Page<'_> {
         let active = matches!(j.state, JobState::Running | JobState::Waiting);
         let (status, c) = match j.state {
             JobState::Running if j.progress == 0.0 && j.text.is_empty() => ("Reading the sound\u{2026}".into(), LINK),
+            JobState::Running if !j.translating.is_empty() => (format!("Translating into {}  {}%", j.translating, (j.progress * 100.0) as u32), PURPLE),
             JobState::Running => (format!("Transcribing  {}%", (j.progress * 100.0) as u32), LINK),
             JobState::Waiting => ("Paused while you dictate".into(), PURPLE),
             JobState::Done => {
@@ -1595,7 +1615,7 @@ impl Page<'_> {
                     Some(name) if j.path.parent() != Some(j.folder.as_path()) => format!("in {}", name.to_string_lossy()),
                     _ => "next to the file".to_string(),
                 };
-                (format!("Done. Saved {} {place}", j.saved), GREEN)
+                (format!("Done. Saved {} {place}{}", j.saved, j.note), GREEN)
             }
             JobState::Stopped => ("Stopped. Nothing was saved".into(), GREY),
             JobState::Failed => (j.error.clone(), RED),
@@ -1636,7 +1656,7 @@ impl Page<'_> {
     }
 }
 
-struct Motion { last: std::time::Instant, tab: Tab, pill: f32, scroll: f32, hover: Option<Item>, glow: f32, moving: bool, open: [f32; 6], speed: [f32; 6] }
+struct Motion { last: std::time::Instant, tab: Tab, pill: f32, scroll: f32, hover: Option<Item>, glow: f32, moving: bool, open: [f32; 7], speed: [f32; 7] }
 static MOTION: std::sync::Mutex<Option<Motion>> = std::sync::Mutex::new(None);
 
 /// Whether something on the page is still easing into place.
@@ -1644,13 +1664,16 @@ pub fn moving() -> bool {
     MOTION.lock().unwrap().as_ref().is_some_and(|m| m.moving)
 }
 
+/// The pages of the dock, in order.
+const PAGES: [Tab; 7] = [Tab::Dictation, Tab::Files, Tab::Translate, Tab::Languages, Tab::History, Tab::Agents, Tab::About];
+
 /// One frame of the sliding selection, the smooth scroll and the hover fade.
-fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 6]) {
-    let index = match m.tab { Tab::Dictation => 0.0, Tab::Files => 1.0, Tab::Languages | Tab::Models => 2.0, Tab::History => 3.0, Tab::Agents => 4.0, Tab::About => 5.0 };
-    let wanted = [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::Agents, Tab::About].map(|t| if m.hover == Some(Item::Tab(t)) { 1.0f32 } else { 0.0 });
+fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 7]) {
+    let index = PAGES.iter().position(|t| *t == m.tab).unwrap_or(3) as f32;
+    let wanted = PAGES.map(|t| if m.hover == Some(Item::Tab(t)) { 1.0f32 } else { 0.0 });
     let now = std::time::Instant::now();
     let mut lock = MOTION.lock().unwrap();
-    let o = lock.get_or_insert(Motion { last: now, tab: m.tab, pill: index, scroll, hover: m.hover, glow: 1.0, moving: false, open: wanted, speed: [0.0; 6] });
+    let o = lock.get_or_insert(Motion { last: now, tab: m.tab, pill: index, scroll, hover: m.hover, glow: 1.0, moving: false, open: wanted, speed: [0.0; 7] });
     let dt = (now - o.last).as_secs_f32().min(0.03);
     let k = 1.0 - (-18.0 * dt).exp();
     o.last = now;
@@ -1665,7 +1688,7 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 6]) {
     o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || m.entered < 1.6 || (matches!(m.tab, Tab::Dictation | Tab::About | Tab::Agents) && m.entered < 2.4);
     if !o.moving { (o.pill, o.scroll, o.glow) = (index, scroll, 1.0); }
     // a spring with a little overshoot
-    for i in 0..6 {
+    for i in 0..7 {
         o.speed[i] = (o.speed[i] + (wanted[i] - o.open[i]) * 380.0 * dt) * (-24.0 * dt).exp();
         o.open[i] += o.speed[i] * dt;
         if (wanted[i] - o.open[i]).abs() < 0.004 && o.speed[i].abs() < 0.05 {
@@ -1811,6 +1834,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             g.title("After you speak");
             g.group(vec![
                 row("Paste into the active app", "Otherwise it is only copied", Right::Switch(m.paste), Item::Paste),
+                row("Translate before pasting", "Speak one language, paste another", Right::Value(m.live_into.clone()), Item::LiveInto),
                 row("Press Enter after pasting", "Sends chat messages by itself", Right::Switch(m.enter), Item::Enter),
                 row("Show the Ctrl + V note", "When the words may not have landed", Right::Switch(m.paste_note), Item::PasteNote),
             ]);
@@ -1859,7 +1883,8 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             ]);
             }
         }
-        Tab::Files => g.files(&m.job, m.subtitles, &m.staged, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder),
+        Tab::Files => g.files(&m.job, m.subtitles, &m.staged, &m.queue, &m.file_langs, &m.formats, &m.out_dir, &m.folder, &m.file_into, m.file_both),
+        Tab::Translate => m.tr.iter().for_each(|v| g.translate_page(v)),
         Tab::Languages | Tab::Models => {
             g.languages(m);
             if m.query.is_empty() {
@@ -1890,7 +1915,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     if matches!(m.update, crate::update::State::Found(_) | crate::update::State::Ready(_)) {
         g.update_dot(m.entered);
     }
-    let name = match m.tab { Tab::Dictation if m.words.open => "My words", Tab::Dictation if m.font.is_some() => "Font", Tab::Dictation if m.say_open => "Commands", Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About if NEWS.load(std::sync::atomic::Ordering::SeqCst) => "What\u{2019}s new", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
+    let name = match m.tab { Tab::Dictation if m.words.open => "My words", Tab::Dictation if m.font.is_some() => "Font", Tab::Dictation if m.say_open => "Commands", Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::Translate => "Translate", Tab::History => "History", Tab::About if NEWS.load(std::sync::atomic::Ordering::SeqCst) => "What\u{2019}s new", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
     let a = [g.x, 16.0 * s, (name.chars().count() as f32 * 8.4 + 34.0) * s, 30.0 * s];
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));

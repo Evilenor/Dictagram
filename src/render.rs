@@ -50,7 +50,7 @@ pub fn render(dir: &Path) {
     words.extend([word("speech", Kind::Final), word("recognition", Kind::Final)]);
     words.push(word("\u{635}\u{62D}\u{628}\u{62A}", Kind::Open));
     words.push(word("\u{6A9}\u{646}\u{645}", Kind::Tail));
-    let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new(), into: "English".into(), update: false, made: Vec::new(), commands: Vec::new() };
+    let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new(), into: "English".into(), translated: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
     let panel = |name: &str, view: &overlay::View, p: &mut Painter| {
         overlay::draw(p, view, 1.5, None);
         std::thread::sleep(std::time::Duration::from_millis(2200));
@@ -64,6 +64,9 @@ pub fn render(dir: &Path) {
     }
     view.level = 0.5;
     panel("panel.png", &view, &mut p);
+    view.translated = "Hello, today I want to take a look at speech recognition and".into();
+    panel("panel-translate.png", &view, &mut p);
+    view.translated.clear();
     let bench = |v: &overlay::View, p: &mut Painter| {
         let t = std::time::Instant::now();
         for _ in 0..60 {
@@ -134,6 +137,7 @@ pub fn render(dir: &Path) {
         words: Default::default(),
         font_name: "Built in".into(),
         font: None,
+        tr: None, file_into: "Off".into(), file_both: false, live_into: "Off".into(),
         status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
         space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, again: crate::sys::again_name(0, crate::sys::AGAIN_ARROW), capturing_again: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
@@ -192,7 +196,7 @@ pub fn render(dir: &Path) {
     model.packs = packs;
     model.languages = kept;
     model.tab = Tab::Files;
-    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0, folder: Default::default() });
+    model.job = Some(jobs::Job { path: "meeting.mp3".into(), progress: 0.42, text: "This is the live text of the file, appearing while it is transcribed.".into(), state: jobs::JobState::Running, error: String::new(), cues: Vec::new(), saved: String::new(), ends: Vec::new(), files: Vec::new(), dirty: 0, folder: Default::default(), translating: String::new(), note: String::new() });
     model.queue = vec!["interview.mkv".into(), "lecture.mp4".into()];
     page("files.png", &model, &mut p, 0.0);
     let running = (model.job.take(), std::mem::take(&mut model.queue));
@@ -275,6 +279,21 @@ pub fn render(dir: &Path) {
         let _ = settings::draw(&mut p, &model, 885, 1600, 1.5, 0.0, false).0.save_png(dir.join("agents_tall.png"));
     }
 
+    {
+        use settings::translate_ui::{Desk, View};
+        (model.tab, model.entered, model.hover) = (Tab::Translate, 2.4, None);
+        let desk = Desk { text: fa.to_string(), out: "Hello, today I want to take a look at speech recognition.".into(), ..Default::default() };
+        let mut shown = View { from_name: "Auto: Persian".into(), to: "en", to_name: "English".into(), desk, tone: String::new(), speaker: String::new(), listener: String::new(), variant: String::new(), live_into: "English".into(), live: true, clip: crate::sys::clip_name(0, crate::sys::CLIP_ARROW), capturing_clip: false, need: None, installed: vec![("en", "English".into(), 41_000_000), ("fa", "Persian".into(), 17_000_000)] };
+        model.tr = Some(shown.clone());
+        page("translate.png", &model, &mut p, 0.0);
+        let _ = settings::draw(&mut p, &model, 885, 1900, 1.5, 0.0, false).0.save_png(dir.join("translate_tall.png"));
+        (shown.desk, shown.from_name, shown.installed) = (Desk::default(), "Auto-Detect".into(), Vec::new());
+        shown.need = Some(("Persian \u{2192} English".into(), 46_000_000, Some(37), String::new()));
+        model.tr = Some(shown);
+        page("translate_empty.png", &model, &mut p, 0.0);
+        model.tr = None;
+    }
+
     // what one frame of the settings window costs, at the size and scale of a 125% screen
     let mut times = String::new();
     for tab in [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::About, Tab::Agents] {
@@ -305,7 +324,7 @@ pub fn promo(dir: &Path) {
         ("Persian", "امروز با تیم یه meeting داریم و بعدش این feature جدید رو push می‌کنیم روی GitHub."),
     ];
     let mut frames = Vec::new();
-    let mut view = overlay::View { language: "Auto".into(), was: String::new(), swap: 1.0, age: 0.0, copied: false, words: Vec::new(), ms: 0, level: 0.0, paused: false, finishing: false, polishing: false, clock: 0.0, message: String::new(), into: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
+    let mut view = overlay::View { language: "Auto".into(), was: String::new(), swap: 1.0, age: 0.0, copied: false, words: Vec::new(), ms: 0, level: 0.0, paused: false, finishing: false, polishing: false, clock: 0.0, message: String::new(), into: String::new(), translated: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
     let start = std::time::Instant::now();
     let mut tick = 0u32;
     let mut shoot = |view: &mut overlay::View, p: &mut Painter| {

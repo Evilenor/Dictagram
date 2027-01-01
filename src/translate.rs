@@ -35,8 +35,47 @@ pub fn tone(formality: &str) -> u16 {
     }
 }
 
-/// How to translate: the model's effort, how it addresses people, and the words it must leave
-/// as they are.
+/// The switches for who speaks ("female", "male") and who is spoken to ("female", "male",
+/// "group"), for languages whose words change with it.
+pub fn address(speaker: &str, listener: &str) -> u16 {
+    let speaker = match speaker {
+        "female" => 1,
+        "male" => 1 << 5,
+        _ => 0,
+    };
+    let listener = match listener {
+        "female" => 1 << 4,
+        "male" => 1 << 6,
+        "group" => 1 << 3,
+        _ => 0,
+    };
+    speaker | listener
+}
+
+/// The written forms a language can be translated into, the model's own default first.
+/// Empty when there is only one.
+pub fn variants(code: &str) -> &'static [(&'static str, &'static str)] {
+    match code {
+        "en" => &[("en", "American"), ("en-GB", "British"), ("en-AU", "Australian"), ("en-CA", "Canadian")],
+        "ar" => &[("ar", "Standard"), ("ar-EG", "Egyptian"), ("ar-LB", "Levantine"), ("ar-SA", "Gulf")],
+        "zh" => &[("zh", "Simplified"), ("zh-TW", "Traditional, Taiwan"), ("zh-HK", "Traditional, Hong Kong")],
+        "es" => &[("es", "Latin American"), ("es-ES", "Spain"), ("es-AR", "Argentina")],
+        "de" => &[("de", "Germany"), ("de-AT", "Austria"), ("de-CH", "Switzerland")],
+        "fr" => &[("fr", "France"), ("fr-CA", "Canada")],
+        "pt" => &[("pt", "Brazil"), ("pt-PT", "Portugal")],
+        "sr" => &[("sr", "Cyrillic"), ("sr-Latn", "Latin")],
+        "uz" => &[("uz", "Latin"), ("uz-Cyrl", "Cyrillic")],
+        _ => &[],
+    }
+}
+
+/// `code` in the chosen written form, if that form is one of its own.
+pub fn localized<'a>(code: &'a str, variant: &'a str) -> &'a str {
+    if variants(code).iter().any(|v| v.0 == variant) { variant } else { code }
+}
+
+/// How to translate: the model's effort, its switches for tone and address, and the words it
+/// must leave as they are.
 #[derive(Clone)]
 pub struct How {
     pub beam: usize,
@@ -132,6 +171,44 @@ fn marked<'a>(text: &'a str, from: &str, keep: &[String]) -> Option<(String, Vec
 fn unmarked(text: &str) -> String {
     let text = text.replace("<code>", "").replace("</code>", "");
     text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// The sentences of a text, each with its closing mark and the space after it, so that joining
+/// them gives the text back.
+pub fn sentences(text: &str) -> Vec<&str> {
+    let (mut out, mut from, mut ended) = (Vec::new(), 0, false);
+    for (i, c) in text.char_indices() {
+        let closes = matches!(c, '!' | '?' | '\u{61f}' | '\u{3002}' | '\u{ff01}' | '\u{ff1f}' | '\u{6d4}' | '\u{964}' | '\n')
+            // a dot inside 3.5 or example.com ends nothing
+            || c == '.' && text[i + 1..].chars().next().is_none_or(char::is_whitespace);
+        if ended && !closes && !c.is_whitespace() {
+            out.push(&text[from..i]);
+            (from, ended) = (i, false);
+        }
+        ended |= closes;
+    }
+    if from < text.len() {
+        out.push(&text[from..]);
+    }
+    out
+}
+
+/// The language of one sentence of speech heard as `spoken`: letters of another script say it
+/// is another (an English sentence in Persian speech), else it is what was heard.
+pub fn of_sentence(sentence: &str, spoken: Option<&'static str>) -> &'static str {
+    let guessed = guess(sentence);
+    let Some(spoken) = spoken else { return guessed };
+    let script = |code: &str| match code {
+        "fa" | "ar" | "ur" | "ps" => 1,
+        "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "tg" | "tt" | "ba" | "mn" => 2,
+        "zh" | "yue" | "ja" => 3,
+        "hi" | "mr" | "ne" => 4,
+        "bn" | "as" => 5,
+        "el" | "hy" | "he" | "pa" | "gu" | "or" | "ta" | "te" | "kn" | "ml" | "si" | "th" | "lo" | "my" | "ka" | "am" | "km" | "ko" => 6,
+        _ => 0,
+    };
+    // two languages of one script of their own are told apart by guess() itself
+    if script(spoken) == script(guessed) && (script(spoken) != 6 || spoken == guessed) { spoken } else { guessed }
 }
 
 /// The language a text is in, as far as its letters tell. Latin letters without a telling one
@@ -250,6 +327,14 @@ impl Engine {
         Engine { dir, threads, core: None, ready: Vec::new() }
     }
 
+    /// The files were moved: what is in memory is let go and read from there next time.
+    pub fn follow(&mut self, dir: PathBuf) {
+        if dir != self.dir {
+            self.unload();
+            self.dir = dir;
+        }
+    }
+
     pub fn loaded(&self) -> bool {
         self.core.is_some()
     }
@@ -287,6 +372,45 @@ impl Engine {
             self.ready.push((from, to, made));
         }
         self.ready.last().map(|r| &r.2).ok_or_else(|| "no translator".into())
+    }
+
+    /// A translation of words still being spoken: quick, and given up as soon as `stale` says
+    /// newer words have arrived. None when given up or when there is nothing to say.
+    pub fn preview(&mut self, from: &str, to: &str, text: &str, how: &How, stale: &dyn Fn() -> bool) -> Option<String> {
+        let (source, target) = (known(from)?, known(to)?);
+        if text.trim().is_empty() {
+            return None;
+        }
+        if source == target {
+            return Some(text.trim().to_string());
+        }
+        let options = TranslateOptions { beam: how.beam.clamp(1, 4), ctrl_mask: how.tone | tinytranslate::ctrl_mask_for_locale(to), ..Default::default() };
+        let out = catch_unwind(AssertUnwindSafe(|| {
+            let model = self.load(source, target).ok()?;
+            let marks = marked(text, source, &how.keep);
+            let (input, options) = match &marks {
+                Some((input, _)) => (input.as_str(), TranslateOptions { is_html: true, ..options }),
+                None => (text, options),
+            };
+            let mut stream = model.start_stream(input, options);
+            let mut last = String::new();
+            loop {
+                if stale() {
+                    return None;
+                }
+                match stream.next_step() {
+                    Some(so_far) => last = so_far,
+                    None => break,
+                }
+            }
+            Some(if marks.is_some() { unmarked(&last) } else { last })
+        }));
+        let out = out.unwrap_or_else(|_| {
+            self.unload();
+            None
+        })?;
+        let out = out.trim();
+        (!out.is_empty()).then(|| out.to_string())
     }
 
     /// Translates `text`, keeping its line breaks. `to` may carry a region, such as "en-GB".
@@ -349,6 +473,91 @@ pub fn read_subtitles(text: &str) -> Vec<Cue> {
         }
     }
     cues
+}
+
+/// The files that can be translated as they are, without listening to anything.
+pub const TEXTS: [&str; 3] = ["srt", "vtt", "txt"];
+
+/// Writes the translation of a .srt, .vtt or .txt file beside it (or into `dir`), named after
+/// the language, and returns what it was translated from and the new file. Nothing that is
+/// already there is written over.
+#[allow(clippy::too_many_arguments)]
+pub fn file(
+    engine: &mut Engine,
+    path: &Path,
+    from: Option<&str>,
+    to: &str,
+    both: bool,
+    how: &How,
+    dir: Option<&Path>,
+    step: &mut dyn FnMut(f32) -> bool,
+) -> Result<(&'static str, PathBuf), String> {
+    let kind = path.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !TEXTS.contains(&kind.as_str()) {
+        return Err("only .srt, .vtt and .txt files are translated; transcribe audio and video first".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot be read: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|_| "it is not UTF-8 text".to_string())?;
+    let text = text.trim_start_matches('\u{feff}');
+    let read = (kind != "txt").then(|| read_subtitles(text));
+    if read.as_ref().is_some_and(Vec::is_empty) {
+        return Err("there are no subtitle lines in it".into());
+    }
+    let spoken = match &read {
+        Some(cues) => cues.iter().flat_map(|c| c.lines.iter()).take(200).cloned().collect::<Vec<_>>().join(" "),
+        None => text.to_string(),
+    };
+    let from = match from {
+        Some(code) => known(code).ok_or_else(|| format!("there is no translation from '{code}'"))?,
+        None => guess(&spoken),
+    };
+    let target = known(to).ok_or_else(|| format!("there is no translation into '{to}'"))?;
+    if from == target {
+        return Err(format!("it is already {}; choose another language", language_name(from)));
+    }
+    // talk.fa.srt becomes talk.en.srt, never talk.fa.en.srt
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = stem.strip_suffix(&format!(".{from}")).unwrap_or(&stem);
+    let dir = match dir {
+        Some(dir) => {
+            std::fs::create_dir_all(dir).map_err(|e| format!("cannot write to {}: {e}", dir.display()))?;
+            dir.to_path_buf()
+        }
+        None => path.parent().map(Path::to_path_buf).unwrap_or_default(),
+    };
+    let written = match read {
+        Some(read) => {
+            let out = cues(&read, both, &mut |line| engine.translate(from, to, line, how), &mut |done, all| step(done as f32 / all.max(1) as f32))?;
+            crate::write_new(&dir.join(format!("{stem}.{to}.{kind}")), &out, &kind, None)?.remove(0)
+        }
+        None => {
+            // line by line, so a long file shows how far it is and keeps its lines
+            let lines: Vec<&str> = text.lines().collect();
+            let mut out = String::new();
+            for (i, line) in lines.iter().enumerate() {
+                if !step(i as f32 / lines.len() as f32) {
+                    return Err("stopped".into());
+                }
+                if !line.trim().is_empty() {
+                    out.push_str(&engine.translate(from, to, line, how)?);
+                    if both {
+                        out.push('\n');
+                        out.push_str(line);
+                    }
+                }
+                out.push('\n');
+            }
+            let mut target = dir.join(format!("{stem}.{to}.txt"));
+            let mut n = 1;
+            while target.exists() {
+                target = dir.join(format!("{stem}.{to}.dictagram{n}.txt"));
+                n += 1;
+            }
+            std::fs::write(&target, out).map_err(|e| format!("{}: {e}", target.display()))?;
+            target
+        }
+    };
+    Ok((from, written))
 }
 
 /// Translates subtitles without moving them: the lines of one sentence go to the model together
@@ -528,6 +737,37 @@ mod tests {
     }
 
     #[test]
+    fn speech_is_split_into_sentences_that_join_back() {
+        for text in ["Hello there. How are you? Fine!", "سلام. خوبی؟ من خوبم", "Version 3.5 is on example.com now.  Next\nline", "今天很好。明天呢？", "", "no end"] {
+            assert_eq!(sentences(text).concat(), text);
+        }
+        assert_eq!(sentences("Version 3.5 is out. Yes"), ["Version 3.5 is out. ", "Yes"]);
+        assert_eq!(sentences("سلام. خوبی؟ من خوبم").len(), 3);
+        assert_eq!(of_sentence("سلام", Some("fa")), "fa");
+        assert_eq!(of_sentence("I will be there.", Some("fa")), "en");
+        assert_eq!(of_sentence("Sabah gorusuruz", Some("tr")), "tr");
+        assert_eq!(of_sentence("من فردا می‌آیم", Some("en")), "fa");
+        assert_eq!(of_sentence("안녕", Some("el")), "ko");
+        assert_eq!(of_sentence("Привет", None), "ru");
+    }
+
+    #[test]
+    fn who_is_speaking_and_the_written_form() {
+        assert_eq!(address("female", "male"), 1 | 1 << 6);
+        assert_eq!(address("male", "group"), 1 << 5 | 1 << 3);
+        assert_eq!(address("", ""), 0);
+        assert_eq!(localized("en", "en-GB"), "en-GB");
+        assert_eq!(localized("de", "en-GB"), "de");
+        for code in languages() {
+            // every written form is one the model tells apart, the first being its default
+            for (i, (locale, _)) in variants(code).iter().enumerate() {
+                assert_eq!(known(locale), Some(code));
+                assert_eq!(tinytranslate::ctrl_mask_for_locale(locale) == 0, i == 0, "{locale}");
+            }
+        }
+    }
+
+    #[test]
     fn the_letters_tell_the_language() {
         for (text, code) in [("سلام، چطوری؟", "fa"), ("مرحبا كيف حالك", "ar"), ("یہ اچھا ہے", "ur"), ("Hello there", "en"), ("Yarın görüşürüz", "tr"), ("Sabah görüşərik", "az"), ("Привет", "ru"), ("Привіт", "uk"), ("今天天气很好", "zh"), ("今日はいい天気", "ja"), ("안녕", "ko"), ("שלום", "he"), ("123", "en")] {
             assert_eq!(guess(text), code, "{text}");
@@ -574,6 +814,10 @@ mod tests {
         run(&mut e, "fa", "en", "با علی و نسترن فردا ساعت ده جلسه داریم");
         assert_eq!(e.translate("fa", "fa", "همان", &How::default()).unwrap(), "همان");
         assert!(e.translate("fa", "ja", "سلام", &How::default()).unwrap_err().contains("Japanese"));
+        let live = e.preview("fa", "en", "من امروز روی Dictagram کار کردم.", &How::default(), &|| false).unwrap();
+        println!("preview => {live:?}");
+        assert!(live.contains("Dictagram") && !live.contains('<'));
+        assert_eq!(e.preview("fa", "en", "سلام", &How::default(), &|| true), None);
         e.unload();
         assert!(!e.loaded());
     }

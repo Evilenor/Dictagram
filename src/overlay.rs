@@ -37,6 +37,8 @@ pub struct View {
     pub message: String,
     /// The language translated into, by name; "" when translation is off.
     pub into: String,
+    /// The words in that language, as they are being said; "" when there is nothing to show.
+    pub translated: String,
     /// A new version is waiting: the gear carries a red dot.
     pub update: bool,
 }
@@ -46,7 +48,7 @@ pub type Behind<'a> = Option<(&'a Backdrop, i32, i32)>;
 
 /// Width of the panel and its height at the tallest, in dp.
 pub const WIDTH: f32 = 476.0;
-pub const TALLEST: f32 = 312.0;
+pub const TALLEST: f32 = 384.0;
 
 const LEFT: f32 = 28.0; // room for the glow
 const FIELD_WIDE: f32 = 346.0;
@@ -80,6 +82,8 @@ const ACCENT: Rgba = [65, 156, 255, 255];
 const GREY: Rgba = [142, 145, 152, 255];
 /// What a spoken command wrote.
 const GOLD: Rgba = [255, 196, 92, 255];
+/// The translation under the words.
+const MEANING: Rgba = [150, 200, 255, 255];
 /// Seconds the note about a command stays.
 const NOTED: f32 = 2.2;
 const PILL: [u8; 3] = [12, 12, 15];
@@ -157,7 +161,7 @@ fn bubble(pix: &mut Pixmap, x: f32, y: f32, s: f32) {
 }
 
 /// Two letters of two scripts, in strokes on a 24-unit grid.
-fn translate_icon(pix: &mut Pixmap, x: f32, y: f32, s: f32, ink: Rgba) {
+pub(crate) fn translate_icon(pix: &mut Pixmap, x: f32, y: f32, s: f32, ink: Rgba) {
     let at = |p: (f32, f32)| (x + (p.0 - 12.0) * 0.8 * s, y + (p.1 - 12.0) * 0.8 * s);
     let strokes: [&[(f32, f32)]; 6] = [
         &[(3.0, 5.0), (13.0, 5.0)], &[(8.0, 3.0), (8.0, 5.0)], &[(11.0, 5.0), (9.0, 10.0), (4.0, 14.0)],
@@ -274,8 +278,12 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     }
     let text = p.lines(&spans, k(18.0), k(LINE), k(FIELD_WIDE - 34.0));
 
+    // what the words mean in the other language stands under them, its newest lines in view
+    let meaning = (!v.translated.is_empty() && !voice && v.message.is_empty()).then(|| p.lines(&[(v.translated.clone(), MEANING)], k(16.0), k(20.0), k(FIELD_WIDE - 34.0)));
+    let under = meaning.as_ref().map_or(0.0, |b| b.height.min(k(60.0)) + k(12.0));
+
     // the field grows and shrinks smoothly
-    let target = (text.height + k(22.0)).clamp(k(44.0), k(22.0 + 6.0 * LINE));
+    let target = (text.height + k(22.0)).clamp(k(44.0), k(22.0 + 6.0 * LINE)) + under;
     if m.height <= 0.0 || v.age < 0.05 { m.height = target; }
     m.height += (target - m.height) * (1.0 - (-dt / 0.06).exp());
     let box_h = m.height.round();
@@ -336,7 +344,8 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
 
     if !voice {
     // the words, with a few sparks where each one starts to form
-    let (text_x, text_y) = (left + k(17.0), box_y + box_h - k(11.0) - text.height);
+    let floor = box_y + box_h - under.min(box_h - k(44.0)).max(0.0);
+    let (text_x, text_y) = (left + k(17.0), floor - k(11.0) - text.height);
     if !v.words.is_empty() {
         for (i, w) in m.words.iter_mut().enumerate() {
             if w.sparked || now < w.born { continue; }
@@ -366,12 +375,16 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         c[3] = colour[3];
         c
     };
-    p.put_fx(&mut pix, &text, text_x, text_y, box_y + k(3.0), box_y + box_h - k(3.0), &paint, &|i| looks[i].1);
+    p.put_fx(&mut pix, &text, text_x, text_y, box_y + k(3.0), floor - k(3.0), &paint, &|i| looks[i].1);
+    if let Some(block) = &meaning {
+        let foot = box_y + box_h;
+        line(&mut pix, (left + k(17.0), floor - k(3.0)), (left + k(FIELD_WIDE - 17.0), floor - k(3.0)), [255, 255, 255, 34], k(1.0));
+        p.put_fx(&mut pix, block, text_x, foot - k(9.0) - block.height, floor, foot - k(3.0), &|_, _| MEANING, &|_| 1.0);
+    }
 
     // only the last words can be taken back by a command, so only theirs are remembered
     m.places.clear();
     if !v.made.is_empty() && v.message.is_empty() {
-        let floor = box_y + box_h;
         for (i, (word, ..)) in v.words.iter().enumerate().skip(v.words.len().saturating_sub(24)) {
             if let Some([x, y, w, h]) = Painter::place(&text, i) {
                 m.places.push((i, word.clone(), [x, text_y + y - floor, w, h]));
@@ -382,12 +395,12 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     for (word, [x, y, w, h], at) in &m.ghosts {
         let age = at.elapsed().as_secs_f32() / 0.8;
         let red = [255, 112, 102, (255.0 * (1.0 - ease_in_out(age))) as u8];
-        let (x, y) = (text_x + x, box_y + box_h + y - k(16.0) * ease_out(age));
+        let (x, y) = (text_x + x, floor + y - k(16.0) * ease_out(age));
         let block = p.lines(&[(word.clone(), WHITE)], k(18.0), k(LINE), k(FIELD_WIDE - 34.0));
         // right-to-left words sit against the far side of their block
         let own = Painter::place(&block, 0).map_or(0.0, |a| a[0]);
-        p.put_fx(&mut pix, &block, x - own, y, box_y + k(3.0), box_y + box_h - k(3.0), &|_, _| red, &|_| 1.0);
-        if y > box_y && y + h < box_y + box_h {
+        p.put_fx(&mut pix, &block, x - own, y, box_y + k(3.0), floor - k(3.0), &|_, _| red, &|_| 1.0);
+        if y > box_y && y + h < floor {
             line(&mut pix, (x, y + h * 0.56), (x + w, y + h * 0.56), red, k(1.5));
         }
     }

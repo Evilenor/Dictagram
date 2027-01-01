@@ -234,6 +234,10 @@ impl App {
                 query: self.query.clone(),
                 list: crate::fonts::listed(),
             }),
+            tr: (self.tab == Tab::Translate).then(|| self.desk_view()),
+            file_into: if self.cfg.file_into.is_empty() { "Off".into() } else { language_name(&self.cfg.file_into).to_string() },
+            file_both: self.cfg.file_both,
+            live_into: if self.cfg.translate_to.is_empty() { "Off".into() } else { language_name(&self.cfg.translate_to).to_string() },
             status: self.status.clone(),
             hover: self.page_hover,
             flip: self.flip.map(|(i, t)| (i, (t.elapsed().as_secs_f32() / 0.18).min(1.0))),
@@ -385,6 +389,8 @@ impl App {
             Item::Commands => self.cfg.voice_commands = !self.cfg.voice_commands,
             Item::LiveCommands => self.cfg.live_commands = !self.cfg.live_commands,
             Item::AgentServer => self.cfg.agent_server = !self.cfg.agent_server,
+            Item::TrLive => self.cfg.translate_live = !self.cfg.translate_live,
+            Item::FileBoth => self.cfg.file_both = !self.cfg.file_both,
             Item::Autostart => {
                 self.cfg.autostart = !(self.cfg.autostart && !sys::autostart_blocked());
                 sys::set_autostart(self.cfg.autostart);
@@ -433,6 +439,9 @@ impl App {
         if self.capturing_cancel && item != Item::CancelCapture {
             self.capturing_cancel = false;
         }
+        if item != Item::ClipCapture {
+            self.capturing_clip = false;
+        }
         if self.capturing_talk && item != Item::TalkCapture {
             self.capturing_talk = false;
             sys::capture_talk_key(null_mut());
@@ -461,7 +470,13 @@ impl App {
                     self.menu_from = Some(item);
                 }
             }
-            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Commands | Item::LiveCommands | Item::AgentServer | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard => self.toggle(item),
+            Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Commands | Item::LiveCommands | Item::AgentServer | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard | Item::TrLive | Item::FileBoth => self.toggle(item),
+            Item::TrFrom | Item::TrTo | Item::TrSwap | Item::TrInput | Item::TrPaste | Item::TrClear | Item::TrCopy | Item::TrFile | Item::TrGet | Item::TrRemove(..) | Item::Tone(_) | Item::Speaker(_) | Item::Listener(_) | Item::Variant(_) | Item::LiveInto | Item::ClipKey(_) | Item::ClipCapture | Item::FileInto => {
+                if let Some(after) = self.desk_click(item) {
+                    self.cfg.save();
+                    return Some(after);
+                }
+            }
             Item::PickBox(big) => self.cfg.largest_box = big,
             Item::TalkKey(name) => {
                 self.cfg.talk_key = name.into();
@@ -853,7 +868,7 @@ impl App {
 
     /// A key pressed while the cancel key is being chosen.
     fn capture(&mut self, vk: u16) {
-        if !(self.capturing_cancel || self.capturing_again) || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
+        if !(self.capturing_cancel || self.capturing_again || self.capturing_clip) || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
             return;
         }
         let down = |k: u16| unsafe { GetKeyState(k as i32) } < 0;
@@ -867,6 +882,24 @@ impl App {
             return;
         }
         let code = vk as u32 | mods << 16;
+        let clip = self.cfg.clip_vk | self.cfg.clip_mods << 16;
+        if self.capturing_clip {
+            if vk != VK_ESCAPE {
+                if code == sys::talk_vk(&self.cfg.talk_key) || code == self.cfg.cancel_vk | self.cfg.cancel_mods << 16 || code == self.cfg.again_vk | self.cfg.again_mods << 16 {
+                    self.status = "That key is already a dictation shortcut. Pick another one.".into();
+                    return self.refresh();
+                }
+                (self.cfg.clip_mods, self.cfg.clip_vk) = (mods, vk as u32);
+                self.cfg.save();
+                self.status = if self.bind_clip() { String::new() } else { "Another program already uses that combination.".into() };
+            }
+            self.capturing_clip = false;
+            return self.refresh();
+        }
+        if vk != VK_ESCAPE && self.cfg.clip_vk != 0 && code == clip {
+            self.status = "That key already translates the clipboard. Pick another one.".into();
+            return self.refresh();
+        }
         if self.capturing_again {
             if vk != VK_ESCAPE {
                 if code == sys::talk_vk(&self.cfg.talk_key) || code == self.cfg.cancel_vk | self.cfg.cancel_mods << 16 {
@@ -906,6 +939,10 @@ impl App {
             }
             if code == self.cfg.cancel_vk | self.cfg.cancel_mods << 16 {
                 self.status = "That key already cancels dictation. Pick another one.".into();
+                return self.refresh();
+            }
+            if self.cfg.clip_vk != 0 && code == self.cfg.clip_vk | self.cfg.clip_mods << 16 {
+                self.status = "That key already translates the clipboard. Pick another one.".into();
                 return self.refresh();
             }
             let Some(name) = sys::talk_name(code) else {
@@ -1000,7 +1037,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 a.refresh();
             }
             // left for another app while waiting for a key: stop waiting
-            if std::mem::take(&mut a.capturing_cancel) | std::mem::take(&mut a.capturing_again) {
+            if std::mem::take(&mut a.capturing_cancel) | std::mem::take(&mut a.capturing_again) | std::mem::take(&mut a.capturing_clip) {
                 a.refresh();
             }
             None
@@ -1068,7 +1105,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             if wp as u16 == VK_ESCAPE && settings::NEWS.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 a.scroll = 0.0;
                 a.refresh();
-            } else if wp as u16 != VK_ESCAPE || a.capturing_cancel || a.capturing_again {
+            } else if wp as u16 != VK_ESCAPE || a.capturing_cancel || a.capturing_again || a.capturing_clip {
                 a.capture(wp as u16);
             } else if a.tab == Tab::Dictation && a.fonts_open {
                 // Escape clears the search first, then leaves the page
@@ -1096,6 +1133,10 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }),
         WM_CHAR => with(|a| {
             a.type_char(wp as u32);
+            None
+        }),
+        WM_TIMER if wp == translate_app::TICK => with(|a| {
+            a.desk_tick();
             None
         }),
         WM_TIMER if wp == 6 => with(|a| {
@@ -1136,6 +1177,7 @@ pub(crate) unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 a.end_edit(edit::KEEP);
                 a.capturing_cancel = false;
                 a.capturing_talk = false;
+                a.capturing_clip = false;
                 sys::capture_talk_key(null_mut());
                 a.query.clear();
                 if a.fonts_open {
@@ -1204,7 +1246,7 @@ impl App {
     /// The box goes with its line: another file has taken the page over.
     pub fn check_edit(&mut self) {
         let Some(of) = edit::file() else { return };
-        if self.words.open && of == sys::words_file() {
+        if (self.words.open && of == sys::words_file()) || (self.tab == Tab::Translate && of == translate_app::marker()) {
             return;
         }
         let there = self.shared.lock().unwrap().job.as_ref().is_some_and(|j| j.path == of && !j.cues.is_empty());
@@ -1215,6 +1257,11 @@ impl App {
 
     fn end_edit(&mut self, what: usize) {
         let Some(f) = edit::take() else { return };
+        if f.of == translate_app::marker() {
+            let text = f.all();
+            f.close();
+            return self.desk_box_done(what, text);
+        }
         let (line, text) = (f.line, f.text());
         if f.of == sys::words_file() {
             f.close();
@@ -1240,3 +1287,5 @@ impl App {
 mod words_app;
 #[path = "font_app.rs"]
 mod font_app;
+#[path = "translate_app.rs"]
+pub mod translate_app;

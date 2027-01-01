@@ -14,6 +14,8 @@ pub const DROP: usize = 1;
 pub const NEXT: usize = 2;
 pub const BACK: usize = 3;
 pub const CLOSE: usize = 4;
+/// Ctrl + Enter in the large box: do it now.
+pub const NOW: usize = 5;
 
 static OLD: AtomicIsize = AtomicIsize::new(0);
 static BRUSH: AtomicIsize = AtomicIsize::new(0);
@@ -60,12 +62,75 @@ impl Field {
         String::from_utf16_lossy(&b[..n]).split(['\r', '\n']).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ").trim().to_string()
     }
 
+    /// Everything in the box, lines kept.
+    pub fn all(&self) -> String {
+        let mut b = vec![0u16; unsafe { GetWindowTextLengthW(self.hwnd) } as usize + 1];
+        let n = unsafe { GetWindowTextW(self.hwnd, b.as_mut_ptr(), b.len() as i32) } as usize;
+        String::from_utf16_lossy(&b[..n]).replace('\r', "")
+    }
+
     pub fn close(self) {
         unsafe {
             DestroyWindow(self.hwnd);
             DeleteObject(self.font);
         }
     }
+}
+
+/// A box of several lines, for text to translate: Enter starts a new line and long lines wrap.
+pub fn open_area(owner: HWND, text: &str, area: [f32; 4], s: f32, rtl: bool) -> Field {
+    unsafe {
+        let mut at = POINT { x: area[0] as i32, y: area[1] as i32 };
+        ClientToScreen(owner, &mut at);
+        let side = if rtl { (WS_EX_RTLREADING | WS_EX_RIGHT, ES_RIGHT) } else { (0, 0) };
+        let style = WS_POPUP | WS_VISIBLE | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | side.1) as u32;
+        let (w, h) = (area[2] as i32, area[3] as i32);
+        let lines = text.replace('\n', "\r\n");
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | side.0, wide("EDIT").as_ptr(), std::ptr::null(), style, at.x, at.y, w, h, owner, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+        let (family, weight) = crate::fonts::for_typing(rtl);
+        let font = CreateFontW(-(14.5 * s) as i32, 0, 0, 0, weight as i32, 0, 0, 0, 1, 0, 0, 5, 0, wide(&family).as_ptr());
+        SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
+        SendMessageW(hwnd, 0x00C5 /* EM_SETLIMITTEXT */, 20_000, 0);
+        SetWindowTextW(hwnd, wide(&lines).as_ptr());
+        OLD.store(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, area_proc as *const () as isize), SeqCst);
+        SetFocus(hwnd);
+        let end = lines.encode_utf16().count();
+        SendMessageW(hwnd, 0x00B1 /* EM_SETSEL */, end, end as isize);
+        SendMessageW(hwnd, 0x00B7 /* EM_SCROLLCARET */, 0, 0);
+        Field { hwnd, line: 0, of: Default::default(), font }
+    }
+}
+
+unsafe extern "system" fn area_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        let ask = |what: usize| {
+            PostMessageW(GetWindow(hwnd, GW_OWNER), DONE, what, hwnd as isize);
+        };
+        let ctrl = || GetKeyState(VK_CONTROL as i32) < 0;
+        match msg {
+            WM_KEYDOWN => match wp as u16 {
+                VK_RETURN if ctrl() => { ask(NOW); return 0 }
+                VK_ESCAPE | VK_TAB => { ask(CLOSE); return 0 }
+                0x41 if ctrl() => { SendMessageW(hwnd, 0x00B1, 0, -1); return 0 }
+                _ => {}
+            },
+            WM_CHAR if matches!(wp, 1 | 9 | 10 | 27) => return 0,
+            // no scroll bar, so the wheel is carried by hand
+            WM_MOUSEWHEEL => {
+                let lines = -((wp >> 16) as u16 as i16 as isize) / 40;
+                SendMessageW(hwnd, 0x00B6 /* EM_LINESCROLL */, 0, lines);
+                return 0;
+            }
+            WM_KILLFOCUS => ask(KEEP),
+            _ => {}
+        }
+        CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(OLD.load(SeqCst)), hwnd, msg, wp, lp)
+    }
+}
+
+/// The open box's text with its lines.
+pub fn full() -> Option<String> {
+    OPEN.with(|o| o.borrow().as_ref().map(Field::all))
 }
 
 /// The owner's answer to WM_CTLCOLOREDIT: cream on the row's own dark.
