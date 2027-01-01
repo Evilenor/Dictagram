@@ -212,6 +212,7 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
     when (tab) {
         1 -> {
             ui.option(page, "keyboard", "Number row", "Digits always above the letters", "numbers", false)
+            ui.option(page, "keyboard", "Signs on the keys", "The small sign a long press types", "keyHints", true)
             ui.option(page, "keyboard", "Arrow keys", "A row under the space bar to move the cursor", "arrows", true)
             ui.pick(page, "keyboard", "Key height", "", "keyHeight", "normal",
                 listOf("small" to "Small", "normal" to "Normal", "tall" to "Tall"))
@@ -221,7 +222,11 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
         2 -> {
             ui.option(page, "text", "Key pop-ups", "The letter shows above your finger", "popups", true)
             ui.option(page, "vibrate", "Vibrate on key press", "", "haptics", true)
+            ui.pick(page, "vibrate", "Vibration", "", "vibration", "phone",
+                listOf("phone" to "As phone", "light" to "Light", "medium" to "Medium", "strong" to "Strong"))
             ui.option(page, "sound", "Key sound", "", "sound", false)
+            ui.pick(page, "sound", "Key sound volume", "", "keyVolume", "medium",
+                listOf("quiet" to "Quiet", "medium" to "Medium", "loud" to "Loud"))
             ui.option(page, "text", "Capital letters by themselves", "At the start of a sentence", "autoCaps", true)
             ui.option(page, "text", "Double space types a period", "", "quickPeriod", true)
             ui.pick(page, "clock", "Long press", "How long to hold a key for its other letters", "longPress", "450",

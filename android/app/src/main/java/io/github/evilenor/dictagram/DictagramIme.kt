@@ -33,7 +33,8 @@ class DictagramIme : InputMethodService() {
         @Volatile var visible = false
         /** settings the keys are built from */
         private val LOOK = setOf("theme", "numbers", "arrows", "popups", "haptics", "sound", "animations",
-            "keyHeight", "longPress", "autoCaps", "boards", "swipe")
+            "keyHeight", "longPress", "autoCaps", "boards", "swipe",
+    "vibration", "keyVolume", "keyHints")
     }
 
     private lateinit var voice: Voice

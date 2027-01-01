@@ -9,7 +9,10 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
 import android.util.SparseArray
 import android.view.HapticFeedbackConstants
@@ -90,6 +93,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private val logo = BitmapFactory.decodeResource(resources, R.drawable.icon)
     private val touches = SparseArray<Touch>()
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    @Suppress("DEPRECATION")
+    private val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
     private val box = RectF()
     private val bubble = RectF()
     /** keys under a finger or still fading, newest last */
@@ -112,6 +117,10 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private var popups = true
     private var haptics = true
     private var sound = false
+    /** how long one key press buzzes; 0 leaves it to the phone */
+    private var buzz = 0L
+    private var loudness = 0.5f
+    private var signs = true
     private var motion = true
     private var autoCaps = true
     private var high = 1f
@@ -174,6 +183,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         swipes = prefs.getBoolean("swipe", true)
         haptics = prefs.getBoolean("haptics", true)
         sound = prefs.getBoolean("sound", false)
+        buzz = when (prefs.getString("vibration", "phone")) { "light" -> 10L; "medium" -> 22L; "strong" -> 40L; else -> 0L }
+        loudness = when (prefs.getString("keyVolume", "medium")) { "quiet" -> 0.2f; "loud" -> 1f; else -> 0.5f }
+        signs = prefs.getBoolean("keyHints", true)
         autoCaps = prefs.getBoolean("autoCaps", true)
         high = when (prefs.getString("keyHeight", "normal")) { "small" -> 0.88f; "tall" -> 1.13f; else -> 1f }
         hold = prefs.getString("longPress", null)?.toLongOrNull() ?: HOLD
@@ -516,7 +528,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 // twelve keys in a row leave less room for each letter; marks above and below need room too
                 var size = (if (arabic) 24f else if (!board.cased) 23f else 26f) - if (box.width() < 29 * dp) 4 else 0
                 if (key.hint == Layouts.MIC_HINT) icons.draw(c, "mic", cx, box.top + 11 * dp, 13 * dp, soft)
-                else if (key.hint.isNotEmpty()) {
+                else if (key.hint.isNotEmpty() && signs) {
                     val hint = if (shifted() && (key.hint.length == 1 || !board.cased)) cell.hintUpper else cell.hint
                     write(c, hint, cx, box.top + 14 * dp, 12f, soft)
                 }
@@ -526,7 +538,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 paint.textSize = size * dp
                 val wide = paint.measureText(text)
                 if (wide > box.width() - 4 * dp) size *= (box.width() - 4 * dp) / wide
-                if (key.hint.isEmpty()) middle(c, text, cx, cy, size, color)
+                if (key.hint.isEmpty() || (!signs && key.hint != Layouts.MIC_HINT)) middle(c, text, cx, cy, size, color)
                 // letters sit low in the key, under the hint
                 else write(c, text, cx, box.bottom - (if (arabic || !board.cased) 12 else 8) * dp, size, color)
             }
@@ -646,13 +658,19 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     }
 
     private fun feedback(key: Key) {
-        if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (haptics) if (buzz == 0L) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) else buzz(buzz)
         if (sound) audio.playSoundEffect(when (key.act) {
             Act.SPACE -> AudioManager.FX_KEYPRESS_SPACEBAR
             Act.DELETE -> AudioManager.FX_KEYPRESS_DELETE
             Act.ENTER -> AudioManager.FX_KEYPRESS_RETURN
             else -> AudioManager.FX_KEYPRESS_STANDARD
-        }, 0.5f)
+        }, loudness)
+    }
+
+    /** A press of the chosen length, for those who find the phone's own too weak or too strong. */
+    private fun buzz(long: Long) {
+        if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(long, VibrationEffect.DEFAULT_AMPLITUDE))
+        else @Suppress("DEPRECATION") vibrator.vibrate(long)
     }
 
     /** A light tick for each step of the cursor or of a word selection. */
