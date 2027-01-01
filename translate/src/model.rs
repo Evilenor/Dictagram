@@ -194,10 +194,10 @@ impl RopeCache {
         let mut sin = vec![0.0f32; ml * half];
         for pos in 0..ml {
             for i in 0..half {
-                let inv_freq = 1.0f32 / (10000.0f32.powf((2 * i) as f32 / (head_dim as f32)));
+                let inv_freq = 1.0f32 / libm::powf(10000.0f32, (2 * i) as f32 / (head_dim as f32));
                 let angle = (pos as f32) * inv_freq;
-                cos[pos * half + i] = angle.cos();
-                sin[pos * half + i] = angle.sin();
+                cos[pos * half + i] = libm::cosf(angle);
+                sin[pos * half + i] = libm::sinf(angle);
             }
         }
         Self { cos, sin, half_dim: half, max_len: ml }
@@ -3226,7 +3226,7 @@ impl BeamDecodeState {
         let mut best_norm = f32::NEG_INFINITY;
         let mut best: &[u32] = &[];
         for b in &self.beams {
-            let lp = ((5.0 + b.toks.len() as f32) / 6.0).powf(self.length_penalty);
+            let lp = libm::powf((5.0 + b.toks.len() as f32) / 6.0, self.length_penalty);
             let ns = b.score / lp.max(1e-6);
             if ns > best_norm {
                 best_norm = ns;
@@ -3240,7 +3240,7 @@ impl BeamDecodeState {
         let mut best_norm = f32::NEG_INFINITY;
         let mut best_toks = Vec::new();
         for b in self.beams {
-            let lp = ((5.0 + b.toks.len() as f32) / 6.0).powf(self.length_penalty);
+            let lp = libm::powf((5.0 + b.toks.len() as f32) / 6.0, self.length_penalty);
             let ns = b.score / lp.max(1e-6);
             if ns > best_norm {
                 best_norm = ns;

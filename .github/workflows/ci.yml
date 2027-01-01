@@ -1,0 +1,106 @@
+name: ci
+
+# Builds and tests every system on every change. Releases are a separate matter: see build.yml.
+on:
+  push:
+    branches: [main, linux, "release/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: rustup update stable --no-self-update; rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Test
+        run: cargo test --release
+
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "$TARGET"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --target "$TARGET" --lib --bin dictagram-cli
+
+      - name: Build the dictation preview
+        run: cargo build --release --target "$TARGET" --features preview --bin dictagram-linux
+
+      - name: Test
+        run: cargo test --release --target "$TARGET" --lib --bin dictagram-cli
+
+      - name: Draw every surface
+        run: |
+          cargo build --release --target "$TARGET" --features render --bin dictagram-render
+          "target/$TARGET/release/dictagram-render" shots
+
+      - name: Pack
+        run: python3 tools/pack_linux.py "target/$TARGET/release" dist
+
+      - name: Install each package, and take it out again
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ./dist/Dictagram-Linux-x86_64.deb
+          dictagram-cli version
+          sudo apt-get remove -y dictagram
+          HOME="$PWD/home" sh dist/Dictagram-Linux-x86_64-Setup.run --autostart
+          home/.local/bin/dictagram-cli version
+          HOME="$PWD/home" sh dist/Dictagram-Linux-x86_64-Setup.run --uninstall
+          test ! -e home/.local/bin/dictagram
+          tar -xzf dist/Dictagram-Linux-x86_64-Portable.tar.gz
+          test -f Dictagram/portable.txt
+          Dictagram/dictagram-cli version
+
+      - name: The same files on Debian, Arch and Fedora
+        run: |
+          for image in debian:stable archlinux:latest fedora:latest; do
+            echo "== $image"
+            docker run --rm -v "$PWD/dist:/dist:ro" "$image" sh -ec '
+              sh /dist/Dictagram-Linux-x86_64-Setup.run
+              "$HOME/.local/bin/dictagram-cli" version
+              sh /dist/Dictagram-Linux-x86_64-Setup.run --uninstall
+              cd /tmp
+              tar -xzf /dist/Dictagram-Linux-x86_64-Portable.tar.gz
+              Dictagram/dictagram-cli version
+              if command -v apt-get >/dev/null; then
+                apt-get update -qq
+                apt-get install -y /dist/Dictagram-Linux-x86_64.deb >/dev/null
+                dictagram-cli version
+              fi
+            '
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-screenshots
+          path: shots
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Dictagram-Linux-x86_64
+          path: dist

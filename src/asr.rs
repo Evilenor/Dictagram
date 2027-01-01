@@ -1040,8 +1040,20 @@ fn run_on(c: char) -> bool {
     matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
+/// Where the last word of `text` starts, by the same ICU dictionaries, built into the program.
+#[cfg(target_os = "linux")]
+fn last_word(text: &str) -> Option<usize> {
+    crate::platform::last_word(text)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn last_word(_: &str) -> Option<usize> {
+    None
+}
+
 /// Where the last word of `text` starts, by the dictionaries of Windows' own ICU, loaded
 /// only when such a word is deleted. None: this Windows has no ICU.
+#[cfg(windows)]
 fn last_word(text: &str) -> Option<usize> {
     use std::ffi::{CStr, c_void};
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};

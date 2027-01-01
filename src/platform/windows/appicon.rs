@@ -1,33 +1,25 @@
 //! The icon an installed program carries, read from the program itself.
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::rc::Rc;
 
 use tiny_skia::Pixmap;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW};
 
-use crate::sys::wide;
-
-thread_local!(static SEEN: RefCell<HashMap<(String, u32), Option<Rc<Pixmap>>>> = RefCell::default());
+use super::wide;
 
 /// The agent's icon at `side` pixels, from what is installed on this PC: the program's own, its
-/// Store package's or its editor extension's.
-pub fn of(id: &str, side: u32) -> Option<Rc<Pixmap>> {
-    SEEN.with_borrow_mut(|seen| {
-        let found = seen.entry((id.to_string(), side));
-        found.or_insert_with(|| program(id).and_then(|p| read(&p, side)).or_else(|| picture(&art(id)?, side)).map(Rc::new)).clone()
-    })
+/// Store package's or its editor extension's. The flag says it is a plain picture, not an icon.
+pub fn of(id: &str, side: u32) -> Option<(Pixmap, bool)> {
+    program(id).and_then(|p| read(&p, side)).map(|icon| (icon, false)).or_else(|| picture(&art(id)?, side).map(|art| (art, true)))
 }
 
 /// A picture of the agent, for the ones whose program carries none.
 fn art(id: &str) -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
     let packaged = |start: &str, file: &str| store(start).map(|d| d.join(file)).filter(|p| p.is_file());
-    let extended = |start: &str| declared(&dictagram::agents::extension(&home, start)?);
+    let extended = |start: &str| declared(&crate::agents::extension(&home, start)?);
     match id {
         "codex" => packaged("OpenAI.Codex_", "assets/icon.png").or_else(|| extended("openai.chatgpt-")),
         "hermes" => packaged("NousResearch.HermesBundled_", "assets/Square44x44Logo.scale-200.png"),
@@ -42,7 +34,7 @@ fn art(id: &str) -> Option<PathBuf> {
 /// The icon an extension says is its own.
 fn declared(dir: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
-    let root = dictagram::json::parse(text.trim_start_matches('\u{feff}')).ok()?;
+    let root = crate::json::parse(text.trim_start_matches('\u{feff}')).ok()?;
     let file = dir.join(root.get("icon")?.text()?);
     file.is_file().then_some(file)
 }
@@ -64,25 +56,7 @@ fn picture(path: &Path, side: u32) -> Option<Pixmap> {
     while art.width() >= side * 2 && art.height() >= side * 2 {
         art = scaled(&art, art.width() / 2, art.height() / 2)?;
     }
-    let art = scaled(&art, side, side)?;
-    // black line art would vanish on the dark page: it gets a light tile of its own
-    let (mut light, mut solid) = (0u64, 0u64);
-    for p in art.pixels().iter().filter(|p| p.alpha() > 128) {
-        let c = p.demultiply();
-        light += (c.red() as u64 + c.green() as u64 + c.blue() as u64) / 3;
-        solid += 1;
-    }
-    if solid == 0 || solid * 10 >= (side * side) as u64 * 7 || light / solid > 70 {
-        return Some(art);
-    }
-    let mut tile = Pixmap::new(side, side)?;
-    let s = side as f32;
-    crate::canvas::fill(&mut tile, [0.0, 0.0, s, s], s * 0.24, [236, 237, 242, 255]);
-    let inner = (s * 0.72) as u32;
-    let small = scaled(&art, inner, inner)?;
-    let at = ((side - inner) / 2) as i32;
-    tile.draw_pixmap(at, at, small.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
-    Some(tile)
+    scaled(&art, side, side)
 }
 
 fn program(id: &str) -> Option<PathBuf> {

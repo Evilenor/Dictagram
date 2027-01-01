@@ -66,7 +66,18 @@ pub(crate) fn width(text: &str) -> usize {
         .sum()
 }
 
+#[cfg(target_os = "linux")]
+fn boundaries(text: &str) -> Option<Vec<usize>> {
+    Some(crate::platform::word_ends(text))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn boundaries(_: &str) -> Option<Vec<usize>> {
+    None
+}
+
 /// Where words end, from the dictionaries Windows ships (ICU). Byte offsets, without the 0.
+#[cfg(windows)]
 fn boundaries(text: &str) -> Option<Vec<usize>> {
     use std::ffi::c_void;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};

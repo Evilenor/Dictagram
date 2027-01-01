@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::json::{self, Node, quote};
+use crate::platform;
 
 /// The name our server and skill go by.
 pub const NAME: &str = "dictagram";
@@ -44,20 +45,19 @@ pub struct Roots {
 
 impl Roots {
     pub fn here() -> Roots {
-        let dir = |key: &str| PathBuf::from(std::env::var_os(key).unwrap_or_else(|| ".".into()));
         Roots {
-            home: dir("USERPROFILE"),
-            roaming: dir("APPDATA"),
-            local: dir("LOCALAPPDATA"),
+            home: platform::home(),
+            roaming: platform::programs_config_home(),
+            local: platform::local_home(),
             hermes: std::env::var_os("HERMES_HOME").map(PathBuf::from),
-            files: dir("ProgramFiles"),
+            files: std::env::var_os("ProgramFiles").unwrap_or_else(|| ".".into()).into(),
             path: std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default(),
         }
     }
 
     fn command(&self, name: &str) -> bool {
         // the editor's stand-in for Copilot is not Copilot CLI being installed
-        self.path.iter().filter(|d| !d.to_string_lossy().contains("copilot-shim")).any(|d| ["exe", "cmd", "bat", "ps1"].iter().any(|x| d.join(format!("{name}.{x}")).is_file()))
+        self.path.iter().filter(|d| !d.to_string_lossy().contains("copilot-shim")).any(|d| platform::command_in(d, name))
     }
 }
 
@@ -124,7 +124,7 @@ fn spot(id: &str, r: &Roots) -> Option<Spot> {
             // the Store build keeps its own copy of AppData, which wins when it is there
             let packaged = local("Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/claude_desktop_config.json");
             let config = if packaged.is_file() { packaged } else { roaming("Claude/claude_desktop_config.json") };
-            spot(r.local.join("AnthropicClaude/claude.exe").is_file() || local("Packages/Claude_pzs8sxrjxfjjc").is_dir(), config, json("mcpServers", Shape::Plain), None)
+            spot(r.local.join("AnthropicClaude/claude.exe").is_file() || local("Packages/Claude_pzs8sxrjxfjjc").is_dir() || r.command("claude-desktop"), config, json("mcpServers", Shape::Plain), None)
         }
         "claude-code" => spot(r.command("claude") || home(".local/bin/claude.exe").is_file() || has("anthropic.claude-code-"), home(".claude.json"), json("mcpServers", Shape::Stdio), Some(home(".claude/skills"))),
         "codex" => spot(r.command("codex") || local("Packages/OpenAI.Codex_2p2nqsd0c76g0").is_dir() || has("openai.chatgpt-"), home(".codex/config.toml"), Store::Toml(true), Some(home(".codex/skills"))),
@@ -147,7 +147,7 @@ fn spot(id: &str, r: &Roots) -> Option<Spot> {
             spot(r.command("hermes") || local("Packages/NousResearch.HermesBundled_e60prshbsznhj").is_dir(), dir.join("config.yaml"), Store::Yaml, Some(dir.join("skills")))
         }
         "grok" => spot(r.command("grok") || home(".grok/bin/grok.exe").is_file(), home(".grok/config.toml"), Store::Toml(false), Some(home(".grok/skills"))),
-        "zed" => spot(r.command("zed") || app("Zed/Zed.exe"), roaming("Zed/settings.json"), json("context_servers", Shape::Plain), Some(home(".agents/skills"))),
+        "zed" => spot(r.command("zed") || app("Zed/Zed.exe"), roaming(if cfg!(windows) { "Zed/settings.json" } else { "zed/settings.json" }), json("context_servers", Shape::Plain), Some(home(".agents/skills"))),
         "cline" => {
             let code = roaming("Code/User/globalStorage/saoudrizwan.claude-dev");
             let config = if code.is_dir() { code.join("settings").join("cline_mcp_settings.json") } else { home(".cline/data/settings/cline_mcp_settings.json") };
@@ -476,7 +476,7 @@ pub fn refresh_skills(r: &Roots) {
 
 /// A portable copy keeps its skill file beside itself, with the way to it as it is today.
 pub fn skill_beside(home: &Path) {
-    let text = SKILL.replace("{CLI}", &home.join("dictagram-cli.exe").to_string_lossy());
+    let text = SKILL.replace("{CLI}", &home.join(format!("dictagram-cli{}", std::env::consts::EXE_SUFFIX)).to_string_lossy());
     let file = home.join("SKILL.md");
     if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
         let _ = std::fs::write(file, text);
@@ -491,6 +491,10 @@ pub fn manual(cli: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn program(name: &str) -> String {
+        format!("{name}{}", if cfg!(windows) { ".cmd" } else { "" })
+    }
 
     fn sandbox(tag: &str) -> Roots {
         let top = std::env::temp_dir().join(format!("dictagram-agents-{tag}-{}", std::process::id()));
@@ -538,7 +542,7 @@ mod tests {
         // each program on the PATH, and the Claude app's package
         let bin = r.local.join("bin");
         for name in ["claude", "codex", "cursor", "code", "gemini", "antigravity", "windsurf", "opencode", "hermes", "grok", "zed", "cline", "kilo", "qwen", "copilot", "lms", "crush"] {
-            write(bin.join(format!("{name}.cmd")), "");
+            write(bin.join(program(name)), "");
         }
         r.path = vec![bin];
         std::fs::create_dir_all(r.local.join("Packages/Claude_pzs8sxrjxfjjc")).unwrap();
@@ -571,8 +575,8 @@ mod tests {
     fn a_shared_skill_stays_while_one_of_them_is_connected() {
         let mut r = sandbox("shared");
         r.path = vec![r.local.join("bin")];
-        write(r.local.join("bin").join("code.cmd"), "");
-        write(r.local.join("bin").join("copilot.cmd"), "");
+        write(r.local.join("bin").join(program("code")), "");
+        write(r.local.join("bin").join(program("copilot")), "");
         let cli = PathBuf::from("C:\\d\\dictagram-cli.exe");
         std::fs::create_dir_all(r.roaming.join("Code").join("User")).unwrap();
         write(r.home.join(".copilot").join("config.json"), "{}");
@@ -591,7 +595,7 @@ mod tests {
         let mut r = sandbox("broken");
         // the program is here, so the refusal below is about its file
         r.path = vec![r.local.join("bin")];
-        write(r.local.join("bin").join("cursor.cmd"), "");
+        write(r.local.join("bin").join(program("cursor")), "");
         std::fs::create_dir_all(r.home.join(".cursor")).unwrap();
         write(r.home.join(".cursor").join("mcp.json"), "{ \"mcpServers\": { ");
         assert!(connect("cursor", &r, Path::new("d.exe")).is_err());

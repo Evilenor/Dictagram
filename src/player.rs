@@ -1,7 +1,6 @@
 //! Plays one kept recording with pause and seek, and knows which History card is open.
 use std::sync::Mutex;
 use std::time::Instant;
-use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 struct Track { key: String, head: Vec<u8>, data: Vec<u8>, rate: f32, block: usize, at: f32, since: Option<Instant>, sound: Vec<u8> }
 static TRACK: Mutex<Option<Track>> = Mutex::new(None);
@@ -14,7 +13,7 @@ impl Track {
     fn halt(&mut self) {
         self.at = self.now();
         self.since = None;
-        unsafe { PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0) };
+        dictagram::platform::stop_sound();
     }
     fn start(&mut self) {
         self.halt();
@@ -29,7 +28,7 @@ impl Track {
         self.sound = wav;
         self.since = Some(Instant::now());
         #[cfg(not(feature = "uitest"))]
-        unsafe { PlaySoundW(self.sound.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+        dictagram::platform::play_wave(&self.sound);
     }
 }
 
@@ -46,7 +45,7 @@ fn load(key: &str, path: &std::path::Path) -> Option<Track> {
 /// Makes `key` the loaded recording, then lets `act` work on it.
 fn with(key: &str, path: &std::path::Path, act: impl FnOnce(&mut Track)) {
     #[cfg(feature = "uitest")]
-    crate::sys::play(path);
+    crate::config::note("played.txt", &format!("{}\n", path.display()));
     let mut slot = TRACK.lock().unwrap();
     if slot.as_ref().is_none_or(|t| t.key != key) {
         if let Some(old) = slot.as_mut() { old.halt(); }

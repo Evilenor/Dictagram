@@ -26,13 +26,13 @@ pub struct Fbank {
 }
 
 fn mel_scale(f: f64) -> f64 {
-    1127.0 * (1.0 + f / 700.0).ln()
+    1127.0 * libm::log(1.0 + f / 700.0)
 }
 
 impl Fbank {
     pub fn new() -> Fbank {
         let window = (0..LEN)
-            .map(|i| (0.5 - 0.5 * (2.0 * core::f64::consts::PI * i as f64 / (LEN - 1) as f64).cos()).powf(0.85) as f32)
+            .map(|i| libm::pow(0.5 - 0.5 * libm::cos(2.0 * core::f64::consts::PI * i as f64 / (LEN - 1) as f64), 0.85) as f32)
             .collect();
         let (lo, hi) = (mel_scale(20.0), mel_scale(8000.0 - 400.0));
         let delta = (hi - lo) / (BINS + 1) as f64;
@@ -56,7 +56,7 @@ impl Fbank {
         let tw = (0..FFT / 2)
             .map(|k| {
                 let a = -2.0 * core::f64::consts::PI * k as f64 / FFT as f64;
-                (a.cos() as f32, a.sin() as f32)
+                (libm::cos(a) as f32, libm::sin(a) as f32)
             })
             .collect();
         Fbank { window, mel, tw }
@@ -126,7 +126,7 @@ impl Fbank {
         pow[q] = re[q] * re[q] + im[q] * im[q];
         for (o, m) in out.iter_mut().zip(&self.mel) {
             let e: f32 = m.w.iter().zip(&pow[m.first..]).map(|(a, b)| a * b).sum();
-            *o = e.max(f32::EPSILON).ln();
+            *o = libm::logf(e.max(f32::EPSILON));
         }
     }
 

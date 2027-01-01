@@ -1,10 +1,11 @@
 pub mod agents;
 pub mod asr;
 pub mod draft;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod download;
 pub mod json;
 pub mod lexicon;
+pub mod platform;
 pub mod subs;
 pub mod translate;
 mod translate_packs;
@@ -27,7 +28,7 @@ pub fn portable() -> Option<&'static Path> {
 pub fn data_dir() -> PathBuf {
     match portable() {
         Some(home) => home.join("data"),
-        None => PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Dictagram"),
+        None => platform::settings_home().join("Dictagram"),
     }
 }
 
@@ -54,7 +55,8 @@ fn folder_read(written: &str, home: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// DICTAGRAM_MODELS, else the folder chosen in Settings. Else a portable copy uses its own
-/// models/, and an installed one models/ next to the program or %LOCALAPPDATA%\Dictagram\models.
+/// models/, and an installed one models/ next to the program, else Dictagram/models in
+/// %LOCALAPPDATA% (Linux: ~/.local/share).
 pub fn models_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("DICTAGRAM_MODELS") {
         return d.into();
@@ -70,7 +72,7 @@ pub fn models_dir() -> PathBuf {
     if let Some(d) = beside.filter(|d| d.is_dir()) {
         return d;
     }
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())).join("Dictagram").join("models")
+    platform::local_home().join("Dictagram").join("models")
 }
 
 /// Transcribes an audio file: cut at its pauses, each stretch gets its own language and the
@@ -178,14 +180,19 @@ mod moving {
 
     #[test]
     fn a_folder_inside_a_portable_copy_moves_with_it() {
-        let (old, new) = (Path::new("E:\\usb\\Dictagram"), Path::new("F:\\Dictagram"));
+        let [old, new, models] = if cfg!(windows) {
+            ["E:\\usb\\Dictagram", "F:\\Dictagram", "D:\\models"]
+        } else {
+            ["/media/one/Dictagram", "/media/two/Dictagram", "/srv/models"]
+        }
+        .map(Path::new);
         let written = folder_written(&old.join("speech"), Some(old));
         assert_eq!(written, "speech");
         assert_eq!(folder_read(&written, Some(new)).unwrap(), new.join("speech"));
         // chosen outside the copy, or in an installed one: the whole way is kept
-        let outside = folder_written(Path::new("D:\\models"), Some(old));
-        assert_eq!(folder_read(&outside, Some(new)).unwrap(), Path::new("D:\\models"));
-        assert_eq!(folder_written(&old.join("speech"), None), "E:\\usb\\Dictagram\\speech");
+        let outside = folder_written(models, Some(old));
+        assert_eq!(folder_read(&outside, Some(new)).unwrap(), models);
+        assert_eq!(folder_written(&old.join("speech"), None), old.join("speech").display().to_string());
         assert_eq!(folder_read("  ", Some(new)), None);
     }
 }

@@ -130,7 +130,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 Ok(r) => r,
                 Err(RecvTimeoutError::Timeout) => {
                     if engine.take().is_some() {
-                    crate::sys::trim_memory(); // give the model memory back
+                    dictagram::platform::trim_memory(); // give the model memory back
                 }
                     continue;
                 }
@@ -173,7 +173,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 // subtitles and text are translated as they are; there is nothing to listen to
                 if tr::TEXTS.contains(&kind.as_str()) {
                     let t = r.translate.as_ref().ok_or("Choose a language under Translate to, then press Redo")?;
-                    let _awake = crate::sys::Awake::default();
+                    let _awake = dictagram::platform::Awake::default();
                     let name = language_name(tr::known(&t.to).unwrap_or("en")).to_string();
                     set(&|j| j.translating = name.clone());
                     let mut translator = tr::Engine::new(tr::dir());
@@ -185,14 +185,14 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 }
                 if engine.is_none() {
                     let mut new = Engine::open(models_dir())?;
-                    new.prefer(&crate::sys::keyboard_languages());
+                    new.prefer(&dictagram::platform::keyboard_languages());
                     engine = Some(new);
                 }
                 let e = engine.as_mut().ok_or("engine")?;
-                (e.mixed, e.only) = (r.mixed, if r.only.is_empty() { crate::sys::languages() } else { r.only.clone() });
-                let _awake = crate::sys::Awake::default();
-                (e.phrases, e.rules) = crate::sys::phrases();
-                e.set_paragraphs(crate::sys::Config::load().paragraphs);
+                (e.mixed, e.only) = (r.mixed, if r.only.is_empty() { crate::config::languages() } else { r.only.clone() });
+                let _awake = dictagram::platform::Awake::default();
+                (e.phrases, e.rules) = crate::config::phrases();
+                e.set_paragraphs(crate::config::Config::load().paragraphs);
                 let (lang, words) = transcribe_file(e, &r.path, r.forced.as_deref(), &mut |p, words| {
                     let text = join(words);
                     if DICTATING.load(SeqCst) {
@@ -292,7 +292,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, notify: impl Fn() + Send + 'static) -> 
                 Err(_) if STOP.load(SeqCst) => set(&|j| j.state = JobState::Stopped),
                 Err(e) => {
                     #[cfg(feature = "uitest")]
-                    crate::sys::note("errors.txt", &format!("{e}\n"));
+                    crate::config::note("errors.txt", &format!("{e}\n"));
                     set(&|j| (j.state, j.error) = (JobState::Failed, e.clone()))
                 }
             }
@@ -317,7 +317,7 @@ pub fn selftest(audio: PathBuf, report: PathBuf) {
             if matches!(get(), Some((JobState::Done | JobState::Failed | JobState::Stopped, ..))) { break; }
         }
     };
-    let mb = || crate::sys::private_mb();
+    let mb = || dictagram::platform::private_mb();
     let before = mb();
     DICTATING.store(true, SeqCst);
     send();

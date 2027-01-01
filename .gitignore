@@ -30,3 +30,5 @@
 
 # private bug notes (never pushed)
 /docs/bugs/
+
+__pycache__/

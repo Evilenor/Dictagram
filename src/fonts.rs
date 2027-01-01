@@ -15,12 +15,16 @@ use cosmic_text::skrifa::{FontRef, MetadataProvider, Tag};
 use cosmic_text::{Attrs, Buffer, Color, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Stretch, Style, SwashCache, Weight};
 use tiny_skia::Pixmap;
 use unicode_script::Script;
-use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
-use windows_sys::Win32::Graphics::Gdi::{AddFontMemResourceEx, RemoveFontMemResourceEx};
 
 const ROBOTO: &[u8] = include_bytes!("../assets/telegram/Roboto-Regular.ttf");
 const ROBOTO_MEDIUM: &[u8] = include_bytes!("../assets/telegram/rmedium.ttf");
 const VAZIRMATN: &[u8] = include_bytes!("../assets/fonts/Vazirmatn.ttf");
+/// The app's symbols under Windows' codes, for systems without that font (tools/icons.py).
+const ICON_FONT: &[u8] = include_bytes!("../assets/fonts/Icons.ttf");
+pub const ICONS: &str = "Dictagram Icons";
+/// The arrows and key marks written inside text, for the same systems (tools/icons.py).
+const MARK_FONT: &[u8] = include_bytes!("../assets/fonts/Marks.ttf");
+const MARKS: &str = "Dictagram Marks";
 pub const BUILT_IN: &str = "Roboto";
 pub const ARABIC: &str = "Vazirmatn";
 const MAX_BYTES: u64 = 64 << 20;
@@ -49,29 +53,28 @@ impl Fallback for Carried {
     }
 }
 
-/// Windows' own language tag; it decides which Han shapes are shown.
-fn locale() -> String {
-    let mut buf = [0u16; 85];
-    let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
-    if n > 1 { String::from_utf16_lossy(&buf[..n as usize - 1]) } else { "en-US".into() }
-}
-
 fn family_of(f: &FaceInfo) -> &str {
     f.families.first().map_or("", |n| n.0.as_str())
 }
 
 /// Every installed font, with the two carried ones in place of any installed copy of them.
 pub fn system() -> FontSystem {
+    // where Windows' fonts are, they write the marks too
+    with_marks(dictagram::platform::icon_family().is_none())
+}
+
+/// `marks`: whether the carried marks come before the system's substitutes.
+fn with_marks(marks: bool) -> FontSystem {
     let mut db = Database::new();
     db.load_system_fonts();
     let theirs: Vec<ID> = db.faces().filter(|f| [BUILT_IN, ARABIC].contains(&family_of(f))).map(|f| f.id).collect();
     theirs.into_iter().for_each(|id| db.remove_face(id));
-    for data in [ROBOTO, ROBOTO_MEDIUM, VAZIRMATN] {
+    for data in [ROBOTO, ROBOTO_MEDIUM, VAZIRMATN, ICON_FONT, MARK_FONT] {
         db.load_font_source(Source::Binary(Arc::new(data)));
     }
     let windows = PlatformFallback;
-    let common = std::iter::once(ARABIC).chain(windows.common_fallback().iter().copied()).collect();
-    FontSystem::new_with_locale_and_db_and_fallback(locale(), db, Carried { windows, common })
+    let common = std::iter::once(ARABIC).chain(marks.then_some(MARKS)).chain(windows.common_fallback().iter().copied()).collect();
+    FontSystem::new_with_locale_and_db_and_fallback(dictagram::platform::locale(), db, Carried { windows, common })
 }
 
 /// How a family is asked for: by a weight it really has, or the library takes another font.
@@ -144,7 +147,8 @@ fn sample(data: &[u8], index: u32) -> String {
 }
 
 fn plain(folder: &str) -> bool {
-    !folder.starts_with('.') && Path::new(folder).file_name().is_some_and(|n| n == folder)
+    // a backslash too, on every system: no folder made here has one (see `folder_for`)
+    !folder.starts_with('.') && !folder.contains('\\') && Path::new(folder).file_name().is_some_and(|n| n == folder)
 }
 
 pub fn root() -> PathBuf {
@@ -340,11 +344,11 @@ pub fn load(root: &Path, db: &mut Database, folder: &str) -> Option<Face> {
             }
         }
         if used {
-            lent.extend(lend(&data));
+            lent.extend(dictagram::platform::lend_font(&data));
         }
     }
     let Some([(main, normal), (_, bold)]) = choose(db, &ids) else {
-        lent.into_iter().for_each(give_back);
+        lent.into_iter().for_each(dictagram::platform::return_font);
         return None;
     };
     let hidden: Vec<FaceInfo> = db.faces().filter(|f| family_of(f) == family && !matches!(f.source, Source::Binary(_))).cloned().collect();
@@ -355,7 +359,7 @@ pub fn load(root: &Path, db: &mut Database, folder: &str) -> Option<Face> {
 pub fn unload(db: &mut Database, face: Face) {
     face.ids.into_iter().for_each(|id| db.remove_face(id));
     face.hidden.into_iter().for_each(|f| _ = db.push_face_info(f));
-    face.lent.into_iter().for_each(give_back);
+    face.lent.into_iter().for_each(dictagram::platform::return_font);
 }
 
 impl Face {
@@ -363,16 +367,6 @@ impl Face {
     pub fn writes(&self, db: &Database, text: &str) -> bool {
         db.with_face_data(self.main, |data, index| has_all(data, index, text)) == Some(true)
     }
-}
-
-fn lend(data: &[u8]) -> Option<usize> {
-    let count = 0u32;
-    let handle = unsafe { AddFontMemResourceEx(data.as_ptr().cast(), data.len() as u32, std::ptr::null(), &count) };
-    (!handle.is_null()).then_some(handle as usize)
-}
-
-fn give_back(handle: usize) {
-    unsafe { RemoveFontMemResourceEx(handle as _) };
 }
 
 /// Family and weight of the font in use, for Windows' edit boxes.
@@ -388,7 +382,7 @@ pub fn for_typing(rtl: bool) -> (String, u16) {
         return own;
     }
     static LENT: std::sync::Once = std::sync::Once::new();
-    LENT.call_once(|| _ = lend(VAZIRMATN));
+    LENT.call_once(|| _ = dictagram::platform::lend_font(VAZIRMATN));
     (if rtl { ARABIC } else { "Segoe UI" }.into(), 400)
 }
 
@@ -405,6 +399,9 @@ pub struct Catalog {
     db: Database,
 }
 
+/// Linux's symbol fonts: they map letters to pictures and do not say that they are symbols.
+const PICTURES: [&str; 3] = ["D050000L", "OpenSymbol", "Standard Symbols PS"];
+
 /// Reads what is installed now, so a font added while the app runs is there too.
 pub fn catalog() -> Catalog {
     let mut db = Database::new();
@@ -418,7 +415,7 @@ pub fn catalog() -> Catalog {
     }
     let fonts = families.into_values().filter_map(|(name, ids)| {
         let [(main, look), (heavy, _)] = choose(&db, &ids)?;
-        if db.with_face_data(main, readable) != Some(true) {
+        if db.with_face_data(main, readable) != Some(true) || PICTURES.contains(&name.as_str()) {
             return None;
         }
         let sample = db.with_face_data(main, sample)?;
@@ -500,7 +497,7 @@ pub struct Previews {
 
 impl Previews {
     pub fn new(catalog: &Arc<Catalog>) -> Previews {
-        let system = FontSystem::new_with_locale_and_db(locale(), catalog.db.clone());
+        let system = FontSystem::new_with_locale_and_db(dictagram::platform::locale(), catalog.db.clone());
         Previews { system, cache: SwashCache::new(), drawn: HashMap::new(), of: Arc::as_ptr(catalog) as usize }
     }
 
@@ -560,10 +557,12 @@ impl Previews {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     fn windows(name: &str) -> PathBuf {
         PathBuf::from(std::env::var_os("SYSTEMROOT").unwrap()).join("Fonts").join(name)
     }
 
+    #[cfg(windows)]
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("dictagram-fonts-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -593,6 +592,16 @@ mod tests {
     }
 
     #[test]
+    fn carried_marks_are_written_inside_plain_and_bold_text() {
+        let mut system = with_marks(true);
+        for weight in [Weight::NORMAL, Weight::MEDIUM, Weight::BOLD] {
+            let ui = Attrs::new().family(Family::Name(BUILT_IN)).weight(weight);
+            assert_eq!(drawn_by(&mut system, ui, "←→↵⌫"), [MARKS], "{weight:?}");
+        }
+    }
+
+    #[cfg(windows)] // uses Windows' own font files
+    #[test]
     fn a_font_with_one_weight_is_still_used_for_bold() {
         let root = scratch("one");
         let folder = add_files(&root, &[windows("impact.ttf")]).unwrap();
@@ -610,6 +619,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_second_weight_joins_the_first() {
         let root = scratch("two");
@@ -625,6 +635,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn what_cannot_be_read_is_refused_and_leaves_nothing() {
         let root = scratch("bad");
@@ -650,7 +661,43 @@ mod tests {
     fn the_list_offers_text_fonts_only() {
         let c = catalog();
         let names: Vec<&str> = c.fonts.iter().map(|f| f.name.as_str()).collect();
-        assert!(names.contains(&"Arial") && names.contains(&"Segoe UI"), "{names:?}");
-        assert!(!names.iter().any(|n| ["Wingdings", "Webdings", "Marlett", "Segoe MDL2 Assets", "Segoe Fluent Icons"].contains(n)), "{names:?}");
+        assert!(!cfg!(windows) || names.contains(&"Arial") && names.contains(&"Segoe UI"), "{names:?}");
+        let pictures = ["Wingdings", "Webdings", "Marlett", "Segoe MDL2 Assets", "Segoe Fluent Icons"];
+        assert!(!names.iter().any(|n| pictures.contains(n) || PICTURES.contains(n)), "{names:?}");
     }
 }
+
+#[cfg(test)]
+mod symbols {
+    use super::{Database, FontRef, ICON_FONT, ICONS, MetadataProvider};
+
+    /// The font database drops a font it cannot name, without a word: the symbols would be blank.
+    #[test]
+    fn the_carried_icon_font_is_found_by_its_family() {
+        let mut db = Database::new();
+        db.load_font_data(ICON_FONT.to_vec());
+        assert!(db.faces().any(|f| f.families.iter().any(|(name, _)| name == ICONS)));
+    }
+
+    /// A symbol added on Windows must be in the other systems' icon font too.
+    #[test]
+    fn every_symbol_the_app_draws_is_carried() {
+        let carried = FontRef::new(ICON_FONT).unwrap();
+        let carried = carried.charmap();
+        // a test program copied to another computer has no sources to read
+        let Ok(sources) = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")) else { return };
+        let mut missing = Vec::new();
+        for file in sources.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")) {
+            for written in std::fs::read_to_string(&file).unwrap().split("\\u{").skip(1) {
+                let code = written.split('}').next().and_then(|hex| u32::from_str_radix(hex, 16).ok());
+                if let Some(code) = code.filter(|c| (0xE000..=0xF8FF).contains(c))
+                    && carried.map(code).is_none()
+                {
+                    missing.push(format!("{code:04X}"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "add these to tools/icons.py and run it: {missing:?}");
+    }
+}
+

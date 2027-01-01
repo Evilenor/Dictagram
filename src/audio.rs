@@ -1,19 +1,19 @@
-//! Microphone, 16 kHz mono, through the Windows wave API (Windows resamples for us).
-use std::ptr::null_mut;
+//! Microphone, 16 kHz mono. The platform records (`platform::Capture`); what is heard is treated
+//! the same on every system.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Media::Audio::*;
+use dictagram::platform::Capture;
 
 use crate::worker::Cmd;
 
 /// Loudness of the last 50 ms, 0..1, as f32 bits: drives the wave around the send button.
 pub static LEVEL: AtomicU32 = AtomicU32::new(0);
 
-const BUFFERS: usize = 8;
+#[cfg(feature = "uitest")]
 const SAMPLES: usize = 800;
 
 pub struct Mic {
@@ -22,7 +22,7 @@ pub struct Mic {
     thread: Option<JoinHandle<()>>,
     started: Instant,
     health: Arc<Health>,
-    _awake: crate::sys::Awake,
+    _awake: dictagram::platform::Awake,
 }
 
 #[derive(Default)]
@@ -58,34 +58,45 @@ impl Drop for Mic {
                 let _ = t.join();
             } else {
                 self.paused.store(true, Ordering::SeqCst); // what it still holds is not sent later
-                crate::sys::trouble("the microphone did not close within 1.5 seconds");
+                crate::config::trouble("the microphone did not close within 1.5 seconds");
             }
         }
         LEVEL.store(0, Ordering::Relaxed);
     }
 }
 
-/// The microphones Windows knows, by name.
+/// One piece of the recording, on every system: notes that the microphone is alive, moves the
+/// wave, and hands the sound to the recognizer unless paused.
+fn hear(samples: &[i16], paused: bool, started: Instant, health: &Health, tx: &Sender<Cmd>) {
+    if !samples.is_empty() {
+        health.heard_at.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        if samples.iter().any(|&s| s != 0) {
+            health.sound.store(true, Ordering::Relaxed);
+        }
+    }
+    if !samples.is_empty() && !paused {
+        let chunk: Vec<f32> = samples.iter().map(|&s| s as f32 / 32768.0).collect();
+        let rms = (chunk.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt();
+        LEVEL.store((rms * 8.0).min(1.0).to_bits(), Ordering::Relaxed);
+        let _ = tx.send(Cmd::Audio(chunk));
+    } else {
+        LEVEL.store(0, Ordering::Relaxed);
+    }
+}
+
+/// The microphones the system knows, by name.
 pub fn devices() -> Vec<String> {
-    (0..unsafe { waveInGetNumDevs() }).filter_map(name_of).collect()
+    Capture::devices()
 }
 
-fn name_of(id: u32) -> Option<String> {
-    let mut caps: WAVEINCAPSW = unsafe { std::mem::zeroed() };
-    let ok = unsafe { waveInGetDevCapsW(id as usize, &mut caps, size_of::<WAVEINCAPSW>() as u32) } == 0;
-    let name = unsafe { std::ptr::addr_of!(caps.szPname).read_unaligned() };
-    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-    ok.then(|| String::from_utf16_lossy(&name[..len]))
-}
-
-/// `name`: the chosen microphone; empty, or gone, takes the Windows default.
+/// `name`: the chosen microphone; empty, or gone, takes the system's default.
 pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
     #[cfg(feature = "uitest")]
     if true {
         let _ = name;
         return Ok(from_file(tx));
     }
-    let device = (0..unsafe { waveInGetNumDevs() }).find(|&i| !name.is_empty() && name_of(i).as_deref() == Some(name)).unwrap_or(WAVE_MAPPER);
+    let name = name.to_string();
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
     let (stopping, pausing) = (stop.clone(), paused.clone());
@@ -93,81 +104,34 @@ pub fn start(tx: Sender<Cmd>, name: &str) -> Result<Mic, String> {
     let started = Instant::now();
     let health = Arc::new(Health::default());
     let report = health.clone();
-    let thread = std::thread::spawn(move || unsafe {
-        let format = WAVEFORMATEX { wFormatTag: 1, nChannels: 1, nSamplesPerSec: 16_000, nAvgBytesPerSec: 32_000, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
-        let mut wave: HWAVEIN = null_mut();
-        let code = waveInOpen(&mut wave, device, &format, 0, 0, CALLBACK_NULL);
-        if code != 0 {
-            let _ = ready_tx.send(Err(format!("Microphone is not available (error {code})")));
-            return;
-        }
-        let size = size_of::<WAVEHDR>() as u32;
-        let mut data = vec![[0i16; SAMPLES]; BUFFERS];
-        let mut headers: Vec<WAVEHDR> = (0..BUFFERS).map(|_| std::mem::zeroed()).collect();
-        for (h, d) in headers.iter_mut().zip(data.iter_mut()) {
-            h.lpData = d.as_mut_ptr().cast();
-            h.dwBufferLength = (SAMPLES * 2) as u32;
-            waveInPrepareHeader(wave, h, size);
-            waveInAddBuffer(wave, h, size);
-        }
-        let code = waveInStart(wave);
-        if code != 0 {
-            waveInReset(wave);
-            for h in headers.iter_mut() {
-                waveInUnprepareHeader(wave, h, size);
+    // the device is opened and closed on this thread: a driver that hangs takes nobody with it
+    let thread = std::thread::spawn(move || {
+        let mut capture = match Capture::open(&name) {
+            Ok(capture) => capture,
+            Err(error) => {
+                let _ = ready_tx.send(Err(error));
+                return;
             }
-            waveInClose(wave);
-            let _ = ready_tx.send(Err(format!("Microphone is not available (error {code})")));
-            return;
-        }
+        };
         let _ = ready_tx.send(Ok(()));
-        let mut next = 0;
+        let mut heard = |samples: &[i16]| hear(samples, pausing.load(Ordering::Relaxed), started, &report, &tx);
         let mut since = None;
         loop {
-            let ending = stopping.load(Ordering::SeqCst) && (pausing.load(Ordering::Relaxed) || since.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() >= 350);
-            if ending {
-                waveInReset(wave); // hands back every buffer, with what it holds
-            }
-            for _ in 0..BUFFERS {
-                if headers[next].dwFlags & WHDR_DONE == 0 {
-                    break;
-                }
-                let n = headers[next].dwBytesRecorded as usize / 2;
-                if n > 0 {
-                    report.heard_at.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
-                    if data[next][..n].iter().any(|&s| s != 0) {
-                        report.sound.store(true, Ordering::Relaxed);
-                    }
-                }
-                if n > 0 && !pausing.load(Ordering::Relaxed) {
-                    let chunk: Vec<f32> = data[next][..n].iter().map(|&s| s as f32 / 32768.0).collect();
-                    let rms = (chunk.iter().map(|x| x * x).sum::<f32>() / n as f32).sqrt();
-                    LEVEL.store((rms * 8.0).min(1.0).to_bits(), Ordering::Relaxed);
-                    let _ = tx.send(Cmd::Audio(chunk));
-                } else {
-                    LEVEL.store(0, Ordering::Relaxed);
-                }
-                if !ending {
-                    headers[next].dwBytesRecorded = 0;
-                    waveInAddBuffer(wave, &mut headers[next], size);
-                }
-                next = (next + 1) % BUFFERS;
-            }
-            if ending {
+            // what was said just before letting go is still on its way
+            if stopping.load(Ordering::SeqCst) && (pausing.load(Ordering::Relaxed) || since.get_or_insert_with(Instant::now).elapsed().as_millis() >= 350) {
+                capture.finish(&mut heard);
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            if !capture.read(&mut heard) {
+                break;
+            }
         }
-        for h in headers.iter_mut() {
-            waveInUnprepareHeader(wave, h, size);
-        }
-        waveInClose(wave);
     });
     ready_rx.recv_timeout(Duration::from_secs(4)).map_err(|_| {
         // it may still open later: then it closes again at once, and sends nothing
         paused.store(true, Ordering::SeqCst);
         stop.store(true, Ordering::SeqCst);
-        crate::sys::trouble("the microphone did not open within 4 seconds");
+        crate::config::trouble("the microphone did not open within 4 seconds");
         "The microphone is not answering. Try again, or pick another one in Settings.".to_string()
     })??;
     Ok(Mic { stop, paused, thread: Some(thread), started, health, _awake: Default::default() })

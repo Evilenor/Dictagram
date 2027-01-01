@@ -53,14 +53,14 @@ pub fn render(dir: &Path) {
     let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new(), into: "English".into(), translated: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
     let panel = |name: &str, view: &overlay::View, p: &mut Painter| {
         overlay::draw(p, view, 1.5, None);
-        std::thread::sleep(std::time::Duration::from_millis(2200));
+        overlay::pass(std::time::Duration::from_millis(2200));
         let (pix, _) = overlay::draw(p, view, 1.5, Some((&back, centre, bottom)));
         save(dir, name, &desk, &pix, centre - pix.width() as i32 / 2, bottom - pix.height() as i32);
     };
     for i in 0..56 {
         view.level = (i as f32 * 0.7).sin().abs() * (i as f32 * 0.17).cos().abs();
         overlay::draw(&mut p, &view, 1.5, None);
-        std::thread::sleep(std::time::Duration::from_millis(46));
+        overlay::pass(std::time::Duration::from_millis(46));
     }
     view.level = 0.5;
     panel("panel.png", &view, &mut p);
@@ -98,7 +98,7 @@ pub fn render(dir: &Path) {
         let shown = dictagram::asr::live(&words, false, &spoken);
         (view.words, view.made, view.commands) = (shown.words, shown.made, shown.commands);
         overlay::draw(p, &view, 1.5, None);
-        std::thread::sleep(std::time::Duration::from_millis(if name.is_empty() { 2500 } else { 260 }));
+        overlay::pass(std::time::Duration::from_millis(if name.is_empty() { 2500 } else { 260 }));
         let (pix, _) = overlay::draw(p, &view, 1.5, Some((&back, centre, bottom)));
         if !name.is_empty() {
             save(dir, name, &desk, &pix, centre - pix.width() as i32 / 2, bottom - pix.height() as i32);
@@ -140,7 +140,7 @@ pub fn render(dir: &Path) {
         tr: None, file_into: "Off".into(), file_both: false, file_tone: String::new(), live_into: "Off".into(),
         status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
-        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, again: crate::sys::again_name(0, crate::sys::AGAIN_ARROW), capturing_again: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
+        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, again: crate::keys::again_name(0, crate::keys::AGAIN_ARROW), capturing_again: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
         history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into(), Some(8), true, "a.wav".into(), fa.into()), ("12-27 13:58".into(), fa.into(), None, false, "b".into(), String::new())],
         packs: [("en-fa.tzf", "English + Persian", State::Missing), ("fa.tzf", "Persian", State::Installed), ("tr-az.tzf", "Turkish + Azerbaijani", State::Installed), ("ar.tzf", "Arabic", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }), ("fr-de.tzf", "French + German", State::Partial(9_000_000)), ("ja.tzf", "Japanese", State::Failed("network error: the connection was reset".into())), ("zh.tzf", "Chinese", State::Missing)]
             .into_iter().enumerate().map(|(pack, (file, title, state))| settings::Pack { pack, file, title: title.into(), bytes: 31_300_000, state }).collect(),
@@ -302,7 +302,7 @@ pub fn render(dir: &Path) {
         use settings::translate_ui::{Desk, View};
         (model.tab, model.entered, model.hover) = (Tab::Translate, 2.4, None);
         let desk = Desk { text: fa.to_string(), out: "Hello, today I want to take a look at speech recognition.".into(), ..Default::default() };
-        let mut shown = View { from_name: "Auto: Persian".into(), to: "en", to_name: "English".into(), desk, tone: String::new(), speaker: String::new(), listener: String::new(), variant: String::new(), live_into: "English".into(), live: true, clip: crate::sys::clip_name(0, crate::sys::CLIP_ARROW), capturing_clip: false, need: None, list: {
+        let mut shown = View { from_name: "Auto: Persian".into(), to: "en", to_name: "English".into(), desk, tone: String::new(), speaker: String::new(), listener: String::new(), variant: String::new(), live_into: "English".into(), live: true, clip: crate::keys::clip_name(0, crate::keys::CLIP_ARROW), capturing_clip: false, need: None, list: {
             use settings::State::{Installed, Loading, Missing, Partial};
             [("en", "English", Installed, false), ("fa", "Persian", Installed, true), ("de", "German", Loading { done: 16_000_000, total: 38_000_000, speed: 310_000.0, waiting: None, core: false, queued: false }, false), ("fr", "French", Partial(9_000_000), false), ("tr", "Turkish", Missing, false)]
                 .into_iter().map(|(code, name, state, used)| settings::translate_ui::TrLang { code, name: name.into(), bytes: 38_000_000, used, mine: code == "de" || code == "fr", state }).collect()

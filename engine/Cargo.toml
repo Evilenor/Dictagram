@@ -19,6 +19,8 @@ std = []
 c-api = []
 
 [dependencies]
+# ln, sin, cos and friends from one implementation on every system: the system's differ in the last bit
+libm = "0.2"
 
 [profile.release]
 opt-level = 3

@@ -310,12 +310,12 @@ impl ZapEmbed {
 /// Returns row-major `(2*t - 1) x (2 * NUM_FREQS)` where each row is `[re[0..64], im[0..64]]`.
 fn angular_freq_basis(t: usize) -> Vec<f32> {
     let low = 0.001f64;
-    let lo = low.ln();
-    let hi = (1.0 + low).ln();
+    let lo = libm::log(low);
+    let hi = libm::log(1.0 + low);
     let mut freqs = [0.0f64; NUM_FREQS];
     for k in 1..NUM_FREQS {
         let a = lo + (hi - lo) * (k as f64) / ((NUM_FREQS - 1) as f64);
-        freqs[k] = core::f64::consts::PI * (core::f64::consts::E.powf(a) - low);
+        freqs[k] = core::f64::consts::PI * (libm::pow(core::f64::consts::E, a) - low);
     }
     let mut wl = [0.0f64; NUM_FREQS];
     let mut wr = [0.0f64; NUM_FREQS];
@@ -345,8 +345,8 @@ fn angular_freq_basis(t: usize) -> Vec<f32> {
             let ang_r = (c - wr[k]) * dt;
             let ang_l = (c + wl[k]) * dt;
             let inv_sf = 1.0 / sf[k];
-            let re = (((ang.cos() - ang_r.cos()) / (wr[k] * t2) + (ang.cos() - ang_l.cos()) / (wl[k] * t2)) * inv_sf) as f32;
-            let im = (((ang.sin() - ang_r.sin()) / (wr[k] * t2) + (ang.sin() - ang_l.sin()) / (wl[k] * t2)) * inv_sf) as f32;
+            let re = (((libm::cos(ang) - libm::cos(ang_r)) / (wr[k] * t2) + (libm::cos(ang) - libm::cos(ang_l)) / (wl[k] * t2)) * inv_sf) as f32;
+            let im = (((libm::sin(ang) - libm::sin(ang_r)) / (wr[k] * t2) + (libm::sin(ang) - libm::sin(ang_l)) / (wl[k] * t2)) * inv_sf) as f32;
             basis[pos_off + k] = re;
             basis[pos_off + NUM_FREQS + k] = im;
             basis[neg_off + k] = re;

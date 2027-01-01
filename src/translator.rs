@@ -113,7 +113,7 @@ fn run(rx: Receiver<Ask>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                     Err(RecvTimeoutError::Timeout) => {
                         engine.unload();
                         seen.clear();
-                        crate::sys::trim_memory();
+                        dictagram::platform::trim_memory();
                         continue;
                     }
                     other => other.ok(),

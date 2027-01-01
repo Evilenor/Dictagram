@@ -417,8 +417,8 @@ impl TinyPar {
             };
 
             let sc = &mut feat[3 * EMB_DIM..3 * EMB_DIM + N_SCALARS];
-            sc[0] = (1.0 + clen).ln() / 5.0;
-            sc[1] = (1.0 + wlen).ln() / 4.0;
+            sc[0] = libm::logf(1.0 + clen) / 5.0;
+            sc[1] = libm::logf(1.0 + wlen) / 4.0;
             sc[2] = if matches!(last_ch, '?' | '؟' | '？') { 1.0 } else { 0.0 };
             sc[3] = if matches!(last_ch, '!' | '！') { 1.0 } else { 0.0 };
             sc[4] = if last_ch == ':' { 1.0 } else { 0.0 };

@@ -2,9 +2,8 @@
 //! small file and, for the latest few, the recording beside it.
 use std::path::PathBuf;
 
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
-use crate::sys::data_dir;
+use crate::config::data_dir;
 
 const KEEP: usize = 300;
 /// The longest recording that is kept, in samples at 16 kHz: ten minutes.
@@ -69,12 +68,8 @@ pub fn save(list: &[Entry]) {
 
 /// "12-27", as entries are dated.
 pub fn today() -> String {
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        t
-    };
-    format!("{:02}-{:02}", t.wMonth, t.wDay)
+    let t = dictagram::platform::local_time();
+    format!("{:02}-{:02}", t.month, t.day)
 }
 
 impl Entry {
@@ -85,12 +80,8 @@ impl Entry {
 }
 
 pub fn add(list: &mut Vec<Entry>, text: &str, said: &str, audio: &str, keep_audio: usize) {
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        t
-    };
-    let when = format!("{:02}-{:02} {:02}:{:02}", t.wMonth, t.wDay, t.wHour, t.wMinute);
+    let t = dictagram::platform::local_time();
+    let when = format!("{:02}-{:02} {:02}:{:02}", t.month, t.day, t.hour, t.minute);
     list.push(Entry { when, text: text.into(), audio: audio.into(), star: false, said: said.into() });
     trim(list, keep_audio);
     save(list);
@@ -150,12 +141,8 @@ pub fn seconds(audio: &str) -> u32 {
 
 /// Writes what was heard as a WAV file and returns its name.
 pub fn keep_recording(samples: &[i16]) -> Option<String> {
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        t
-    };
-    let name = format!("{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.wav", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    let t = dictagram::platform::local_time();
+    let name = format!("{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.wav", t.year, t.month, t.day, t.hour, t.minute, t.second, t.millis);
     let bytes = samples.len() as u32 * 2;
     let mut out = Vec::with_capacity(44 + bytes as usize);
     out.extend_from_slice(b"RIFF");

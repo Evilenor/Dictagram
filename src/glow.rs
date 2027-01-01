@@ -146,9 +146,8 @@ pub fn word(field: Area, at: Area, level: f32, s: f32) {
 }
 
 /// Moves and draws the sparks along the field's border.
-pub fn sparks(pix: &mut Pixmap, field: Area, r: f32, level: f32, s: f32) {
+pub fn sparks(pix: &mut Pixmap, field: Area, r: f32, level: f32, s: f32, now: Instant) {
     let mut v = SPARKS.lock().unwrap_or_else(|e| e.into_inner());
-    let now = Instant::now();
     let gap = v.last.map_or(1.0, |t| now.duration_since(t).as_secs_f32());
     if gap > 1.0 { v.list.clear(); }
     v.last = Some(now);

@@ -4,7 +4,8 @@
 mod audio;
 mod canvas;
 mod changelog;
-mod appicon;
+mod config;
+mod keys;
 mod edit;
 mod downloads;
 mod field;

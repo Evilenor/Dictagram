@@ -1142,9 +1142,9 @@ impl Page<'_> {
         let side = (size * s).round();
         let fade = |alpha: f32| (alpha * opacity) as u8;
         // Claude Code lives in a terminal: Claude's own icon, marked with a prompt
-        let borrowed = (id == "claude-code").then(|| crate::appicon::of("claude", side as u32)).flatten();
+        let borrowed = (id == "claude-code").then(|| agent_icon("claude", side as u32)).flatten();
         let prompt = borrowed.is_some();
-        if let Some(icon) = borrowed.or_else(|| crate::appicon::of(id, side as u32)) {
+        if let Some(icon) = borrowed.or_else(|| agent_icon(id, side as u32)) {
             let paint = tiny_skia::PixmapPaint { opacity, ..Default::default() };
             self.pix.draw_pixmap(x.round() as i32, y.round() as i32, icon.as_ref().as_ref(), &paint, tiny_skia::Transform::identity(), None);
         } else {
@@ -1642,12 +1642,12 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         Tab::Dictation if m.font.is_some() => m.font.iter().for_each(|f| g.font_page(f)),
         Tab::Dictation if m.say_open => g.say_page(m),
         Tab::Dictation => {
-            g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode), 108.0, Page::paint_hero);
+            g.hero(&crate::keys::how_to(&m.talk, &m.talk_mode), 108.0, Page::paint_hero);
             let section = SECTION.load(std::sync::atomic::Ordering::SeqCst);
             g.sections(section);
             if section == 0 {
             let custom = !matches!(m.talk.as_str(), "rctrl" | "ralt" | "caps");
-            let label = crate::sys::talk_label(&m.talk).unwrap_or_default();
+            let label = crate::keys::talk_label(&m.talk).unwrap_or_default();
             let other = match custom {
                 _ if m.capturing_talk => "Press\u{2026}",
                 true => label.as_str(),
@@ -1681,9 +1681,9 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
             g.chips("Cancel key", about, &cancels);
             let waiting = m.capturing_again;
-            let standard = !waiting && m.again == crate::sys::again_name(0, crate::sys::AGAIN_ARROW);
+            let standard = !waiting && m.again == crate::keys::again_name(0, crate::keys::AGAIN_ARROW);
             let other = if waiting { "Press\u{2026}" } else if m.again.is_empty() || standard { "Other\u{2026}" } else { m.again.as_str() };
-            let agains = [("Right Ctrl + \u{2190}", standard, Item::AgainKey(crate::sys::AGAIN_ARROW)), (other, waiting || (!m.again.is_empty() && !standard), Item::AgainCapture), ("Off", !waiting && m.again.is_empty(), Item::AgainKey(0))];
+            let agains = [("Right Ctrl + \u{2190}", standard, Item::AgainKey(crate::keys::AGAIN_ARROW)), (other, waiting || (!m.again.is_empty() && !standard), Item::AgainCapture), ("Off", !waiting && m.again.is_empty(), Item::AgainKey(0))];
             let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc leaves it as it was" } else { "Puts your last dictation where the cursor is" };
             g.chips("Paste last again", about, &agains);
             }
@@ -1826,4 +1826,41 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     underlay(&mut g.pix, s);
     onboard::leave(&mut g.pix);
     (g.pix, g.hits, full)
+}
+
+/// An agent's icon, looked up once. The system finds the picture; how it sits on the page is
+/// decided here, the same everywhere.
+fn agent_icon(id: &str, side: u32) -> Option<std::rc::Rc<Pixmap>> {
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    type Seen = HashMap<(String, u32), Option<Rc<Pixmap>>>;
+    thread_local!(static SEEN: RefCell<Seen> = RefCell::default());
+    SEEN.with_borrow_mut(|seen| {
+        let found = seen.entry((id.to_string(), side));
+        let read = || dictagram::platform::app_icon(id, side).and_then(|(art, plain)| if plain { tiled(art, side) } else { Some(art) });
+        found.or_insert_with(|| read().map(Rc::new)).clone()
+    })
+}
+
+/// Black line art would vanish on the dark page: such a picture gets a light tile of its own.
+fn tiled(art: Pixmap, side: u32) -> Option<Pixmap> {
+    let (mut light, mut solid) = (0u64, 0u64);
+    for p in art.pixels().iter().filter(|p| p.alpha() > 128) {
+        let c = p.demultiply();
+        light += (c.red() as u64 + c.green() as u64 + c.blue() as u64) / 3;
+        solid += 1;
+    }
+    if solid == 0 || solid * 10 >= (side * side) as u64 * 7 || light / solid > 70 {
+        return Some(art);
+    }
+    let mut tile = Pixmap::new(side, side)?;
+    let s = side as f32;
+    fill(&mut tile, [0.0, 0.0, s, s], s * 0.24, [236, 237, 242, 255]);
+    let inner = (s * 0.72) as u32;
+    let mut small = Pixmap::new(inner, inner)?;
+    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+    let to = tiny_skia::Transform::from_scale(inner as f32 / art.width() as f32, inner as f32 / art.height() as f32);
+    small.draw_pixmap(0, 0, art.as_ref(), &paint, to, None);
+    let at = ((side - inner) / 2) as i32;
+    tile.draw_pixmap(at, at, small.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
+    Some(tile)
 }

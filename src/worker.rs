@@ -65,7 +65,7 @@ pub fn again(shared: Arc<Mutex<Shared>>, audio: String, forced: Option<String>, 
     std::thread::spawn(move || {
         let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
             let mut e = Engine::open(models_dir()).map_err(|_| "Models are missing. Open Settings and download a language.".to_string())?;
-            e.prefer(&crate::sys::keyboard_languages());
+            e.prefer(&dictagram::platform::keyboard_languages());
             e.set_paragraphs(paragraphs);
             e.mixed = mixed;
             (e.phrases, e.rules) = words;
@@ -82,7 +82,7 @@ pub fn again(shared: Arc<Mutex<Shared>>, audio: String, forced: Option<String>, 
 
 /// How a dictation or a page is translated: the chosen tone and address, and the person's own
 /// names kept as written.
-pub fn how(cfg: &crate::sys::Config, effort: &str) -> dictagram::translate::How {
+pub fn how(cfg: &crate::config::Config, effort: &str) -> dictagram::translate::How {
     use dictagram::translate as tr;
     let words = std::fs::read_to_string(dictagram::data_dir().join("words.txt")).unwrap_or_default();
     tr::How { beam: tr::beam(effort), tone: tr::tone(&cfg.translate_tone) | tr::address(&cfg.translate_speaker, &cfg.translate_listener), keep: tr::names(&words) }
@@ -91,7 +91,7 @@ pub fn how(cfg: &crate::sys::Config, effort: &str) -> dictagram::translate::How 
 fn ready(engine: &mut Option<Engine>) -> Result<&mut Engine, String> {
     if engine.is_none() {
         let mut new = Engine::open(models_dir()).map_err(|_| "Models are missing. Open Settings and download a language.")?;
-        new.prefer(&crate::sys::keyboard_languages());
+        new.prefer(&dictagram::platform::keyboard_languages());
         *engine = Some(new);
     }
     engine.as_mut().ok_or_else(|| "engine".into())
@@ -124,7 +124,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                     Ok(c) => return Some(c),
                     Err(RecvTimeoutError::Timeout) => {
                         engine = None;
-                        crate::sys::trim_memory();
+                        dictagram::platform::trim_memory();
                     }
                     Err(RecvTimeoutError::Disconnected) => return None,
                 }
@@ -217,7 +217,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
                         }
                     }
                     // translated here, off the window's thread; the model is let go right after
-                    let cfg = crate::sys::Config::load();
+                    let cfg = crate::config::Config::load();
                     let mut said = String::new();
                     if !cfg.translate_to.is_empty() && !text.trim().is_empty() {
                         use dictagram::translate as tr;
