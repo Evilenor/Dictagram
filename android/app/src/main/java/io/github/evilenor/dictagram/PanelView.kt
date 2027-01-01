@@ -117,10 +117,10 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
 
     /** A soft dusk behind the popup, so that what lies under it does not read through. */
     private fun dusk(canvas: Canvas, amount: Float) {
-        val top = reach - 64 * scale
+        val top = reach - 88 * scale
         if (reach != duskAt) {
             duskAt = reach
-            dusk.shader = LinearGradient(0f, top, 0f, reach + 8 * scale, 0, 0x66000000, Shader.TileMode.CLAMP)
+            dusk.shader = LinearGradient(0f, top, 0f, reach + 8 * scale, 0, 0x8A000000.toInt(), Shader.TileMode.CLAMP)
         }
         dusk.alpha = (255 * amount).toInt()
         canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), dusk)

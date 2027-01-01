@@ -60,7 +60,8 @@ private fun SettingsActivity.lineRow(at: Int, start: Float, words: String, colum
     addView(ui.label(moment(start), 12f, Palette.GREY).apply { fontFeatureSettings = "tnum" }, column, -2)
     addView(ui.label(words, 14.5f).apply {
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        // a right-to-left line starts at the right, as the transcript above it does
+        textAlignment = View.TEXT_ALIGNMENT_TEXT_START
     }, LinearLayout.LayoutParams(0, -2, 1f))
     setOnClickListener { fixLine(at, start, words) }
 }

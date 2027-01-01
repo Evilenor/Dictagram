@@ -200,7 +200,10 @@ private fun SettingsActivity.retellCard(page: LinearLayout) {
         ui.actions(card.body, listOf("Get translation languages" to { go("languages", 1) }))
         return
     }
-    ui.chips(card.body, listOf("" to "Original") + installed.map { it to Models.name(it) }, { Transcriber.into(this) },
+    // a file in one language is not offered a translation into that same language
+    val heard = Transcriber.spokenBesides(this, "")
+    val others = installed.filter { it == into || heard != listOf(it) }
+    ui.chips(card.body, listOf("" to "Original") + others.map { it to Models.name(it) }, { Transcriber.into(this) },
         listOf("More" to { go("languages", 1) })) {
         prefs().edit().putString("fileInto", it).apply()
         redraw()
