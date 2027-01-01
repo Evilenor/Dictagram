@@ -280,6 +280,15 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
         }))
     }
 
+    val reset = ui.card(page, "again", "Reset all settings", "Languages, history, pins and privacy choices stay")
+    ui.actions(reset.body, listOf("Reset" to {
+        confirm("Put every setting back as it came?", "Reset") {
+            prefs().edit().apply { RESETTABLE.forEach { remove(it) } }.apply()
+            toast("Settings are back as they came")
+            recreate()
+        }
+    }))
+
     platforms(page)
 
     ui.title(page, "More")

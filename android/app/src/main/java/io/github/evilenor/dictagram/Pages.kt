@@ -98,6 +98,7 @@ private fun SettingsActivity.textTab(page: LinearLayout) {
     ui.option(page, "text", "Divide into paragraphs", "Long text is easier to read", "paragraphs", true)
     ui.option(page, "text", "Drop the last full stop", "For chat messages and search boxes", "noPeriod", false)
     ui.option(page, "text", "Numbers as 0-9", "Instead of Persian or Arabic digits", "latinDigits", false)
+    ui.option(page, "go", "Send when I finish", "Presses enter for you, only where enter sends or searches", "sendAfter", false)
     commandRows(page)
     val card = ui.card(page, "words", "My words", "One a line: a name to favour, or  heard = written. Saved as you type.")
     val field = ui.field("Evilenor\n\u06af\u06cc\u062a \u0647\u0627\u0628 = GitHub").apply {
@@ -278,6 +279,8 @@ private fun SettingsActivity.panelTab(page: LinearLayout) {
     ui.add(page, PanelView(this, null) {}, 10)
     ui.pick(page, "words", "What the panel shows", "", "panelShows", "live",
         listOf("live" to "Your words", "voice" to "Voice only")) { redraw() }
+    ui.pick(page, "expand", "Panel size", "How big the dictation panel appears", "panelSize", "normal",
+        listOf("small" to "Compact", "normal" to "Normal", "large" to "Large")) { redraw() }
 }
 
 // ---- Keyboard ----

@@ -102,6 +102,11 @@ class DictagramIme : InputMethodService() {
         // moving the keys aside must not reset the page of symbols or the offered words, as a reload would
         if (key == "floating") stand()
         else if (key == "oneHand") keys?.dock()
+        // the popup's room over the toolbar grows and shrinks with it
+        else if (key == "panelSize") panel?.let { popup ->
+            (popup.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin = -popup.overlap
+            popup.requestLayout()
+        }
         else if (key != null && key in LOOK) {
             keys?.reload()
             style()
@@ -880,6 +885,13 @@ class DictagramIme : InputMethodService() {
             else -> "enter"
         }
     }
+
+    /** "Send when I finish": the enter key is pressed for the person, never in a password field. */
+    private fun pressesEnter(): Boolean {
+        if (!Models.prefs(this).getBoolean("sendAfter", false) || passwordField()) return false
+        return sendsOnEnter(currentInputEditorInfo?.imeOptions ?: return false)
+    }
+
     private fun passwordField(): Boolean {
         val type = currentInputEditorInfo?.inputType ?: return false
         val kind = type and InputType.TYPE_MASK_CLASS
@@ -957,10 +969,13 @@ class DictagramIme : InputMethodService() {
         fun remember(value: String) {
             if (secret) History.discard(this, audio) else History.add(this, value, from, audio)
         }
-        fun type(value: String) {
-            currentInputConnection?.commitText("$value ", 1)
+        // what could not be translated is never sent by itself: it is not what was meant to go
+        fun type(value: String, send: Boolean = true) {
+            val press = send && pressesEnter()
+            currentInputConnection?.commitText(if (press) value else "$value ", 1)
             remember(value)
             showKeys()
+            if (press) sendKeyChar('\n')
         }
         if (text.isBlank()) {
             History.discard(this, audio)
@@ -970,7 +985,7 @@ class DictagramIme : InputMethodService() {
         if (!Translation.ready(this, from, to)) {
             tell(Tongue.format("Typed as spoken: %s translation is not downloaded", Models.name(from)), true, "Download",
                 "languages", 1)
-            return type(text)
+            return type(text, send = false)
         }
         panel?.translated = Tongue.tr("Translating\u2026")
         val at = turn
@@ -982,7 +997,7 @@ class DictagramIme : InputMethodService() {
                 out.isNullOrBlank() -> text
                 Models.prefs(this).getBoolean("keepOriginal", false) -> "$text\n$out"
                 else -> out
-            })
+            }, send = !out.isNullOrBlank())
         }
     }
 

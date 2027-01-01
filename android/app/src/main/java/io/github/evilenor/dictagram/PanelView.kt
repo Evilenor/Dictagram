@@ -69,8 +69,9 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
 
     private val wide get() = resources.displayMetrics.run { widthPixels > heightPixels }
 
-    /** pixels in one dp of the popup: smaller on a phone lying down, where height is short */
-    private val scale get() = resources.displayMetrics.density * if (wide) 0.75f else 1f
+    /** pixels in one dp of the popup: smaller on a phone lying down, where height is short, and as chosen */
+    private val scale get() = resources.displayMetrics.density * (if (wide) 0.75f else 1f) *
+        panelScale(Models.prefs(context).getString("panelSize", "normal") ?: "normal")
 
     /** how far the empty room under the recording bar reaches down over the toolbar */
     val overlap get() = (40 * scale).toInt()
