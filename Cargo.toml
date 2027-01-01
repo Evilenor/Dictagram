@@ -33,7 +33,7 @@ tinyasr = { path = "engine" }
 tinytranslate = { path = "translate" }
 unicode-script = "0.5"
 
-[dependencies.windows-sys]
+[target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.101"
 features = [
     "Win32_Foundation",
@@ -63,6 +63,14 @@ features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+# Linux: everything in Rust, so one static program runs on any distribution
+[target.'cfg(target_os = "linux")'.dependencies]
+icu_segmenter = "2"
+rustix = { version = "1", features = ["fs"] }
+rustls-graviola = "0.4"
+sha1 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "socks-proxy"] }
 
 [build-dependencies]
 embed-resource = "3"

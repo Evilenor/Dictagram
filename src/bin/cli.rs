@@ -1,4 +1,4 @@
-//! Dictagram from a terminal, for scripts and AI agents. Nothing leaves this PC: see `help`.
+//! Dictagram from a terminal, for scripts and AI agents. Nothing leaves this computer: see `help`.
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -166,19 +166,6 @@ fn setting(all: &str, key: &str) -> String {
     all.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).unwrap_or_default().trim().to_string()
 }
 
-/// Russian and Ukrainian ride along in the English model: guessed only with their keyboard.
-fn has_keyboard(code: &str) -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList;
-    let id = match code {
-        "ru" => 0x19,
-        "uk" => 0x22,
-        _ => return true,
-    };
-    let mut list = [std::ptr::null_mut(); 32];
-    let n = unsafe { GetKeyboardLayoutList(list.len() as i32, list.as_mut_ptr()) };
-    list.iter().take(n.max(0) as usize).any(|&layout| layout as usize & 0x3ff == id)
-}
-
 fn parked(settings: &str, code: &str) -> bool {
     setting(settings, "archived").split(',').any(|c| c == code)
 }
@@ -203,7 +190,7 @@ fn engine(o: &Options) -> Result<Engine, Fail> {
         Some(one) => vec![one.clone()],
         None if !o.only.is_empty() => o.only.clone(),
         None => {
-            let on: Vec<String> = installed.iter().filter(|c| has_keyboard(c) && !parked(&settings, c)).cloned().collect();
+            let on: Vec<String> = installed.iter().filter(|c| dictagram::platform::has_keyboard(c) && !parked(&settings, c)).cloned().collect();
             if on.is_empty() { installed } else { on }
         }
     };
