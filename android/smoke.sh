@@ -330,6 +330,8 @@ adb shell ime enable $P/.DictagramIme
 adb shell ime set $P/.DictagramIme
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
+# the keyboard was left on Thai, whose extra row puts the offer higher: one more step is back to English
+next
 adb shell input text adr
 sleep 3; adb exec-out screencap -p > shots/shortcut-offered.png
 adb shell input tap 360 $((top + 21 * 175 / 100))
