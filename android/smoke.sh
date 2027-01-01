@@ -332,6 +332,9 @@ adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
 # the keyboard was left on Thai, whose extra row puts the offer higher: one more step is back to English
 next
+# the page can open short of the field, which the screen then neither shows nor reports: go to its end and tap it
+adb shell input swipe 360 850 360 250 200; adb shell input swipe 360 850 360 250 200; sleep 2
+adb shell input tap 360 $((top - 90)); sleep 1
 adb shell input text adr
 sleep 3; adb exec-out screencap -p > shots/shortcut-offered.png
 adb shell input tap 360 $((top + 21 * 175 / 100))

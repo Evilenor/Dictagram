@@ -268,10 +268,6 @@ class SettingsActivity : Activity() {
             addView(content)
             isVerticalFadingEdgeEnabled = true
             setFadingEdgeLength(ui.dp(20))
-            // the keyboard coming up must not leave the field being typed in behind it
-            addOnLayoutChangeListener { page, _, top, _, bottom, _, oldTop, _, oldBottom ->
-                if (bottom - top < oldBottom - oldTop) page.post { (page.findFocus() as? EditText)?.let(::reveal) }
-            }
         }
         main.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         nav = ui.column().apply {
@@ -370,11 +366,6 @@ class SettingsActivity : Activity() {
     /** what is in the try-out field, which every redraw of the page makes anew */
     private var tried = ""
 
-    /** Scrolls the page until [field] is on it. */
-    private fun reveal(field: View) {
-        field.requestRectangleOnScreen(android.graphics.Rect(0, 0, field.width, field.height), false)
-    }
-
     /** The field for trying the keyboard out. */
     fun tryField(into: LinearLayout) {
         val field: EditText = ui.field("Try the keyboard here")
@@ -392,8 +383,6 @@ class SettingsActivity : Activity() {
             field.requestFocus()
             field.postDelayed({
                 (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0)
-                // the redraw on resume puts the page back at its top, away from this field
-                reveal(field)
             }, 300)
         }
     }
