@@ -8,6 +8,8 @@ import android.graphics.RectF
 /** Thin line icons drawn in code (no image files). Coordinates are on a 24 x 24 grid. */
 class Icons {
     private val TOOTH_ANGLE = doubleArrayOf(-15.0, -9.0, 9.0, 15.0)
+    /** how much of the lines is there yet: an icon can draw itself in */
+    var drawn = 1f
     private val path = Path()
     private val oval = RectF()
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -54,10 +56,13 @@ class Icons {
                 circle(15.2f, 9.5f, 0.6f)
             }
             "mic" -> {
-                box(9f, 2.5f, 15f, 14f, 3f)
-                oval.set(5.5f, 5f, 18.5f, 18f)
-                path.addArc(oval, 10f, 160f)
-                line(12f, 18f, 12f, 22f)
+                box(9f, 2.5f, 15f, 14.5f, 3f)
+                oval.set(6f, 7f, 18f, 18.5f)
+                path.addArc(oval, 20f, 140f)
+                line(12f, 18.5f, 12f, 21.5f)
+                // the voice on both sides: the family's wave
+                line(3.5f, 9.5f, 3.5f, 12.5f)
+                line(20.5f, 9.5f, 20.5f, 12.5f)
             }
             "clipboard" -> {
                 box(5f, 4f, 19f, 21.5f, 2f)
@@ -104,8 +109,8 @@ class Icons {
             "left" -> line(15f, 6f, 9f, 12f, 15f, 18f)
             "right" -> line(9f, 6f, 15f, 12f, 9f, 18f)
             "keyboard" -> {
-                box(2.5f, 5.5f, 21.5f, 18.5f, 3f)
-                for (at in intArrayOf(6, 10, 14, 18)) line(at.toFloat(), 9.5f, at + 0.1f, 9.5f)
+                box(2f, 5f, 22f, 19f, 5f)
+                for (at in intArrayOf(6, 10, 14, 18)) line(at.toFloat(), 10f, at + 0.1f, 10f)
                 line(8f, 14.5f, 16f, 14.5f)
             }
             // ---- what each setting of the keyboard is about ----
@@ -133,9 +138,12 @@ class Icons {
                 path.cubicTo(13f, 20f, 18f, 19f, 20.5f, 7f)
             }
             "file" -> {
-                line(14f, 2.5f, 6f, 2.5f, 6f, 21.5f, 18f, 21.5f, 18f, 6.5f, 14f, 2.5f, 14f, 6.5f, 18f, 6.5f)
-                line(9f, 12f, 15f, 12f)
-                line(9f, 16f, 15f, 16f)
+                // a recording: the wave in a soft square
+                box(3f, 3f, 21f, 21f, 6f)
+                line(7.5f, 10.5f, 7.5f, 13.5f)
+                line(10.5f, 7.5f, 10.5f, 16.5f)
+                line(13.5f, 9.5f, 13.5f, 14.5f)
+                line(16.5f, 11f, 16.5f, 13f)
             }
             "clock" -> { circle(12f, 12f, 9.5f); line(12f, 7f, 12f, 12f, 15.5f, 14f) }
             // ---- where to find the maker ----
@@ -251,7 +259,7 @@ class Icons {
         c.translate(x - size / 2, y - size / 2)
         c.scale(size / 24, size / 24)
         pen.color = color
-        pen.strokeWidth = 1.7f
+        pen.strokeWidth = 1.85f
         pen.style = if (filled) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
         // the family mark: an icon's closed body lies softly under its lines
         val body = android.graphics.PathMeasure(path, false)
@@ -261,12 +269,18 @@ class Icons {
             under.close()
             val solid = pen.alpha
             pen.style = Paint.Style.FILL
-            pen.alpha = solid / 4
+            pen.alpha = solid / 3
             c.drawPath(under, pen)
             pen.alpha = solid
             pen.style = Paint.Style.STROKE
         }
-        c.drawPath(path, pen)
+        var lines = path
+        if (drawn < 1f) {
+            lines = Path()
+            val walk = android.graphics.PathMeasure(path, false)
+            do walk.getSegment(0f, walk.length * drawn, lines, true) while (walk.nextContour())
+        }
+        c.drawPath(lines, pen)
         c.restore()
     }
 }

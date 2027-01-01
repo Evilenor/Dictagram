@@ -316,6 +316,7 @@ class SettingsActivity : Activity() {
             }
             // the pill opens out under the section just chosen
             if (on && moved && Motion.on(this)) {
+                mark.drawOn()
                 mark.scaleX = 0.55f
                 mark.animate().scaleX(1f).setDuration(260).setInterpolator(OvershootInterpolator(2f)).start()
             }

@@ -86,7 +86,7 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
     if (state == Transcriber.IDLE) {
         val card = ui.card(page, "file", "A recording or a video",
             "Turned into text and subtitles on this phone. You can also share a file to Dictagram from another app.")
-        ui.actions(card.body, listOf("Choose a file" to { chooseFile() }))
+        ui.primary(page, "file", "Choose a file") { chooseFile() }
     } else {
         val card = ui.card(page, "file", Transcriber.name, " ")
         val bar = Bar(this)

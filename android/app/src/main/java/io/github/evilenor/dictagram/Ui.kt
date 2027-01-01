@@ -231,6 +231,19 @@ class Ui(val context: Context) {
             setOnClickListener { click() }
         }, 6)
 
+    /** The one thing a page is for: a wide pill nothing else competes with. */
+    fun primary(into: LinearLayout, icon: String, value: String, click: () -> Unit) = add(into, line().apply {
+        gravity = Gravity.CENTER
+        minimumHeight = dp(54)
+        background = ripple(blue(27), 27)
+        isClickable = true
+        isFocusable = true
+        addView(IconView(context, icon, -1, 20), LinearLayout.LayoutParams(dp(20), dp(20)))
+        addView(label(value, 15.5f, -1, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+        Motion.press(this, 0.97f)
+        setOnClickListener { click() }
+    }, 12)
+
     /** Chips that each do something. */
     fun actions(into: LinearLayout, actions: List<Pair<String, () -> Unit>>) {
         val flow = Flow(context, dp(6))
@@ -370,8 +383,20 @@ class IconView(context: Context, icon: String, private val color: Int, private v
                 invalidate()
             }
         }
-    override fun onDraw(canvas: Canvas) =
+    private var born = 0L
+
+    /** The lines are drawn in, as by a pen: how a section says it was chosen. */
+    fun drawOn() {
+        born = SystemClock.uptimeMillis()
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val t = if (born == 0L) 1f else (SystemClock.uptimeMillis() - born) / 460f
+        icons.drawn = Motion.out(t)
         icons.draw(canvas, icon, width / 2f, height / 2f, size * resources.displayMetrics.density, color, filled, true)
+        if (t < 1f) postInvalidateOnAnimation()
+    }
 }
 
 /** A download's or a job's progress. */

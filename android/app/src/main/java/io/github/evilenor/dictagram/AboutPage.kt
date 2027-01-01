@@ -115,6 +115,8 @@ private fun SettingsActivity.brand(page: LinearLayout) {
         isFocusable = true
         setOnClickListener { open("https://the-evilenor.vercel.app/support") }
     }
+    give.background = ui.ripple(ui.blue(23), 23)
+    Motion.press(give)
     give.addView(IconView(this, "heart", -1, 16, true), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)))
     give.addView(ui.label("Support Dictagram", 13.5f, -1, true),
         LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(8) })
