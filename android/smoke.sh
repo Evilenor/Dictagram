@@ -77,6 +77,12 @@ adb exec-out screencap -p > shots/languages-search.png
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
 sleep 8
 adb exec-out screencap -p > shots/keyboard.png
+# what a screen reader finds on the drawn keys; only a newer uiautomator lists the keyboard's window, so this reports
+# and does not fail
+adb shell rm -f /sdcard/windows.xml
+adb shell uiautomator dump --windows /sdcard/windows.xml > /dev/null 2>&1 || true
+found=$(adb shell cat /sdcard/windows.xml 2>/dev/null | grep -o 'content-desc="\(q\|Delete\|Space, [^"]*\|Dictate\)"' | sort -u | tr '\n' ' ' || true)
+echo "screen reader finds: ${found:-nothing listed}"
 # the keyboard says where it is; the taps below are in dp from its top edge (280 dpi = 1.75 px)
 top=$(adb logcat -d | grep -o 'keys top=[0-9]*' | tail -1 | cut -d= -f2)
 row() { echo $((top + (42 + 52 * ($1 - 1) + 26) * 175 / 100)); }

@@ -390,6 +390,17 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelHit(_: JNIE
     p.hits.iter().find(|(a, _)| canvas::inside(*a, x, y)).map_or(-1, |(_, hit)| *hit as jint)
 }
 
+/// Every button of the last drawn frame as "which,x,y,wide,high;", for a screen reader.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelHits<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let p: &mut Panel = at(h)?;
+        let all: String =
+            p.hits.iter().map(|(a, hit)| format!("{},{},{},{},{};", *hit as jint, a[0], a[1], a[2], a[3])).collect();
+        give(env, &all)
+    })
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct BitmapInfo {

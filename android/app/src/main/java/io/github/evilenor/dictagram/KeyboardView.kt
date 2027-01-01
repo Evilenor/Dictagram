@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.media.AudioManager
 import android.os.Build
@@ -18,6 +19,7 @@ import android.util.SparseArray
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeProvider
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -95,6 +97,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     @Suppress("DEPRECATION")
     private val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+    private val spoken = Spoken(this, ::parts)
     private val box = RectF()
     private val bubble = RectF()
     /** keys under a finger or still fading, newest last */
@@ -172,10 +175,19 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     /** the icon of the enter key, from the text field */
     var enter = "enter"
         set(value) { field = value; invalidate() }
-    /** password field: no key popups */
+    /** password field: no key popups, and no key is read aloud to the room */
     var secret = false
+        set(value) {
+            if (value == field) return
+            field = value
+            spoken.changed()
+            if (value && !ears()) say("Connect headphones to hear password keys")
+        }
 
-    init { reload() }
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        reload()
+    }
 
     fun reload() {
         val prefs = Models.prefs(context)
@@ -242,6 +254,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         if (next != shift) {
             shift = next
             invalidate()
+            spoken.changed()
         }
     }
 
@@ -281,6 +294,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         rows = listOf(cells(Zone.BAR, bar())) + rows.drop(1)
         if (width > 0) place()
         invalidate()
+        spoken.changed()
     }
 
     private fun build() {
@@ -305,6 +319,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         if (measuredHeight != total()) requestLayout()
         if (width > 0) place()
         invalidate()
+        spoken.changed()
     }
 
     private fun landscape() = resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
@@ -687,13 +702,19 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     /** [text] is what [key] writes, or one of the letters behind its long press. */
     private fun type(key: Key, text: String) {
-        send(Act.TEXT, when {
-            !shifted() -> text
-            board.cased -> text.uppercase(board.locale)
-            text == key.out && key.up.isNotEmpty() -> key.up
-            else -> text
-        })
-        if (shift == 1) shift = 0
+        send(Act.TEXT, written(key, text))
+        if (shift == 1) {
+            shift = 0
+            spoken.changed()
+        }
+    }
+
+    /** what shift makes of a text of [key] */
+    private fun written(key: Key, text: String) = when {
+        !shifted() -> text
+        board.cased -> text.uppercase(board.locale)
+        text == key.out && key.up.isNotEmpty() -> key.up
+        else -> text
     }
 
     /** [from] is the side the finger went to: the new layout follows it in. */
@@ -708,6 +729,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         build()
         slide(-from * width * 0.22f, 0f)
         switched()
+        say(board.name)
     }
 
     private fun commit(key: Key) {
@@ -716,9 +738,22 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                 val time = System.currentTimeMillis()
                 shift = if (shift == 1 && time - shiftedAt < 350) 2 else if (shift == 0) 1 else 0
                 shiftedAt = time
+                spoken.changed()
+                say(when (shift) { 2 -> "Caps lock on"; 1 -> "Shift on"; else -> "Shift off" })
             }
-            Act.SYMBOLS -> { symbols = !symbols; page = 0; build(); slide(0f, 14 * dp) }
-            Act.PAGE -> { page = 1 - page; build(); slide(0f, 14 * dp) }
+            Act.SYMBOLS -> {
+                symbols = !symbols
+                page = 0
+                build()
+                slide(0f, 14 * dp)
+                say(if (symbols) "Numbers and symbols" else "Letters")
+            }
+            Act.PAGE -> {
+                page = 1 - page
+                build()
+                slide(0f, 14 * dp)
+                say(if (page == 0) "Numbers and symbols" else "More symbols")
+            }
             Act.LANGUAGE -> switchLanguage(1)
             Act.HAND -> hand(when {
                 key.label != "onehand" -> key.out
@@ -931,6 +966,90 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
         super.onDetachedFromWindow()
     }
 
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = spoken
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (!spoken.on) return super.onHoverEvent(e)
+        spoken.hover(e)
+        return true
+    }
+
+    /** Only a change that was asked for is announced, never the words being typed. */
+    private fun say(what: String) {
+        if (spoken.on) announceForAccessibility(what)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun ears() = audio.isWiredHeadsetOn || audio.isBluetoothA2dpOn
+
+    /** What TalkBack finds here. A key's id is its row and place, so the words above coming and going leave it alone. */
+    private fun parts(): List<Part> {
+        val all = ArrayList<Part>(48)
+        rows.forEachIndexed { r, (_, row) ->
+            row.forEachIndexed { i, cell -> if (cell.key.act != Act.NONE) all.add(part(r * 100 + i, cell)) }
+        }
+        hands.forEachIndexed { i, cell -> all.add(part(SIDE_ID + i, cell)) }
+        return all
+    }
+
+    private fun part(id: Int, cell: Cell): Part {
+        val key = cell.key
+        val more = ArrayList<Pair<String, () -> Unit>>()
+        var hold: (() -> Unit)? = null
+        // what a finger does by sliding or holding is offered by name
+        when {
+            key.act == Act.DELETE -> {
+                val word = {
+                    send(Act.SELECT_WORDS, "1")
+                    send(Act.DELETE_SELECTED, "")
+                }
+                hold = word
+                more.add("Delete word" to word)
+            }
+            key.act == Act.SPACE -> {
+                more.add("Cursor left" to { send(Act.LEFT, "") })
+                more.add("Cursor right" to { send(Act.RIGHT, "") })
+                if (boards.size > 1) {
+                    more.add("Next language" to { switchLanguage(1) })
+                    more.add("Previous language" to { switchLanguage(-1) })
+                }
+            }
+            key.act == Act.SHIFT -> more.add("Caps lock" to {
+                shift = 2
+                invalidate()
+                spoken.changed()
+                say("Caps lock on")
+            })
+            cell.zone == Zone.KEYS && key.act == Act.TEXT -> {
+                if (key.hint == Layouts.MIC_HINT) {
+                    val dictate = { send(Act.MIC, "") }
+                    hold = dictate
+                    more.add("Dictate" to dictate)
+                }
+                key.more.forEach { choice -> more.add(KeyNames.letter(written(key, choice)) to { type(key, choice) }) }
+            }
+        }
+        val shown = when {
+            !shifted() -> key.label
+            !board.cased -> key.up.ifEmpty { key.label }
+            key.label.length == 1 -> key.label.uppercase(board.locale)
+            else -> key.label
+        }
+        val name = when {
+            secret && key.act == Act.TEXT && !ears() -> "Dot"
+            // a copied password must not be read out
+            secret && key.act == Act.CLIP -> "Paste"
+            else -> KeyNames.of(key.act, key.label, shown, board.name, shift, symbols, page, side, enter)
+        }
+        val at = Rect()
+        cell.box.roundOut(at)
+        return Part(id, at, name, typing = cell.zone == Zone.KEYS || cell.zone == Zone.ARROWS,
+            click = {
+                feedback(key)
+                commit(key)
+            }, hold = hold, more = more)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val i = e.actionIndex
@@ -952,6 +1071,8 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
     private companion object {
         /** long press, as set on the owner's keyboard */
         const val HOLD = 450L
+        /** the ids of the one-handed buttons for a screen reader, past any row's */
+        const val SIDE_ID = 9000
         /** how long a released key glows, ms */
         const val FADE = 150f
         const val FADED = 0.15f

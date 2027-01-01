@@ -5,11 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Shader
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeProvider
 import kotlin.math.ceil
 
 /** The height, in dp, of the toolbar above the keys. */
@@ -34,6 +36,14 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
     private var frames = 0
     private val dusk = Paint()
     private var duskAt = Int.MIN_VALUE
+    private val spoken = Spoken(this, ::parts)
+    /** what the screen reader was last told about */
+    private var said: String? = null
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        if (voice == null) contentDescription = "Preview of the dictation popup"
+    }
 
     private val wide get() = resources.displayMetrics.run { widthPixels > heightPixels }
 
@@ -68,6 +78,7 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
         held = 0
         heldSince = 0
         target = language
+        said = null
         invalidate()
     }
 
@@ -104,6 +115,7 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
             voice == null || moving, scale, width / scale, if (wide) 1f else 3f,
             target, into.uppercase(java.util.Locale.ROOT), translated, image,
         )
+        if (voice != null) tellChanges(voice)
         val took = (System.nanoTime() - before) / 1e6f
         cost = if (cost == 0f) took else cost * 0.9f + took * 0.1f
         if (voice != null) {
@@ -126,6 +138,53 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
         canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), dusk)
     }
 
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = spoken
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (!spoken.on) return super.onHoverEvent(e)
+        // low down, beside the buttons, the toolbar under the popup is what gets explored
+        return spoken.hover(e) || e.y < height - overlap
+    }
+
+    /** The screen reader asks again when the buttons change; an error is also said aloud, as recording has ended. */
+    private fun tellChanges(voice: Voice) {
+        val message = voice.message
+        val now = "$message|${voice.paused}|${voice.finishing}"
+        if (now == said) return
+        said = now
+        spoken.changed()
+        if (message.isNotEmpty() && spoken.on) announceForAccessibility(message)
+    }
+
+    /** The words, and over them the buttons of the last frame. */
+    private fun parts(): List<Part> {
+        val voice = voice ?: return emptyList()
+        val language = voice.state.substringBefore('\u001f')
+        val all = ArrayList<Part>(8)
+        val words = voice.message.ifEmpty {
+            listOf(voice.text(), translated).filter { it.isNotBlank() }.joinToString("\n")
+        }
+        if (words.isNotBlank()) all.add(Part(WORDS_ID, Rect(0, reach, width, height - overlap), words))
+        for (record in Native.panelHits(shared).split(';')) {
+            val numbers = record.split(',')
+            if (numbers.size != 5) continue
+            val which = numbers[0].toInt()
+            if (all.any { it.id == which }) continue
+            val (x, y, w, h) = numbers.drop(1).map { it.toFloat() }
+            val name = KeyNames.button(which, language, voice.message.isNotEmpty(), voice.paused, voice.finishing, target)
+            all.add(Part(which, Rect(x.toInt(), y.toInt(), (x + w).toInt(), (y + h).toInt()), name,
+                click = { press(which) }))
+        }
+        return all
+    }
+
+    private fun press(button: Int) {
+        if (button == 3) copiedAt = SystemClock.uptimeMillis()
+        hit(button)
+        invalidate()
+        spoken.changed()
+    }
+
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         // a touch beside the buttons, low down, belongs to the toolbar under the popup
@@ -134,16 +193,14 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
         }
         if (e.actionMasked == MotionEvent.ACTION_UP) {
             val button = Native.panelHit(shared, e.x, e.y)
-            if (button >= 0) {
-                if (button == 3) copiedAt = SystemClock.uptimeMillis()
-                hit(button)
-                invalidate()
-            }
+            if (button >= 0) press(button)
         }
         return true
     }
 
     private companion object {
+        /** the id of the words for a screen reader, past any button's */
+        const val WORDS_ID = 100
         val shared by lazy { Native.panelNew() }
         const val DEMO = "English\u001fF0This\u001fF0is\u001fF0the\u001fF0dictation\u001fF0popup\u001fF0سلام\u001fF0دنیا"
     }
