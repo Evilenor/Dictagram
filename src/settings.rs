@@ -18,6 +18,9 @@ mod words_ui;
 #[path = "font_ui.rs"]
 mod font_ui;
 
+#[path = "models_ui.rs"]
+mod models_ui;
+
 #[path = "say_ui.rs"]
 mod say_ui;
 
@@ -83,71 +86,6 @@ pub fn starter(codes: &[&str], files: &[&'static str]) -> Vec<&'static str> {
             .or_else(|| files.iter().copied().filter(|f| stem(f).split('-').any(|c| c == code)).min_by_key(|f| f.len()));
         if let Some(f) = found.filter(|f| !out.contains(f)) {
             out.push(f);
-        }
-    }
-    out
-}
-
-/// Languages with several models get a drop-down that lists each one.
-fn with_models(m: &Model, rows: Vec<Row>) -> Vec<Row> {
-    let open = *OPEN.lock().unwrap();
-    let mut out = Vec::new();
-    for mut r in rows {
-        let Some(code) = r.badge else { out.push(r); continue };
-        let stem = |p: &Pack| p.file.trim_end_matches(".tzf");
-        let packs: Vec<&Pack> = m.packs.iter().filter(|p| stem(p).split('-').any(|c| c == code)).collect();
-        if packs.len() < 2 {
-            if let Some(p) = packs.first().filter(|p| matches!(p.state, State::Installed)) {
-                r.note = r.note.replace("Downloaded", &format!("Model: {}", p.file));
-                r.extra = Some(("Delete", Item::Remove(p.pack)));
-            }
-            out.push(r);
-            continue;
-        }
-        let name = r.label.clone();
-        let parked = match r.right { Right::Parked(chosen) => Some(chosen), _ => None };
-        r.right = Right::Value(if open == code { "Hide".into() } else { format!("{} models", packs.len()) });
-        r.item = Some(Item::Expand(code));
-        r.extra = None;
-        let order: &[&str] = match code { "en" => &["en-ru-uk", "en-es-it-pt", "en-fa"], "fa" => &["fa", "en-fa"], "bn" => &["bn"], _ => &[] };
-        let have: Vec<&str> = packs.iter().filter(|p| matches!(p.state, State::Installed)).map(|p| stem(p)).collect();
-        let saved = std::fs::read_to_string(std::path::Path::new(&m.folder).join(format!("{code}.use"))).unwrap_or_default();
-        let used = have.iter().find(|h| **h == saved.trim()).or_else(|| order.iter().find_map(|o| have.iter().find(|h| *h == o))).or(have.first()).copied();
-        if let Some(p) = packs.iter().find(|p| used == Some(stem(p))) {
-            r.note = r.note.replace("Downloaded", &format!("Model: {}", p.file));
-        }
-        if !have.is_empty() {
-            (r.right, r.item) = match parked {
-                Some(chosen) => (Right::Parked(chosen), Some(Item::Select(code))),
-                None => (Right::Nothing, None),
-            };
-        }
-        out.push(r);
-        if have.is_empty() && open != code {
-            continue;
-        }
-        for p in &packs {
-            let size = mb(p.bytes as u64);
-            let (right, item, extra) = match p.state {
-                State::Installed if used == Some(stem(p)) => (Right::Chosen, Some(Item::Use(code, p.pack)), None),
-                State::Installed => (Right::Pill("Use"), Some(Item::Use(code, p.pack)), None),
-                _ => actions(&p.state, p.pack),
-            };
-            let extra = if matches!(p.state, State::Installed) { Some(("Delete", Item::Remove(p.pack))) } else { extra };
-            let note = match &p.state {
-                State::Installed => format!("{}  \u{b7}  {}", if used == Some(stem(p)) { "In use now" } else { "Downloaded" }, p.file),
-                State::Missing => format!("{size}  \u{b7}  {}", p.file),
-                State::Partial(done) => format!("Paused, {} of {size} kept", mb(*done)),
-                State::Failed(e) => e.clone(),
-                state => progress_note(state),
-            };
-            let label = if stem(p).contains('-') { p.title.clone() } else { format!("{} only", p.title) };
-            out.push(Row { label, note, right, item, extra, badge: Some("sub") });
-        }
-        if !have.is_empty() {
-            let chosen = m.languages.iter().any(|l| l.code == code && l.selected);
-            let right = Right::Switch(chosen);
-            out.push(Row { label: format!("Always dictate in {name}"), note: "Instead of Auto-Detect".into(), right, item: Some(if chosen { Item::Auto } else { Item::Select(code) }), extra: None, badge: Some("sub") });
         }
     }
     out
@@ -270,8 +208,7 @@ const CARD: Rgba = [28,28,28,255];
 const EDGE: Rgba = [38,38,38,255];
 
 enum Right {
-    /// An archived language; true when it is the one chosen.
-    Parked(bool), Switch(bool), Value(String), Nothing, Pill(&'static str), Chosen, Progress(u32) }
+    Switch(bool), Value(String), Nothing, Pill(&'static str), Chosen, Progress(u32) }
 
 struct Row {
     label: String,
@@ -537,7 +474,7 @@ impl Page<'_> {
             let (y, h) = (self.y, height(r));
             self.y += h;
             let h = h - 8.0 * s;
-            let (x, w) = if r.badge == Some("sub") { (self.x + 30.0 * s, self.w - 30.0 * s) } else { (self.x, self.w) };
+            let (x, w) = (self.x, self.w);
             // only what is on screen is laid out: the language list is long
             if y + h < 0.0 || y > screen {
                 continue;
@@ -550,10 +487,10 @@ impl Page<'_> {
                 fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], (h - 6.0 * s) / 2.0, [255, 255, 255, (16.0 * self.glow) as u8]);
             }
             let icon = r.item.and_then(icon_of);
-            let lead = if icon.is_some() || r.badge.filter(|b| *b != "sub").is_some() { 44.0 * s } else { 0.0 };
+            let lead = if icon.is_some() || r.badge.is_some() { 44.0 * s } else { 0.0 };
                         let peek = if !self.terse { 1.0 } else if over { self.glow } else { 0.0 };
             let top = if r.note.is_empty() { 10.0 } else { 10.0 - 4.0 * peek };
-            if let Some(code) = r.badge.filter(|b| *b != "sub") {
+            if let Some(code) = r.badge {
                 const HUES: [Rgba; 6] = [[52,52,52,255]; 6];
                 let n = code.bytes().map(|b| b as usize).sum::<usize>() % 6;
                 disc(&mut self.pix, x + 31.0 * s, y + h / 2.0, 17.0 * s, HUES[n]);
@@ -569,8 +506,7 @@ impl Page<'_> {
             } * s - lead;
             let free = if let Right::Value(t) = &r.right { w - lead - (t.chars().count() as f32 * 6.5 + 92.0) * s } else { free };
             let label = self.fit(&r.label, free, 14.5);
-            let ink = if matches!(r.right, Right::Parked(_)) { GREY } else { WHITE };
-            self.text(&label, x + 16.0 * s + lead, y + top * s, free, 14.5, ink, false, None);
+            self.text(&label, x + 16.0 * s + lead, y + top * s, free, 14.5, WHITE, false, None);
             if !r.note.is_empty() && peek > 0.05 {
                 let note = self.fit(&format!("\u{200e}{}", r.note), free, 12.0);
                 self.text(&note, x + 16.0 * s + lead, y + (if self.terse { 22.0 } else { 27.0 }) * s, free, 11.5, [138, 138, 138, (255.0 * peek) as u8], false, None);
@@ -594,12 +530,7 @@ impl Page<'_> {
                     }
                     self.text(t, a[0], a[1] + 5.0 * s, a[2], 13.0, [255,255,255,255], true, Some(Align::Center));
                 }
-                Right::Parked(false) => {
-                    let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
-                    fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, if over { 50 } else { 24 }]);
-                    self.text("Select", a[0], a[1] + 5.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
-                }
-                Right::Chosen | Right::Parked(true) => {
+                Right::Chosen => {
                     let (cx, cy) = (x + w - 32.0 * s, y + h / 2.0);
                     let badge = [cx - 12.0 * s, cy - 12.0 * s, 24.0 * s, 24.0 * s];
                     crate::canvas::face(&mut self.pix, badge, 12.0 * s, s, 1.0);
@@ -621,32 +552,6 @@ impl Page<'_> {
             }
             if let Some(item) = r.item {
                 self.hits.push(([x, y, w, h], item));
-            }
-            let language = match (r.item, r.badge) {
-                (Some(Item::Select(code)), Some(badge)) if badge != "sub" => Some(code),
-                (None, Some(badge)) if badge != "sub" => Some(badge),
-                _ => None,
-            };
-            if let Some(code) = language.filter(|_| !translate_ui::TRANSLATION.load(std::sync::atomic::Ordering::Relaxed)) {
-                let item = Item::Archive(code);
-                let parked = matches!(r.right, Right::Parked(_));
-                let hot = self.hover == Some(item);
-                let wide = if hot { 80.0 } else { 32.0 } * s;
-                // stays clear of the bin beside it, which widens when it asks to be sure
-                let bin = match r.extra {
-                    Some((_, Item::Remove(m))) if ARMED.load(std::sync::atomic::Ordering::Relaxed) == m => 86.0,
-                    Some((_, Item::Remove(_))) => 38.0,
-                    _ => 0.0,
-                };
-                let edge = if matches!(r.right, Right::Nothing) { 16.0 } else { 118.0 };
-                let a = [x + w - (edge + bin) * s - wide, y + h / 2.0 - 16.0 * s, wide, 32.0 * s];
-                fill(&mut self.pix, a, 16.0 * s, [255, 255, 255, if hot { 44 } else { 18 }]);
-                if hot {
-                    self.text(if parked { "Restore" } else { "Archive" }, a[0], a[1] + 6.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
-                } else {
-                    self.p.glyph(&mut self.pix, if parked { '\u{E7A7}' } else { '\u{E7B8}' }, a[0] + wide / 2.0, a[1] + 16.0 * s, 13.0 * s, GREY);
-                }
-                self.hits.push((a, item));
             }
             // what can be deleted shows its bin, on both kinds of language
             let doomed = match r.extra {
@@ -701,64 +606,7 @@ impl Page<'_> {
             m.tr.iter().for_each(|v| self.translation_list(&m.query, v));
             return;
         }
-        let row_of = |l: &Lang| {
-            let mut note = if l.native == l.name { String::new() } else { format!("{}\u{200e}  \u{b7}  ", l.native) };
-            note += &match &l.state {
-                State::Installed => if l.archived { "Archived" } else { "Downloaded" }.to_string(),
-                State::Failed(e) => e.clone(),
-                State::Partial(done) => format!("Paused, {} of {} MB kept", mb(*done), l.mb),
-                state @ State::Loading { .. } => progress_note(state),
-                State::Missing => format!("{} MB", l.mb),
-            };
-            if !l.with.is_empty() && matches!(l.state, State::Missing | State::Installed) {
-                note += &format!("  \u{b7}  with {}", l.with);
-            }
-            let (right, item, extra) = match l.state {
-                State::Installed if l.archived => (Right::Parked(l.selected), Some(Item::Select(l.code)), None),
-                State::Installed if l.selected => (Right::Chosen, Some(Item::Select(l.code)), None),
-                State::Installed => (Right::Pill("Select"), Some(Item::Select(l.code)), None),
-                _ => actions(&l.state, l.pack),
-            };
-            Row { label: l.name.to_string(), note, right, item, extra, badge: Some(l.code) }
-        };
-        let query = m.query.to_lowercase();
-        if query.is_empty() && !m.languages.iter().any(|l| matches!(l.state, State::Installed)) {
-            self.welcome(m);
-        }
-        if !query.is_empty() {
-            let found: Vec<Row> = m.languages.iter().filter(|l| l.name.to_lowercase().contains(&query) || l.native.to_lowercase().contains(&query) || l.code == query).map(row_of).collect();
-            if found.is_empty() {
-                self.title("No language by that name");
-            } else {
-                self.title("Results");
-                self.group(with_models(m, found));
-            }
-            return;
-        }
-        let installed: Vec<Row> = m.languages.iter().filter(|l| matches!(l.state, State::Installed) && !l.archived).map(row_of).collect();
-        if !installed.is_empty() {
-            self.title("Downloaded");
-            let auto = if m.languages.iter().any(|l| l.selected) { Right::Pill("Select") } else { Right::Chosen };
-            let mut rows = vec![row("Auto-Detect", "Picks among your active languages", auto, Item::Auto)];
-            rows.extend(installed);
-            self.group(with_models(m, rows));
-        }
-        let parked: Vec<Row> = m.languages.iter().filter(|l| matches!(l.state, State::Installed) && l.archived).map(row_of).collect();
-        if !parked.is_empty() {
-            self.title("Archived, used only when you select it");
-            self.group(with_models(m, parked));
-        }
-        let mine: Vec<Row> = m.languages.iter().filter(|l| l.suggested && !matches!(l.state, State::Installed)).map(row_of).collect();
-        if !mine.is_empty() {
-            self.title("For your keyboards");
-            self.group(with_models(m, mine));
-        }
-        let mut others: Vec<&Lang> = m.languages.iter().filter(|l| !l.suggested && !matches!(l.state, State::Installed)).collect();
-        others.sort_by_key(|l| l.name);
-        if !others.is_empty() {
-            self.title("All languages");
-            self.group(with_models(m, others.into_iter().map(row_of).collect()));
-        }
+        self.speech_models(m);
     }
 
     /// The first run: one button that fetches what this PC's keyboards call for.

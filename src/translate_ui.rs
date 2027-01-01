@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
 
 use super::*;
+use super::models_ui::{Mark, Tile};
 
 /// The edit box is on the input card: the card does not draw its own text then.
 pub static EDITING: AtomicBool = AtomicBool::new(false);
@@ -137,43 +138,42 @@ impl Page<'_> {
         let q = query.to_lowercase();
         let row_of = |(i, l): (usize, &TrLang)| {
             let size = mb(l.bytes);
-            let note = match &l.state {
-                State::Installed if l.used => format!("Your dictation is translated into this  \u{b7}  {size}"),
-                State::Installed => format!("Ready offline  \u{b7}  {size}"),
-                State::Partial(have) => format!("{} of {size} kept", mb(*have)),
-                State::Failed(e) => e.clone(),
-                State::Missing => size,
-                loading => progress_note(loading),
-            };
-            // the same buttons as the speech models: pause, resume, cancel, and the bin
-            let bin = Some(("Delete", Item::TrRemove(l.code, i)));
-            let drop = Some(("Discard", Item::TrStop(l.code)));
-            let (right, item, extra) = match &l.state {
-                State::Installed if l.used => (Right::Chosen, Item::TrUse(l.code), bin),
-                State::Installed => (Right::Pill("Translate to"), Item::TrUse(l.code), bin),
-                State::Loading { done, total, .. } => (Right::Progress((done * 100 / (*total).max(1)).min(99) as u32), Item::TrPause(l.code), Some(("Cancel", Item::TrStop(l.code)))),
-                State::Partial(_) => (Right::Pill("Resume"), Item::TrFetch(l.code), drop),
-                State::Failed(_) => (Right::Pill("Retry"), Item::TrFetch(l.code), drop),
-                State::Missing => (Right::Pill("Download"), Item::TrFetch(l.code), None),
-            };
-            Row { label: l.name.clone(), note, right, item: Some(item), extra, badge: Some(l.code) }
+            let note = if l.used { format!("Your dictation is translated into this  \u{b7}  {size}") } else { format!("Ready offline  \u{b7}  {size}") };
+            let right = if l.used { Right::Chosen } else { Right::Pill("Translate to") };
+            // the same bin as the speech models
+            Row { label: l.name.clone(), note, right, item: Some(Item::TrUse(l.code)), extra: Some(("Delete", Item::TrRemove(l.code, i))), badge: Some(l.code) }
         };
         let all = || v.list.iter().enumerate();
         let here = |l: &TrLang| matches!(l.state, State::Installed);
-        let groups: [(&str, Vec<Row>); 3] = if q.is_empty() {
-            [("On this PC", all().filter(|(_, l)| here(l)).map(row_of).collect()),
-             ("For your keyboards", all().filter(|(_, l)| !here(l) && l.mine).map(row_of).collect()),
-             ("All languages", all().filter(|(_, l)| !here(l) && !l.mine).map(row_of).collect())]
-        } else {
-            [("Results", all().filter(|(_, l)| l.name.to_lowercase().contains(&q) || l.code == q).map(row_of).collect()), ("", Vec::new()), ("", Vec::new())]
+        let tile = |l: &TrLang| {
+            let size = mb(l.bytes);
+            let (mark, item, cancel, note) = match &l.state {
+                State::Loading { queued: true, .. } => (Mark::Busy(0), Item::TrPause(l.code), Some(Item::TrStop(l.code)), "Waiting for its turn".to_string()),
+                State::Loading { done, total, .. } => {
+                    let pc = (done * 100 / (*total).max(1)).min(99) as u32;
+                    (Mark::Busy(pc), Item::TrPause(l.code), Some(Item::TrStop(l.code)), format!("{pc}%  \u{b7}  {} of {}", mb(*done), mb(*total)))
+                }
+                State::Partial(have) => (Mark::Resume, Item::TrFetch(l.code), Some(Item::TrStop(l.code)), format!("Paused, {} kept", mb(*have))),
+                State::Failed(e) => (Mark::Resume, Item::TrFetch(l.code), Some(Item::TrStop(l.code)), e.clone()),
+                _ => (Mark::Get, Item::TrFetch(l.code), None, size),
+            };
+            Tile { code: l.code, name: l.name.clone(), note, mark, item, cancel }
         };
-        if groups.iter().all(|g| g.1.is_empty()) {
+        let found = |l: &TrLang| l.name.to_lowercase().contains(&q) || l.code == q;
+        let shown = |l: &TrLang| q.is_empty() || found(l);
+        if !v.list.iter().any(shown) {
             self.title("No language by that name");
         }
-        for (title, rows) in groups {
-            if !rows.is_empty() {
+        let installed: Vec<Row> = all().filter(|(_, l)| here(l) && shown(l)).map(row_of).collect();
+        if !installed.is_empty() {
+            self.title("On this PC");
+            self.group(installed);
+        }
+        for (title, mine) in [("For your keyboards", true), ("Add a language", false)] {
+            let tiles: Vec<Tile> = v.list.iter().filter(|l| !here(l) && l.mine == mine && shown(l)).map(tile).collect();
+            if !tiles.is_empty() {
                 self.title(title);
-                self.group(rows);
+                self.grid(None, tiles);
             }
         }
     }

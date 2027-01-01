@@ -171,6 +171,7 @@ pub fn render(dir: &Path) {
     model.tab = Tab::Languages;
     *settings::OPEN.lock().unwrap() = "fa";
     page("languages.png", &model, &mut p, 0.0);
+    let _ = settings::draw(&mut p, &model, 885, 2100, 1.5, 0.0, false).0.save_png(dir.join("languages_tall.png"));
     let kept = model.languages.clone();
     model.languages.iter_mut().for_each(|l| (l.state, l.selected, l.archived) = (State::Missing, false, false));
     *settings::OPEN.lock().unwrap() = "";
@@ -192,6 +193,11 @@ pub fn render(dir: &Path) {
         let _ = settings::draw(&mut p, &model, 885, 840, 1.5, 0.0, false).0.save_png(dir.join(format!("first-{step}.png")));
     }
     model.onboard = None;
+    // a language with several models, opened, before any of them is here
+    model.packs.iter_mut().for_each(|x| x.state = State::Missing);
+    *settings::OPEN.lock().unwrap() = "en";
+    let _ = settings::draw(&mut p, &model, 885, 1500, 1.5, 0.0, false).0.save_png(dir.join("languages_open.png"));
+    *settings::OPEN.lock().unwrap() = "";
     model.packs = all;
     model.packs = packs;
     model.languages = kept;
