@@ -59,7 +59,9 @@ private fun SettingsActivity.chooseFile() = ask(
 
 private fun SettingsActivity.save(format: String) {
     Transcriber.saving = format
-    val name = Transcriber.name.substringBeforeLast('.')
+    // a translation is saved beside the original's name, as players expect it: film.fa.srt
+    val name = Transcriber.name.substringBeforeLast('.') +
+        if (Transcriber.isTranslated(this)) ".${Transcriber.toldInto}" else ""
     val kind = if (format == "txt") "text/plain" else "application/octet-stream"
     ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType(kind).putExtra(Intent.EXTRA_TITLE, "$name.$format"),
         SettingsActivity.SAVE_FILE)
@@ -142,7 +144,7 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
                 val words = Transcriber.words
                 if (words.length != shown) {
                     shown = words.length
-                    val all = if (words.isEmpty()) "" else Transcriber.render(this, "txt")
+                    val all = if (words.isEmpty()) "" else Transcriber.preview(this)
                     // while it works the newest words are the ones worth seeing
                     text.text = if (state == Transcriber.WORKING) all.takeLast(600) else all.take(1500)
                     text.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
@@ -150,7 +152,10 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
             }
         }
     }
-    if (state == Transcriber.DONE) subtitleLines(page)
+    if (state == Transcriber.DONE) {
+        retellCard(page)
+        subtitleLines(page)
+    }
     if (state != Transcriber.WORKING) {
         ui.title(page, "Options")
         val spoken = listOf("" to "Auto-Detect") + Models.installed(this).map { it to Models.name(it) }
@@ -162,6 +167,60 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
             "standard", listOf("standard" to "Standard", "short" to "Short", "words" to "Word by word")) { redraw() }
         ui.note(page, "My words, paragraphs and Mixed speech from Dictation apply to files too.")
     }
+}
+
+/** Translating the finished file: into which language, getting what it needs, and how far it is. */
+private fun SettingsActivity.retellCard(page: LinearLayout) {
+    val into = Transcriber.into(this)
+    val shown = Transcriber.isTranslated(this)
+    val busy = Transcriber.translating
+    val card = ui.card(page, "globe", "Translate", when {
+        busy -> "Starting"
+        Transcriber.trouble.isNotEmpty() -> Transcriber.trouble
+        shown -> "In ${Models.name(into)}. Copy, Share and Save use it."
+        else -> "The subtitles in another language, made on this phone"
+    })
+    if (busy) {
+        val bar = Bar(this)
+        ui.add(card.body, bar, 10)
+        ui.actions(card.body, listOf("Stop" to { Transcriber.stop() }))
+        var last = -1
+        live.add {
+            if (!Transcriber.translating) redraw()
+            else if (Transcriber.translated != last) {
+                last = Transcriber.translated
+                bar.percent = last
+                card.hint.text = "$last% into ${Models.name(into)}. You can leave the app; it goes on."
+            }
+        }
+        return
+    }
+    val installed = Translation.installed(this)
+    if (installed.isEmpty()) {
+        ui.actions(card.body, listOf("Get translation languages" to { go("languages", 1) }))
+        return
+    }
+    ui.chips(card.body, listOf("" to "Original") + installed.map { it to Models.name(it) }, { Transcriber.into(this) },
+        listOf("More" to { go("languages", 1) })) {
+        prefs().edit().putString("fileInto", it).apply()
+        redraw()
+    }
+    if (into.isEmpty()) return
+    val spoken = if (shown) emptyList() else Transcriber.spokenBesides(this, into)
+    val ready = spoken.all { Translation.ready(this, it, into) }
+    if (!shown && ready && spoken.isNotEmpty()) {
+        ui.actions(card.body, listOf("Translate into ${Models.name(into)}" to {
+            Transcriber.translate(this)
+            redraw()
+        }))
+    }
+    if (!shown && spoken.isEmpty()) ui.note(page, "This file is already in ${Models.name(into)}.")
+    if (!ready) {
+        packStatus(page, into, spoken + into)
+        live.add { if (spoken.all { Translation.ready(this, it, into) }) redraw() }
+    }
+    ui.option(page, "text", "Keep the original line", "What was said, with the translation under it", "fileBoth", false)
+    ui.link(page, "Tone, speaker and regional form") { go("dictation", 2) }
 }
 
 // ---- Languages ----

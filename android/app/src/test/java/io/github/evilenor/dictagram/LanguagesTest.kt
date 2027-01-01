@@ -26,6 +26,14 @@ class LanguagesTest {
         assertEquals("en", Languages.other("fa", ""))
     }
 
+    @Test fun saysHowATranslationShouldSound() {
+        assertEquals(0, Languages.mask("fa", "", "", "", 0))
+        assertEquals(1 or 8 or 4 or 128, Languages.mask("es", "f", "many", "formal", 1))
+        // a form the language does not have falls back to one it has
+        assertEquals(32 or 64 or 2 or 128, Languages.mask("fr", "m", "m", "informal", 9))
+        assertEquals(0, Languages.mask("fa", "", "", "", 3))
+    }
+
     @Test fun everyNeededFileIsPublished() {
         val names = TRANSLATE_PACKS.map { it.name }.toSet()
         assertTrue(names.containsAll(Languages.needed("fa", "en")))

@@ -25,7 +25,8 @@ object Native {
     external fun renderCues(cues: String, format: String): String
     external fun cancel(speech: Long)
     external fun translatorOpen(dir: String, from: String, to: String, threads: Int): Long
-    external fun translate(translator: Long, text: String, beam: Int): String
+    /** [mask]: how it should sound, see [Languages.mask] */
+    external fun translate(translator: Long, text: String, beam: Int, mask: Int): String
     external fun translatorClose(translator: Long)
     external fun panelNew(): Long
     external fun panelDraw(

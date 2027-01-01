@@ -281,12 +281,16 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_renderCues<'a>(
 ) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
         let (cues, format) = (read(env, &cues)?, read(env, &format)?);
+        // a line and its translation travel as one cue: two lines where the format has them, else one
+        let two = !matches!(format.as_str(), "lrc" | "json" | "txt");
         let cues: Vec<dictagram::subs::Cue> = cues
             .split('\u{1f}')
             .filter_map(|row| {
                 let mut field = row.splitn(3, '\u{1e}');
                 let (start, end) = (field.next()?.parse().ok()?, field.next()?.parse().ok()?);
-                Some(dictagram::subs::Cue { start, end, lines: vec![field.next()?.to_string()] })
+                let text = field.next()?;
+                let lines = if two { text.split('\n').map(str::to_string).collect() } else { vec![text.replace('\n', " / ")] };
+                Some(dictagram::subs::Cue { start, end, lines })
             })
             .collect();
         give(env, &dictagram::dressed(&format, &cues))
@@ -311,12 +315,12 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_translatorOpen<'
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_translate<'a>(
-    mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, text: JString<'a>, beam: jint,
+    mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, text: JString<'a>, beam: jint, mask: jint,
 ) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
         let text = read(env, &text)?;
         let t: &mut Translator = at(h)?;
-        let options = TranslateOptions { beam: beam.clamp(1, 4) as usize, ..Default::default() };
+        let options = TranslateOptions { beam: beam.clamp(1, 4) as usize, ctrl_mask: mask as u16, ..Default::default() };
         give(env, &t.translate_with_options(&text, options))
     })
 }

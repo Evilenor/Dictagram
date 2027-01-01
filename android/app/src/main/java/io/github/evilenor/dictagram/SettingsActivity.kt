@@ -111,7 +111,11 @@ class SettingsActivity : Activity() {
         @Suppress("DEPRECATION")
         val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
         intent.action = null
-        Transcriber.choose(this, uri)
+        chosen(uri)
+    }
+
+    private fun chosen(uri: Uri) {
+        if (!Transcriber.choose(this, uri)) toast("Still working on ${Transcriber.name}. Stop it first.")
         go("transcribe")
     }
 
@@ -119,10 +123,7 @@ class SettingsActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
-        if (requestCode == PICK_FILE) {
-            Transcriber.choose(this, uri)
-            go("transcribe")
-        }
+        if (requestCode == PICK_FILE) chosen(uri)
         if (requestCode == SAVE_FILE) Transcriber.write(this, uri)
         if (requestCode == SAVE_AUDIO) saveAudio(uri)
         if (requestCode == SAVE_HISTORY) {
@@ -175,7 +176,12 @@ class SettingsActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (section != "dictation") show("dictation")
+        // an open History card folds first, then the way leads home, then out
+        if (section == "history" && historyOpen.isNotEmpty()) {
+            historyOpen = ""
+            Player.stop()
+            redraw()
+        } else if (section != "dictation") show("dictation")
         else @Suppress("DEPRECATION") super.onBackPressed()
     }
 

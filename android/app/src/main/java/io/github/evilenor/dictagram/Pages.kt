@@ -120,7 +120,29 @@ private fun SettingsActivity.translateTab(page: LinearLayout) {
     targetCard(page, true)
     ui.option(page, "text", "Type the original too", "The words as spoken, then the translation", "keepOriginal", false)
     ui.option(page, "clock", "Translate while I speak", "Small phones translate when you finish", "livePreview", true)
+    sounds(page)
     ui.note(page, "The translate key on the keyboard also translates what you typed or selected.")
+}
+
+/** The translator's own choices: who speaks, to whom, how politely, and which written form. */
+private fun SettingsActivity.sounds(page: LinearLayout) {
+    ui.title(page, "How it sounds")
+    ui.note(page, "For dictation, typed text and files. A language with no such difference ignores the choice.")
+    ui.pick(page, "mic", "I am", "", "trSpeaker", "", listOf("" to "Not said", "m" to "A man", "f" to "A woman"))
+    ui.pick(page, "globe", "I am speaking to", "", "trListener", "",
+        listOf("" to "Not said", "m" to "A man", "f" to "A woman", "many" to "Several people"))
+    ui.pick(page, "words", "Tone", "", "trTone", "",
+        listOf("" to "As it comes", "formal" to "Formal", "informal" to "Casual"))
+    val target = Translation.target(this)
+    // the forms of the language translated into; of every one on the phone when none is set
+    val languages = if (target.isNotEmpty()) listOf(target) else Translation.installed(this)
+    for (language in languages) {
+        val forms = Languages.FORMS[language] ?: continue
+        ui.pick(page, "text", "${Models.name(language)} as written in", "", "trForm.$language", "0",
+            forms.mapIndexed { i, form -> "$i" to form })
+    }
+    ui.pick(page, "go", "Quality", "Best weighs more readings of each sentence and takes longer", "trQuality", "auto",
+        listOf("auto" to "Automatic", "fast" to "Fast", "best" to "Best"))
 }
 
 internal fun megabytes(bytes: Long) = "${(bytes + 999_999) / 1_000_000} MB"
@@ -139,9 +161,9 @@ internal fun SettingsActivity.targetCard(page: LinearLayout, more: Boolean) {
     if (target.isNotEmpty()) packStatus(page, target)
 }
 
-/** "Persian \u21c4 English": whether both sides are on the phone, and getting them. */
-internal fun SettingsActivity.packStatus(page: LinearLayout, target: String) {
-    val pair = Translation.pair(this, target)
+/** "Persian \u21c4 English": whether both sides are on the phone, and getting them. [pair] ends with [target]. */
+internal fun SettingsActivity.packStatus(page: LinearLayout, target: String,
+    pair: List<String> = Translation.pair(this, target)) {
     val from = pair.dropLast(1).joinToString(", ") { Models.name(it) }
     val card = ui.card(page, "download", "$from  \u21c4  ${Models.name(target)}", " ")
     val bar = Bar(this)
@@ -238,7 +260,7 @@ private fun SettingsActivity.wordsTab(page: LinearLayout) {
         Dictionaries.forget(this)
         toast("Learned words forgotten")
     }))
-    ui.note(page, "Lists: FrequencyWords (CC BY-SA 4.0); Azerbaijani from LocalDoc (MIT).")
+    ui.note(page, "Lists: FrequencyWords (CC BY-SA 4.0).")
 }
 
 /** One language's word list: getting it, or taking it off the phone. */
@@ -339,6 +361,31 @@ private val NEWS = listOf(
     "On-device translation of speech and typed text",
 )
 
+private val BUILT_ON = listOf(
+    Triple("TinyASR models", "Speech recognition by Telegram", "https://huggingface.co/TelegramMessenger/TinyASR"),
+    Triple("tinyasr engine", "Rust, by dkaraush, Apache-2.0", "https://github.com/dkaraush/tinyasr"),
+    Triple("tinytranslate", "Translation, by dkaraush, Apache-2.0", "https://github.com/dkaraush/tinytranslate"),
+    Triple("Telegram for Android", "Icons and type, GPL-2.0+", "https://github.com/DrKLO/Telegram"),
+    Triple("Silero VAD", "Speech detection, MIT", "https://github.com/snakers4/silero-vad"),
+    Triple("FrequencyWords", "Word lists, CC BY-SA 4.0", "https://github.com/hermitdave/FrequencyWords"),
+)
+
+/** One credit: who, what they gave, and a tap to their page. */
+private fun SettingsActivity.credit(into: LinearLayout, name: String, gives: String, url: String) {
+    val row = ui.column().apply {
+        minimumHeight = ui.dp(48)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6))
+        background = ui.ripple(ui.shape(0, 12), 12)
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { open(url) }
+        addView(ui.label(name, 14f, Palette.LINK, true))
+        addView(ui.label(gives, 12.5f, Palette.GREY))
+    }
+    ui.add(into, row, 4)
+}
+
 // One text, split when shown: written as a list of separate strings it crashed this page on Android 6, where the
 // instruction the build picks for such an array (filled-new-array/range) handed back nothing.
 private const val PRIVACY =
@@ -404,14 +451,8 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     ))
 
     val built = ui.card(page, "info", "Built on")
-    ui.actions(built.body, listOf(
-        "TinyASR models" to { open("https://huggingface.co/TelegramMessenger/TinyASR") },
-        "tinyasr engine" to { open("https://github.com/dkaraush/tinyasr") },
-        "tinytranslate" to { open("https://github.com/dkaraush/tinytranslate") },
-        "Silero VAD" to { open("https://github.com/snakers4/silero-vad") },
-        "FrequencyWords" to { open("https://github.com/hermitdave/FrequencyWords") },
-        "Azerbaijani words" to { open("https://huggingface.co/datasets/LocalDoc/azerbaijani_words_frequency") },
-    ))
+    // named as on the desktop, each with what it gives
+    for ((name, gives, url) in BUILT_ON) credit(built.body, name, gives, url)
     // the legal notices: the added terms ask every copy to keep this credit line here
     val legal = ui.card(page, "file", "License", "Free software, GPL-3.0 or later")
     ui.add(legal.body, ui.label("Based on Dictagram by Evilenor, https://github.com/Evilenor/Dictagram", 13f, Palette.GREY), 8)

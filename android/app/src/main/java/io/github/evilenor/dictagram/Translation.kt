@@ -63,6 +63,26 @@ object Translation {
     /** the languages that are wholly on the phone */
     fun installed(c: Context) = languages.filter { has(c, it) }
 
+    /** how this person wants translations into [to] to sound, see [Languages.mask] */
+    fun mask(c: Context, to: String): Int {
+        val p = Models.prefs(c)
+        return Languages.mask(to, p.getString("trSpeaker", "") ?: "", p.getString("trListener", "") ?: "",
+            p.getString("trTone", "") ?: "", p.getString("trForm.$to", "0")?.toIntOrNull() ?: 0)
+    }
+
+    /** a small phone translates only once the speaking is over, and with the quick search */
+    fun weak(c: Context) = Runtime.getRuntime().availableProcessors() <= 4 ||
+        (c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
+
+    /** how many readings the translator weighs: more reads better and takes longer */
+    fun beam(c: Context) = when (Models.prefs(c).getString("trQuality", "auto")) {
+        "fast" -> 1
+        "best" -> 4
+        else -> if (weak(c)) 1 else 2
+    }
+
+    fun threads() = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+
     /**
      * The languages a translation into [to] is made between: what this person speaks (or English, or Persian,
      * for typed text going back) and, last, [to] itself.
@@ -131,11 +151,8 @@ class Translator(private val context: Context) {
     private var handle = 0L // translate thread only
     private var pair = "" // translate thread only
     private var waiting: Runnable? = null // main thread only
-    private val cores = Runtime.getRuntime().availableProcessors()
 
-    /** a small phone translates only once the speaking is over, with the quick search */
-    val weak = cores <= 4 ||
-        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
+    val weak = Translation.weak(context)
 
     // the model gives its memory back after two idle minutes
     private val unload = Runnable { close() }
@@ -146,16 +163,17 @@ class Translator(private val context: Context) {
         pair = ""
     }
 
-    private fun job(from: String, to: String, text: String, done: (String?) -> Unit) = Runnable {
+    private fun job(from: String, to: String, text: String, quick: Boolean, done: (String?) -> Unit) = Runnable {
         val out = try {
             val before = SystemClock.uptimeMillis()
             val loading = pair != "$from-$to"
             if (loading) {
                 close()
-                handle = Native.translatorOpen(Translation.dir(context).path, from, to, (cores / 2).coerceIn(1, 4))
+                handle = Native.translatorOpen(Translation.dir(context).path, from, to, Translation.threads())
                 pair = "$from-$to"
             }
-            Native.translate(handle, text, if (weak) 1 else 2).also {
+            val beam = Translation.beam(context)
+            Native.translate(handle, text, if (quick) minOf(beam, 2) else beam, Translation.mask(context, to)).also {
                 // numbers only, never the words: how fast this phone is
                 val took = SystemClock.uptimeMillis() - before
                 Log.i("Dictagram", "translate $from-$to: ${text.length} chars, $took ms, loaded now: $loading")
@@ -173,13 +191,13 @@ class Translator(private val context: Context) {
     fun translate(from: String, to: String, text: String, done: (String?) -> Unit) {
         waiting?.let { thread.removeCallbacks(it) }
         waiting = null
-        thread.post(job(from, to, text, done))
+        thread.post(job(from, to, text, false, done))
     }
 
     /** For words still being spoken: a newer text replaces one that has not been started. */
     fun preview(from: String, to: String, text: String, done: (String?) -> Unit) {
         waiting?.let { thread.removeCallbacks(it) }
-        waiting = job(from, to, text, done).also { thread.post(it) }
+        waiting = job(from, to, text, true, done).also { thread.post(it) }
     }
 
     fun drop() {

@@ -102,6 +102,10 @@ class Voice(
     @Volatile private var turn = 0
     /** the last dictation that something other than the person ended: its recording waits in History */
     @Volatile private var interrupted = 0
+    /** the words and language it had got to, kept with that recording, or alone when none is recorded */
+    @Volatile private var cut = "" to ""
+    /** a dictation is under way: main thread only */
+    private var dictating = false
     private var samples = 0 // speech thread only
     private var work = 0L // speech thread only: ms spent recognizing
     private var pace = Pace.CAREFUL // speech thread only
@@ -163,6 +167,7 @@ class Voice(
         val record = keep && History.on(context) && History.keepAudio(context) > 0
         state = ""; message = ""; level = 0f; paused = false; finishing = false; spoken = ""
         born = SystemClock.uptimeMillis()
+        dictating = true
         // a recording being played back would be heard by the microphone
         Player.pause()
         engine.removeCallbacks(unload)
@@ -189,7 +194,12 @@ class Voice(
 
     /** Thrown away by the person; [keep] when something else ended it, or when the recognizer had failed. */
     fun cancel(keep: Boolean = false) {
-        if (keep || message.isNotEmpty()) interrupted = turn
+        // a second cancel must not take the mark off the dictation the first one ended
+        if (dictating && (keep || message.isNotEmpty())) {
+            cut = text() to spoken
+            interrupted = turn
+        }
+        dictating = false
         turn++
         listening = false
         synchronized(waiting) { waiting.clear() }
@@ -220,8 +230,9 @@ class Voice(
 
     /** A dictation that will not be typed: its recording stays only if the person did not throw it away. */
     private fun spare(id: Int, keep: Boolean, audio: String, text: String = "", language: String = "") {
-        if (keep && (id == turn || id == interrupted)) History.add(context, text, language, audio)
-        else History.discard(context, audio)
+        if (!keep || (id != turn && id != interrupted)) return History.discard(context, audio)
+        if (text.isEmpty() && id == interrupted) History.add(context, cut.first, cut.second, audio)
+        else History.add(context, text, language, audio)
     }
 
     /** speech thread only: at most two seconds of what is waiting; true when more is left */
@@ -335,6 +346,10 @@ class Voice(
         rest()
         val text = done.substringAfter('\u001f')
         val language = done.substringBefore('\u001f')
-        main.post { if (id == turn) typed(text, language, audio) else spare(id, keep, audio, text, language) }
+        main.post {
+            if (id != turn) return@post spare(id, keep, audio, text, language)
+            dictating = false
+            typed(text, language, audio)
+        }
     }
 }

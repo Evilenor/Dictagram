@@ -169,6 +169,33 @@ class DictagramIme : InputMethodService() {
 
     override fun onEvaluateFullscreenMode() = false
 
+    /** Something lies over the keys: Back puts that away first, and only the next Back the keyboard. */
+    private fun covered() = panel?.visibility == View.VISIBLE || emoji?.visibility == View.VISIBLE ||
+        clips?.visibility == View.VISIBLE
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown && covered()) {
+            event.startTracking()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.isTracking && !event.isCanceled && covered()) {
+            // emoji and clipboard close over a dictation, which goes on; the next Back ends it
+            if (emoji?.visibility == View.VISIBLE || clips?.visibility == View.VISIBLE) backToKeys()
+            else {
+                val spoke = voice.text().isNotBlank() && !incognito && History.on(this)
+                voice.cancel(keep = true)
+                showKeys()
+                if (spoke) tell("Not typed. The words are in History.")
+            }
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     override fun onStartInput(info: EditorInfo, restarting: Boolean) {
         super.onStartInput(info, restarting)
         // also for places with no keyboard: a copy made there must not stay under the last field's rule

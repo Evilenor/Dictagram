@@ -13,12 +13,15 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.util.Log
 import java.io.IOException
 import java.nio.ByteOrder
+import java.util.concurrent.Executors
 
 /** A sound or video file to text and subtitles, all on the phone. One file at a time. */
 object Transcriber {
@@ -50,55 +53,127 @@ object Transcriber {
     /** the format waiting while the person chooses where to save it */
     @Volatile var saving = "srt"
 
+    /** the language the file was heard in, "" while unknown */
+    @Volatile private var language = ""
+    /** the finished file's lines with a translation under each, see [retell]; "" while there is none */
+    @Volatile private var told = ""
+    /** the language [told] is in */
+    @Volatile var toldInto = ""
+        private set
+    // what [told] was made from: a fixed line or another way of sounding makes it stale
+    @Volatile private var toldOf = ""
+    private var toldMask = 0
+    @Volatile var translating = false
+        private set
+    /** percent of the sentences translated */
+    @Volatile var translated = 0
+        private set
+    /** why a translation did not finish */
+    @Volatile var trouble = ""
+        private set
+
+    val busy get() = state == WORKING || translating
+
     fun style(c: Context) = Models.prefs(c).getString("subStyle", "standard") ?: "standard"
 
-    fun choose(c: Context, uri: Uri) {
-        if (state == WORKING) return
-        source = uri
-        name = displayName(c, uri)
+    private fun forget() {
         words = ""
         edited = ""
+        told = ""
+        toldInto = ""
+        trouble = ""
+        language = ""
         percent = 0
         note = ""
+    }
+
+    /** False while another file is being worked on. */
+    fun choose(c: Context, uri: Uri): Boolean {
+        if (busy) return false
+        source = uri
+        name = displayName(c, uri)
+        forget()
         state = READY
+        return true
     }
 
     fun clear() {
-        if (state == WORKING) return
+        if (busy) return
         source = null
-        words = ""
-        edited = ""
-        note = ""
+        forget()
         state = IDLE
     }
 
     fun start(c: Context) {
         val uri = source ?: return
-        if (state == WORKING) return
+        if (busy) return
+        forget()
         state = WORKING
-        percent = 0
-        words = ""
-        edited = ""
         note = "Reading the file\u2026"
         stopped = false
         val service = Intent(c, TranscribeService::class.java)
         // the right to read a shared file lasts as long as the service does; the service reads it from here
         if (uri.scheme == "content") service.setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(service) else c.startService(service)
-        } catch (e: RuntimeException) {
-            Log.w("Dictagram", "transcribe: $e", e)
-            fail("Android did not let it start. Choose the file again.")
-        }
+        if (!launch(c, service)) fail("Android did not let it start. Choose the file again.")
+    }
+
+    private fun launch(c: Context, service: Intent): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(service) else c.startService(service)
+        true
+    } catch (e: RuntimeException) {
+        Log.w("Dictagram", "transcribe: $e", e)
+        false
     }
 
     fun stop() {
         stopped = true
     }
 
-    /** The whole file in one of the formats "srt", "vtt", "txt", "lrc" or "json". */
-    fun render(c: Context, format: String) =
+    /** the language chosen on the page to translate the file into, "" for none */
+    fun into(c: Context) = Models.prefs(c).getString("fileInto", "") ?: ""
+
+    /** The translation in use: chosen on the page, made, and still true of the lines and of how to sound. */
+    private fun shown(c: Context): String? {
+        val into = into(c)
+        if (told.isEmpty() || into != toldInto || toldMask != Translation.mask(c, into)) return null
+        return told.takeIf { toldOf == packed(c) }
+    }
+
+    fun isTranslated(c: Context) = shown(c) != null
+
+    /** The languages of the file's sentences that a translation into [into] is made from. */
+    fun spokenBesides(c: Context, into: String): List<String> {
+        val lines = unpackLines(packed(c))
+        return sentences(lines).map { r -> Languages.guess(joined(lines.slice(r).map { it.text }), language) }
+            .filter { it != into && it in Translation.languages }.distinct()
+    }
+
+    fun translate(c: Context) {
+        if (state != DONE || translating || into(c).isEmpty()) return
+        translating = true
+        translated = 0
+        trouble = ""
+        stopped = false
+        if (!launch(c, Intent(c, TranscribeService::class.java).setAction(TranscribeService.TRANSLATE))) {
+            translating = false
+            trouble = "Android did not let it start. Try again."
+        }
+    }
+
+    private fun own(c: Context, format: String) =
         if (corrected(c)) Native.renderCues(edited, format) else Native.subtitles(words, format, style(c))
+
+    /** The whole file in one of the formats "srt", "vtt", "txt", "lrc" or "json", translated if that is shown. */
+    fun render(c: Context, format: String): String {
+        val lines = shown(c) ?: return own(c, format)
+        if (!Models.prefs(c).getBoolean("fileBoth", false)) return Native.renderCues(saidOnly(lines), format)
+        // as plain text, the whole of one and then the whole of the other reads best
+        return if (format == "txt") own(c, "txt").trimEnd() + "\n\n" + Native.renderCues(saidOnly(lines), "txt")
+        else Native.renderCues(lines, format)
+    }
+
+    /** the words for the card on the page: the translation alone when one is shown */
+    fun preview(c: Context) = shown(c)?.let { Native.renderCues(saidOnly(it), "txt") } ?: own(c, "txt")
 
     /** Lines cut another way are other lines; going back to the style brings the corrections back. */
     fun corrected(c: Context) = edited.isNotEmpty() && editedStyle == style(c)
@@ -140,6 +215,13 @@ object Transcriber {
         state = FAILED
     }
 
+    /** A file that failed or was stopped halfway keeps what was read of it. */
+    private fun partly(why: String) {
+        if (words.isEmpty()) return fail(why)
+        note = "$why. What was read is here."
+        state = DONE
+    }
+
     private fun time(seconds: Double): String {
         val s = seconds.toLong()
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
@@ -152,6 +234,7 @@ object Transcriber {
         var lang = ""
         val all = StringBuilder()
         var length = 0.0
+        var reached = 0.0
         val started = System.nanoTime()
         try {
             if (!Models.ready(c)) return fail("Download a language first")
@@ -166,8 +249,10 @@ object Transcriber {
                     length = total
                     val answer = Native.transcribe(speech, pcm, n, rate, forced, lang)
                     lang = add(all, answer, from)
+                    language = lang
                     words = all.toString()
                     val done = from + n.toDouble() / rate
+                    reached = done
                     percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
                     note = if (total > 0) "${time(done)} of ${time(total)}" else time(done)
                     moved()
@@ -175,8 +260,11 @@ object Transcriber {
                 !stopped
             }
             if (stopped) {
-                note = "Stopped"
-                state = READY
+                if (words.isNotEmpty()) partly("Stopped at ${time(reached)}")
+                else {
+                    note = "Stopped"
+                    state = READY
+                }
             } else if (words.isEmpty()) {
                 fail("No speech was found in this file")
             } else {
@@ -191,11 +279,58 @@ object Transcriber {
             state = READY
         } catch (e: Exception) {
             Log.w("Dictagram", "transcribe: $e", e)
-            fail("This file could not be read on this phone (${e.message ?: e.javaClass.simpleName})")
+            partly("This file could not be read on this phone (${e.message ?: e.javaClass.simpleName})")
         } catch (e: OutOfMemoryError) {
-            fail("This phone ran out of memory for this file")
+            partly("This phone ran out of memory for this file")
         } finally {
             if (speech != 0L) Native.close(speech)
+        }
+    }
+
+    /** Runs on the service's thread: sentence by sentence, each line keeping its time. */
+    fun retellFile(c: Context, moved: () -> Unit) {
+        val into = into(c)
+        val source = packed(c)
+        val mask = Translation.mask(c, into)
+        val beam = Translation.beam(c)
+        val open = HashMap<String, Long>()
+        val started = System.nanoTime()
+        try {
+            val lines = unpackLines(source)
+            val groups = sentences(lines)
+            val out = ArrayList<Line>()
+            for ((n, group) in groups.withIndex()) {
+                // dictation comes first
+                while (Voice.listening && !stopped) Thread.sleep(200)
+                if (stopped) return
+                val part = lines.slice(group)
+                val text = joined(part.map { it.text })
+                val from = Languages.guess(text, language)
+                if (from == into || from !in Translation.languages) out.addAll(part)
+                else {
+                    if (!Translation.ready(c, from, into)) throw IOException("${Models.name(from)} is not downloaded")
+                    val handle = open.getOrPut(from) {
+                        Native.translatorOpen(Translation.dir(c).path, from, into, Translation.threads())
+                    }
+                    out.addAll(retell(part, Native.translate(handle, text, beam, mask)))
+                }
+                translated = (n + 1) * 100 / groups.size
+                moved()
+            }
+            told = packLines(out)
+            toldOf = source
+            toldInto = into
+            toldMask = mask
+            // numbers only: what was said is never written to the log
+            Log.i("Dictagram", "translated ${lines.size} lines in ${(System.nanoTime() - started) / 1_000_000} ms")
+        } catch (e: Exception) {
+            Log.w("Dictagram", "translate file: $e", e)
+            trouble = "The translation stopped: ${e.message ?: e.javaClass.simpleName}"
+        } catch (e: OutOfMemoryError) {
+            trouble = "This phone ran out of memory for the translation"
+        } finally {
+            open.values.forEach { Native.translatorClose(it) }
+            translating = false
         }
     }
 
@@ -347,38 +482,50 @@ object Transcriber {
     }
 }
 
-/** Keeps the app alive, with a note in the shade, while a file is being transcribed. */
+/** Keeps the app alive, with a note in the shade, while a file is being transcribed or translated. */
 class TranscribeService : Service() {
-    private var running = false
+    // one job at a time: a translation asked for while the transcription is still closing down waits its turn
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var jobs = 0 // main thread only
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             Transcriber.stop()
-            if (!running) stopSelf()
+            if (jobs == 0) stopSelf()
             return START_NOT_STICKY
         }
         startForeground(NOTE, note())
-        if (!running) {
-            running = true
-            val lock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dictagram:transcribe")
-            lock.acquire(6 * 60 * 60 * 1000L) // the screen may go off; the work goes on
-            val notes = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            Thread {
-                try {
-                    Transcriber.work(applicationContext) { notes.notify(NOTE, note()) }
-                } finally {
-                    running = false
-                    if (lock.isHeld) lock.release()
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                    stopSelf()
+        jobs++
+        val translation = intent?.action == TRANSLATE
+        val lock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dictagram:transcribe")
+        lock.acquire(6 * 60 * 60 * 1000L) // the screen may go off; the work goes on
+        val notes = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        worker.execute {
+            try {
+                val moved = { notes.notify(NOTE, note()) }
+                if (translation) Transcriber.retellFile(applicationContext, moved)
+                else Transcriber.work(applicationContext, moved)
+            } finally {
+                if (lock.isHeld) lock.release()
+                main.post {
+                    if (--jobs == 0) {
+                        @Suppress("DEPRECATION")
+                        stopForeground(true)
+                        stopSelf()
+                    }
                 }
-            }.start()
+            }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
     }
 
     private fun note(): Notification {
@@ -393,11 +540,13 @@ class TranscribeService : Service() {
         if (Build.VERSION.SDK_INT >= 23) fixed = fixed or PendingIntent.FLAG_IMMUTABLE
         val open = Intent(this, SettingsActivity::class.java).putExtra("page", "transcribe")
         val halt = Intent(this, TranscribeService::class.java).setAction(STOP)
+        val translation = Transcriber.translating
+        val percent = if (translation) Transcriber.translated else Transcriber.percent
         @Suppress("DEPRECATION")
         builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Transcribing ${Transcriber.name}")
-            .setContentText(Transcriber.note)
-            .setProgress(100, Transcriber.percent, Transcriber.percent == 0)
+            .setContentTitle("${if (translation) "Translating" else "Transcribing"} ${Transcriber.name}")
+            .setContentText(if (translation) "$percent%" else Transcriber.note)
+            .setProgress(100, percent, percent == 0)
             .setContentIntent(PendingIntent.getActivity(this, 2, open, fixed))
             .addAction(android.R.drawable.ic_media_pause, "Stop", PendingIntent.getService(this, 3, halt, fixed))
             .setOngoing(true)
@@ -405,9 +554,10 @@ class TranscribeService : Service() {
         return builder.build()
     }
 
-    private companion object {
-        const val NOTE = 2
-        const val STOP = "stop"
+    companion object {
+        const val TRANSLATE = "translate"
+        private const val NOTE = 2
+        private const val STOP = "stop"
     }
 }
 

@@ -3,5 +3,7 @@ Roboto-Regular.ttf: github.com/googlefonts/roboto (Apache-2.0).
 Speech recognizer and models: github.com/dkaraush/tinyasr, Apache-2.0 (LICENSE-APACHE.txt).
 The models were trained mainly on YODAS v3 (ESPnet, CC BY 3.0). Voice detection: Silero VAD (MIT).
 The dictation glow is ported from Telegram for Android (GPL-2.0-or-later).
+Translator and its models: github.com/dkaraush/tinytranslate, Apache-2.0 (LICENSE-APACHE.txt).
+Word lists, downloaded by the app: FrequencyWords by Hermit Dave (CC BY-SA 4.0).
 Dictagram itself is GPL-3.0-or-later (LICENSE.txt).
 Dictagram is not affiliated with Telegram.

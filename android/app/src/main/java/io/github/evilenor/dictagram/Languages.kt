@@ -62,4 +62,42 @@ object Languages {
 
     /** The files one direction needs. */
     fun needed(from: String, to: String) = listOf("core", from, "${from}_in", to, "${to}_out").map { "$it.ttpack" }
+
+    /** The written forms a language comes in, the translator's usual one first. A form's place is its number. */
+    val FORMS = mapOf(
+        "en" to listOf("American", "British", "Australian", "Canadian"),
+        "zh" to listOf("Simplified", "Taiwan", "Hong Kong"),
+        "es" to listOf("Latin American", "Spain", "Argentina"),
+        "ar" to listOf("Standard", "Egyptian", "Levantine", "Gulf"),
+        "de" to listOf("Germany", "Austria", "Switzerland"),
+        "fr" to listOf("France", "Canada"),
+        "pt" to listOf("Brazil", "Portugal"),
+        "sr" to listOf("Cyrillic", "Latin"),
+        "uz" to listOf("Latin", "Cyrillic"),
+    )
+
+    /**
+     * How a translation should sound, as the translator's bit mask. [speaker] is "m", "f" or "";
+     * [listener] may also be "many"; [tone] is "formal", "informal" or ""; [form] is a place in [FORMS].
+     */
+    fun mask(to: String, speaker: String, listener: String, tone: String, form: Int): Int {
+        var mask = when (speaker) {
+            "f" -> 1
+            "m" -> 32
+            else -> 0
+        }
+        mask = mask or when (listener) {
+            "f" -> 16
+            "m" -> 64
+            "many" -> 8
+            else -> 0
+        }
+        mask = mask or when (tone) {
+            "informal" -> 2
+            "formal" -> 4
+            else -> 0
+        }
+        val forms = FORMS[to]?.size ?: 1
+        return mask or (form.coerceIn(0, forms - 1) shl 7)
+    }
 }
