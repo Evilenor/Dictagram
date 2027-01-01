@@ -53,7 +53,7 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
             else DateFormat.getMediumDateFormat(this).format(Date(entry.time))
             if (of != day) {
                 day = of
-                ui.add(list, ui.line().apply { addView(ui.label(day, 12.5f, Palette.LINK, true).apply { background = ui.shape(Palette.CARD, 16, Palette.EDGE); setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6)) }) }, 18)
+                ui.add(list, ui.line().apply { addView(ui.label(Tongue.tr(day), 12.5f, Palette.LINK, true).apply { background = ui.shape(Palette.CARD, 16, Palette.EDGE); setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6)) }) }, 18)
             }
             val card = EntryCard(this, entry) { fill() }
             card.setOnClickListener {
@@ -102,10 +102,10 @@ private fun SettingsActivity.historyBar(page: LinearLayout) {
     val keep = History.keepAudio(this)
     val hint = when {
         !on -> "Not saving"
-        keep == 0 -> "$count saved, no audio"
-        else -> "$count saved, audio of the last $keep"
+        keep == 0 -> Tongue.format("%d saved, no audio", count)
+        else -> Tongue.format("%d saved, audio of the last %d", count, keep)
     }
-    val toggle = Toggle(this, on).apply { contentDescription = "Keep history" }
+    val toggle = Toggle(this, on).apply { contentDescription = Tongue.tr("Keep history") }
     val card = ui.card(page, "clock", "Keep history", hint, toggle)
     // the head of the card is the switch; what is under it has its own buttons
     (card.title.parent.parent as View).setOnClickListener {
@@ -140,7 +140,8 @@ private fun SettingsActivity.historyBar(page: LinearLayout) {
         }, beside())
     }
     ui.add(card.body, row, 10)
-    if (on && keep > 0) ui.add(card.body, ui.label("Audio stays on this phone. Private fields are never recorded.", 12f, Palette.GREY), 8)
+    if (on && keep > 0) ui.add(card.body,
+        ui.label(Tongue.tr("Audio stays on this phone. Private fields are never recorded."), 12f, Palette.GREY), 8)
 }
 
 /** One dictation: two lines of it until it is opened. */
@@ -160,8 +161,8 @@ private class EntryCard(activity: SettingsActivity, entry: Entry, changed: () ->
         val writing = entry.audio.isNotEmpty() && Rewriter.busy == entry.audio
         val shown = when {
             entry.text.isNotEmpty() -> entry.text
-            writing -> "Writing it out\u2026"
-            else -> "Not written yet. Open it and choose Write again."
+            writing -> Tongue.tr("Writing it out\u2026")
+            else -> Tongue.tr("Not written yet. Open it and choose Write again.")
         }
         words = ui.label(shown, 15f, if (entry.text.isEmpty()) Palette.GREY else Palette.TEXT)
         // Persian starts from the right, English from the left
@@ -177,7 +178,7 @@ private class EntryCard(activity: SettingsActivity, entry: Entry, changed: () ->
         var about = DateFormat.getTimeFormat(activity).format(Date(entry.time))
         if (file != null) about += "   " + clock(Tape.millis(file))
         if (entry.language.isNotEmpty()) about += "   " + Models.name(entry.language)
-        if (writing && entry.text.isNotEmpty()) about += "   writing again\u2026"
+        if (writing && entry.text.isNotEmpty()) about += "   " + Tongue.tr("writing again\u2026")
         meta.addView(ui.label(about, 12f, Palette.GREY), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         meta.addView(arrow, LayoutParams(ui.dp(18), ui.dp(18)))
         ui.add(this, meta, 5)
@@ -257,7 +258,7 @@ private class Playbar(context: Context, private val file: File) : View(context) 
     init {
         isClickable = true
         isFocusable = true
-        contentDescription = "Play recording"
+        contentDescription = Tongue.tr("Play recording")
     }
 
     private val from get() = 46 * dp
@@ -291,7 +292,7 @@ private class Playbar(context: Context, private val file: File) : View(context) 
         paint.textAlign = Paint.Align.RIGHT
         canvas.drawText("${clock(at)} / ${clock(length)}", width.toFloat(), middle + 4 * dp, paint)
 
-        val says = if (playing) "Pause recording" else "Play recording"
+        val says = Tongue.tr(if (playing) "Pause recording" else "Play recording")
         if (contentDescription != says) contentDescription = says
         if (playing) postInvalidateDelayed(40)
     }

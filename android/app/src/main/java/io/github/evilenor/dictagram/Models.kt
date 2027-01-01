@@ -38,14 +38,20 @@ object Models {
         kept(dir(c), p).let { if (it > 0) (it * 100 / p.size).toInt().coerceAtMost(99) else null }
     fun ready(c: Context) = base.all { has(c, it) } && languagePacks.any { has(c, it) }
     private fun codes(p: Pack) = p.name.removeSuffix(".tzf").split('-')
-    fun name(code: String): String =
-        if (code.isEmpty()) "Detect automatically" else Locale(code).getDisplayLanguage(Locale.ENGLISH)
+    /** a language's name in the language the pages are in */
+    fun name(code: String): String = if (code.isEmpty()) Tongue.tr("Detect automatically")
+    else Locale(code).getDisplayLanguage(Locale(Tongue.code))
+    /** whether what was typed into a search names the language, in the pages' words or in English */
+    fun called(code: String, typed: String) = typed.isEmpty() || name(code).contains(typed, true) ||
+        Locale(code).getDisplayLanguage(Locale.ENGLISH).contains(typed, true) ||
+        Locale(code).getDisplayLanguage(Locale(code)).contains(typed, true)
+    fun called(p: Pack, typed: String) = codes(p).any { called(it, typed) }
     fun label(p: Pack) = codes(p).joinToString(", ") { name(it) }
     /** what sets a pack apart from another with the same language, as measured for the choice in engine asr.rs */
     fun note(p: Pack) = when (p.name) {
-        "fa.tzf" -> "Best for Persian"
-        "en-fa.tzf" -> "Persian mixed with English"
-        "en-ru-uk.tzf" -> "Best for English"
+        "fa.tzf" -> Tongue.tr("Best for Persian")
+        "en-fa.tzf" -> Tongue.tr("Persian mixed with English")
+        "en-ru-uk.tzf" -> Tongue.tr("Best for English")
         else -> ""
     }
     /** the languages whose speech packs are on the phone */

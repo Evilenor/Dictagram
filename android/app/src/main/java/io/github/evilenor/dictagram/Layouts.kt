@@ -44,6 +44,11 @@ class Board(
 }
 
 /** The layouts, as measured on the keyboard the owner types on. No Android code, so CI can unit test them. */
+/** The language's name as the pages say it; in English, with the variant the keyboard list gives it. */
+fun Board.shown(): String = if (Tongue.code == "en") english
+else java.util.Locale(code.substringBefore('-')).getDisplayLanguage(java.util.Locale(Tongue.code))
+    .let { if ('(' in english || it.isEmpty() || it == code) english else it }
+
 object Layouts {
     /** the comma's hint: a long press starts dictation */
     const val MIC_HINT = "mic"

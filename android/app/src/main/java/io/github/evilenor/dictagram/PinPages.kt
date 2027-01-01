@@ -45,7 +45,7 @@ internal fun SettingsActivity.pinsPage(page: LinearLayout) {
     ui.actions(add.body, listOf("Pin it" to {
         when {
             pinText.isBlank() -> toast("Write the text first")
-            !ClipRules.keeps(pinText) -> toast("Too long to keep: ${ClipRules.LONGEST} letters at most")
+            !ClipRules.keeps(pinText) -> toast(Tongue.format("Too long to keep: %d letters at most", ClipRules.LONGEST))
             ClipRules.taken(Clips.all(this), pinText, pinCut) -> toast("Another pin already uses that shortcut")
             else -> {
                 Clips.keepAs(this, pinText, pinCut)
@@ -65,7 +65,9 @@ internal fun SettingsActivity.pinsPage(page: LinearLayout) {
 
 /** One pinned copy: what it is, its shortcut, and the buttons that move or remove it. */
 private fun SettingsActivity.pinned(page: LinearLayout, clip: Clip, at: Int, count: Int) {
-    val card = ui.card(page, null, if (clip.pic) "Picture" else clip.text.trim())
+    val card = ui.card(page, null, "Picture")
+    // the pinned words are the person's own: never looked up as one of the app's
+    if (!clip.pic) card.title.text = clip.text.trim()
     card.title.maxLines = 3
     card.title.ellipsize = TextUtils.TruncateAt.END
     if (clip.pic) {
@@ -82,7 +84,7 @@ private fun SettingsActivity.pinned(page: LinearLayout, clip: Clip, at: Int, cou
             picture.post { picture.setImageBitmap(small) }
         }
     } else {
-        val warning = ui.label("Another pin uses this shortcut, so it is not saved.", 12.5f, Palette.RED)
+        val warning = ui.label(Tongue.tr("Another pin uses this shortcut, so it is not saved."), 12.5f, Palette.RED)
         warning.visibility = View.GONE
         val field = typed("Shortcut (optional)", clip.cut) {
             warning.visibility = if (ClipRules.taken(Clips.all(this), clip.text, it)) View.VISIBLE else View.GONE
@@ -99,7 +101,7 @@ private fun SettingsActivity.pinned(page: LinearLayout, clip: Clip, at: Int, cou
     if (at > 0) actions.add("Move up" to { move(-1) })
     if (at < count - 1) actions.add("Move down" to { move(1) })
     actions.add("Remove" to {
-        confirm("Remove this pinned ${if (clip.pic) "picture" else "text"}?", "Remove") {
+        confirm(if (clip.pic) "Remove this pinned picture?" else "Remove this pinned text?", "Remove") {
             Clips.delete(this, clip)
             Clips.tidy(this)
             redraw()

@@ -15,9 +15,9 @@ import android.widget.LinearLayout
 import java.io.File
 
 internal fun SettingsActivity.confirm(question: String, yes: String, act: () -> Unit) {
-    AlertDialog.Builder(this).setMessage(question)
-        .setPositiveButton(yes) { _, _ -> act() }
-        .setNegativeButton("Cancel", null)
+    AlertDialog.Builder(this).setMessage(Tongue.tr(question))
+        .setPositiveButton(Tongue.tr(yes)) { _, _ -> act() }
+        .setNegativeButton(Tongue.tr("Cancel"), null)
         .create()
         .showDressed(ui)
 }
@@ -88,7 +88,9 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
             "Turned into text and subtitles on this phone. You can also share a file to Dictagram from another app.")
         ui.primary(page, "file", "Choose a file") { chooseFile() }
     } else {
-        val card = ui.card(page, "file", Transcriber.name, " ")
+        val card = ui.card(page, "file", "", " ")
+        // a file's name is the person's own: never looked up as one of the app's words
+        card.title.text = Transcriber.name
         val bar = Bar(this)
         ui.add(card.body, bar, 10)
         bar.visibility = if (state == Transcriber.WORKING) View.VISIBLE else View.GONE
@@ -114,7 +116,7 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
                     "Share" to {
                         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, Transcriber.render(this, "txt").take(100_000))
-                        startActivity(Intent.createChooser(send, "Share the text"))
+                        startActivity(Intent.createChooser(send, Tongue.tr("Share the text")))
                     },
                     "Another file" to { chooseFile() },
                     // the words stay on the phone until this, or another file
@@ -141,9 +143,9 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
             else {
                 bar.percent = Transcriber.percent
                 val line = when (state) {
-                    Transcriber.READY -> Transcriber.note.ifEmpty { "Ready to start" }
-                    Transcriber.WORKING -> "${Transcriber.percent}%  \u00b7  ${Transcriber.note}"
-                    Transcriber.DONE -> Transcriber.note.ifEmpty { "Done" }
+                    Transcriber.READY -> Transcriber.note.ifEmpty { Tongue.tr("Ready to start") }
+                    Transcriber.WORKING -> Tongue.format("%d%%  \u00b7  %s", Transcriber.percent, Transcriber.note)
+                    Transcriber.DONE -> Transcriber.note.ifEmpty { Tongue.tr("Done") }
                     else -> Transcriber.note
                 }
                 // only when it changed: the same text again would redraw the page twice a second
@@ -184,7 +186,7 @@ private fun SettingsActivity.retellCard(page: LinearLayout) {
     val card = ui.card(page, "globe", "Translate", when {
         busy -> "Starting"
         Transcriber.trouble.isNotEmpty() -> Transcriber.trouble
-        shown -> "In ${Models.name(into)}. Copy, Share and Save use it."
+        shown -> Tongue.format("In %s. Copy, Share and Save use it.", Models.name(into))
         else -> "The subtitles in another language, made on this phone"
     })
     if (busy) {
@@ -197,7 +199,7 @@ private fun SettingsActivity.retellCard(page: LinearLayout) {
             else if (Transcriber.translated != last) {
                 last = Transcriber.translated
                 bar.percent = last
-                card.hint.text = "$last% into ${Models.name(into)}. You can leave the app; it goes on."
+                card.hint.text = Tongue.format("%d%% into %s. You can leave the app; it goes on.", last, Models.name(into))
             }
         }
         return
@@ -219,12 +221,12 @@ private fun SettingsActivity.retellCard(page: LinearLayout) {
     val spoken = if (shown) emptyList() else Transcriber.spokenBesides(this, into)
     val ready = spoken.all { Translation.ready(this, it, into) }
     if (!shown && ready && spoken.isNotEmpty()) {
-        ui.actions(card.body, listOf("Translate into ${Models.name(into)}" to {
+        ui.actions(card.body, listOf(Tongue.format("Translate into %s", Models.name(into)) to {
             Transcriber.translate(this)
             redraw()
         }))
     }
-    if (!shown && spoken.isEmpty()) ui.note(page, "This file is already in ${Models.name(into)}.")
+    if (!shown && spoken.isEmpty()) ui.note(page, Tongue.format("This file is already in %s.", Models.name(into)))
     if (!ready) {
         packStatus(page, into, spoken + into)
         live.add { if (spoken.all { Translation.ready(this, it, into) }) redraw() }
@@ -250,7 +252,7 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
     fun fill(query: String) {
         list.removeAllViews()
         rows.clear()
-        val found = Models.languagePacks.filter { Models.label(it).contains(query.trim(), ignoreCase = true) }
+        val found = Models.languagePacks.filter { Models.called(it, query.trim()) }
         val (here, away) = found.partition { Models.has(this, it) }
         fun row(pack: Pack) {
             val chip = ui.chip("") {}
@@ -259,7 +261,7 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
             ui.add(card.body, bar, 8)
             chip.setOnClickListener {
                 if (Models.has(this, pack)) {
-                    confirm("Delete ${Models.label(pack)}?", "Delete") {
+                    confirm(Tongue.format("Delete %s?", Models.label(pack)), "Delete") {
                         Models.delete(this, pack)
                         redraw()
                     }
@@ -275,22 +277,23 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
                 val now = percent ?: if (has) -2 else -3
                 if (now != last) {
                     last = now
-                    val size = "${pack.size / 1_000_000} MB"
+                    val size = Tongue.format("%d MB", pack.size / 1_000_000)
                     val about = Models.note(pack).let { if (it.isEmpty()) "" else "$it  \u00b7  " }
                     val stopped = if (percent == null && !has) Models.paused(this, pack) else null
                     card.hint.text = when {
-                        has -> "${about}Downloaded  \u00b7  $size"
-                        percent == null -> about + if (stopped == null) size else "Paused at $stopped%  \u00b7  $size"
+                        has -> about + Tongue.format("Downloaded  \u00b7  %s", size)
+                        percent == null -> about + if (stopped == null) size
+                        else Tongue.format("Paused at %d%%  \u00b7  %s", stopped, size)
                         percent < 0 -> Stopped.why("model:${pack.name}")
-                        else -> "Downloading  \u00b7  $percent% of $size"
+                        else -> Tongue.format("Downloading  \u00b7  %d%% of %s", percent, size)
                     }
                     bar.percent = percent ?: 0
                     bar.visibility = if (percent != null && percent >= 0) View.VISIBLE else View.GONE
                     chip.text = when {
-                        has -> "Delete"
-                        percent == null -> if (stopped == null) "Download" else "Resume"
-                        percent < 0 -> "Retry"
-                        else -> "$percent%"
+                        has -> Tongue.tr("Delete")
+                        percent == null -> Tongue.tr(if (stopped == null) "Download" else "Resume")
+                        percent < 0 -> Tongue.tr("Retry")
+                        else -> Tongue.format("%d%%", percent)
                     }
                     ui.paint(chip, !has && percent == null)
                 }
@@ -326,13 +329,17 @@ private fun SettingsActivity.translationPacks(page: LinearLayout) {
     ui.add(page, head)
     fillHead()
     ui.note(page, "One download per language, and it translates both ways. You need two: yours and the " +
-        "other one. The first also brings the translator (${megabytes(Translation.engineSize)}).")
+        "other one.")
+    ui.note(page, Tongue.format("The first also brings the translator (%s).", megabytes(Translation.engineSize)))
     val list = ui.column()
     val rows = ArrayList<() -> Unit>()
     fun fill(query: String) {
         list.removeAllViews()
         rows.clear()
-        val found = Translation.languages.filter { Translation.label(it).contains(query.trim(), ignoreCase = true) }
+        // in the order of the names as they are shown, which in another script is not the English order
+        val order = java.text.Collator.getInstance(java.util.Locale(Tongue.code))
+        val found = Translation.languages.filter { Models.called(it, query.trim()) }
+            .sortedWith { a, b -> order.compare(Models.name(a), Models.name(b)) }
         val (here, away) = found.partition { Translation.has(this, it) }
         fun row(code: String) {
             val chip = ui.chip("") {}
@@ -341,7 +348,7 @@ private fun SettingsActivity.translationPacks(page: LinearLayout) {
             ui.add(card.body, bar, 8)
             chip.setOnClickListener {
                 if (Translation.has(this, code)) {
-                    confirm("Delete ${Models.name(code)} translation?", "Delete") {
+                    confirm(Tongue.format("Delete %s translation?", Models.name(code)), "Delete") {
                         Translation.delete(this, code)
                         if (Translation.target(this) == code) Translation.choose(this, "")
                         redraw()
@@ -362,18 +369,19 @@ private fun SettingsActivity.translationPacks(page: LinearLayout) {
                     val size = megabytes(Translation.size(code))
                     val stopped = if (percent == null && !has) Translation.paused(this, code) else null
                     card.hint.text = when {
-                        has -> "Downloaded  \u00b7  $size"
-                        percent == null -> if (stopped == null) size else "Paused at $stopped%  \u00b7  $size"
+                        has -> Tongue.format("Downloaded  \u00b7  %s", size)
+                        percent == null -> if (stopped == null) size
+                        else Tongue.format("Paused at %d%%  \u00b7  %s", stopped, size)
                         percent < 0 -> Stopped.why("translate:$code")
-                        else -> "Downloading  \u00b7  $percent%"
+                        else -> Tongue.format("Downloading  \u00b7  %d%%", percent)
                     }
                     bar.percent = percent ?: 0
                     bar.visibility = if (percent != null && percent >= 0) View.VISIBLE else View.GONE
                     chip.text = when {
-                        has -> "Delete"
-                        percent == null -> if (stopped == null) "Download" else "Resume"
-                        percent < 0 -> "Retry"
-                        else -> "$percent%"
+                        has -> Tongue.tr("Delete")
+                        percent == null -> Tongue.tr(if (stopped == null) "Download" else "Resume")
+                        percent < 0 -> Tongue.tr("Retry")
+                        else -> Tongue.format("%d%%", percent)
                     }
                     ui.paint(chip, !has && percent == null)
                     if (arrived) fillHead()
@@ -402,9 +410,9 @@ private fun size(dir: File): Long = dir.listFiles()?.sumOf { if (it.isDirectory)
 private fun SettingsActivity.storage(page: LinearLayout) {
     val translation = size(Translation.dir(this))
     val speech = size(Models.dir(this)) - translation
-    ui.card(page, "memory", "Speech models", "${speech / 1_000_000} MB")
-    ui.card(page, "globe", "Translation", "${translation / 1_000_000} MB")
-    ui.card(page, "download", "Free on this phone", "%.1f GB".format(filesDir.usableSpace / 1e9))
+    ui.card(page, "memory", "Speech models", Tongue.format("%d MB", speech / 1_000_000))
+    ui.card(page, "globe", "Translation", Tongue.format("%d MB", translation / 1_000_000))
+    ui.card(page, "download", "Free on this phone", Tongue.format("%.1f GB", filesDir.usableSpace / 1e9))
     if (speech + translation > 0) ui.actions(page, listOf("Delete all models" to {
         confirm("Delete every downloaded language and translation?", "Delete") {
             Models.dir(this).deleteRecursively()

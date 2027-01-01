@@ -64,7 +64,7 @@ class PanelView(context: Context, private val voice: Voice?, private val hit: (I
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
-        if (voice == null) contentDescription = "Preview of the dictation popup"
+        if (voice == null) contentDescription = Tongue.tr("Preview of the dictation popup")
     }
 
     private val wide get() = resources.displayMetrics.run { widthPixels > heightPixels }

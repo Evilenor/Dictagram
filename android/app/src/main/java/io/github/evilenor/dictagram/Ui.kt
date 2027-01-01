@@ -501,7 +501,7 @@ class Hero(context: Context, private val words: () -> String) : View(context) {
         canvas.drawRoundRect(box, round, round, paint)
         paint.shader = null
         paint.style = Paint.Style.FILL
-        val text = words()
+        val text = Tongue.tr(words())
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = 16 * dp
         val wide = paint.measureText(text)

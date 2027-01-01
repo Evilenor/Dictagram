@@ -138,7 +138,7 @@ class EmojiView(
             override fun onScroll(view: AbsListView?, first: Int, visible: Int, total: Int) {}
         })
         grid.setOnTouchListener { _, e -> turn(e) }
-        empty.text = "Emoji you use show up here."
+        empty.text = Tongue.tr("Emoji you use show up here.")
         empty.textSize = 14f
         empty.gravity = Gravity.CENTER
         body.addView(grid, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -237,8 +237,8 @@ class EmojiView(
         val search = LinearLayout(context)
         search.gravity = Gravity.CENTER
         search.addView(Glyph(context, icons, "search", theme.faint, 17f), px(24), px(24))
-        search.addView(word("Search", 14f, theme.faint))
-        search.contentDescription = "Search emoji"
+        search.addView(word(Tongue.tr("Search"), 14f, theme.faint))
+        search.contentDescription = Tongue.tr("Search emoji")
         search.setOnClickListener { find() }
         add(search, 2.4f, theme.key)
         // where it stands, once it has settled: the smoke test taps there
@@ -249,12 +249,12 @@ class EmojiView(
         }, 400)
 
         val space = word("␣", 18f, theme.faint)
-        space.contentDescription = "Space"
+        space.contentDescription = Tongue.tr("Space")
         space.setOnClickListener { send(Act.SPACE, "") }
         add(space, 2.6f, theme.key)
 
         val delete = Glyph(context, icons, "delete", theme.text, 22f)
-        delete.contentDescription = "Delete"
+        delete.contentDescription = Tongue.tr("Delete")
         val again = object : Runnable {
             override fun run() {
                 send(Act.DELETE, "")

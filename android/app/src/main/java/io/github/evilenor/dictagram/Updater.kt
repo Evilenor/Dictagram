@@ -66,12 +66,13 @@ object Updater {
         } finally {
             link.disconnect()
         }
-        status = found?.let { "Version ${it.version} is available" } ?: "You have the newest version"
+        status = found?.let { Tongue.format("Version %s is available", it.version) }
+            ?: Tongue.tr("You have the newest version")
         found
     } catch (e: Exception) {
         Log.w("Dictagram", "update check: $e", e)
-        status = Stopped.cause(e, Long.MAX_VALUE)?.let { "Could not check for updates. $it" }
-            ?: "Could not check for updates"
+        status = Stopped.cause(e, Long.MAX_VALUE)?.let { "${Tongue.tr("Could not check for updates.")} $it" }
+            ?: Tongue.tr("Could not check for updates")
         null
     }
 
@@ -96,7 +97,7 @@ object Updater {
                     var flags = PendingIntent.FLAG_UPDATE_CURRENT
                     if (Build.VERSION.SDK_INT >= 31) flags = flags or PendingIntent.FLAG_MUTABLE
                     val answer = PendingIntent.getBroadcast(c, id, Intent(c, InstallReceiver::class.java), flags)
-                    status = "Installing"
+                    status = Tongue.tr("Installing")
                     session.commit(answer.intentSender)
                     committed = true
                 } finally {
@@ -106,7 +107,7 @@ object Updater {
         } catch (e: Exception) {
             Log.w("Dictagram", "update: $e", e)
             // the installer starts an update over, so nothing here says that it continues
-            status = "Update failed. ${Stopped.cause(e, c.filesDir.usableSpace) ?: e.message.orEmpty()}".trim()
+            status = "${Tongue.tr("Update failed.")} ${Stopped.cause(e, c.filesDir.usableSpace) ?: e.message.orEmpty()}".trim()
         } finally {
             busy.set(false)
         }
@@ -133,7 +134,7 @@ object Updater {
                     if (have > update.size) throw IOException("larger than expected")
                     digest.update(buffer, 0, n)
                     to.write(buffer, 0, n)
-                    status = "Downloading ${have * 100 / update.size}%"
+                    status = Tongue.format("Downloading %d%%", have * 100 / update.size)
                 }
             }
             if (have != update.size) throw IOException("incomplete")
@@ -147,7 +148,8 @@ object Updater {
     fun announce(c: Context) {
         val notes = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val builder = if (Build.VERSION.SDK_INT >= 26) {
-            notes.createNotificationChannel(android.app.NotificationChannel("updates", "Updates", NotificationManager.IMPORTANCE_LOW))
+            notes.createNotificationChannel(android.app.NotificationChannel("updates", Tongue.tr("Updates"),
+                NotificationManager.IMPORTANCE_LOW))
             Notification.Builder(c, "updates")
         } else {
             @Suppress("DEPRECATION") Notification.Builder(c)
@@ -155,8 +157,8 @@ object Updater {
         var flags = PendingIntent.FLAG_UPDATE_CURRENT
         if (Build.VERSION.SDK_INT >= 23) flags = flags or PendingIntent.FLAG_IMMUTABLE
         builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Dictagram update")
-            .setContentText("A new version is ready. Tap to install.")
+            .setContentTitle(Tongue.tr("Dictagram update"))
+            .setContentText(Tongue.tr("A new version is ready. Tap to install."))
             .setContentIntent(PendingIntent.getActivity(c, 0, Intent(c, SettingsActivity::class.java), flags))
             .setAutoCancel(true)
         notes.notify(1, builder.build())
@@ -191,7 +193,8 @@ class InstallReceiver : BroadcastReceiver() {
             val question = answer.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
             if (Updater.watching) c.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else Updater.announce(c)
         } else if (result != PackageInstaller.STATUS_SUCCESS) {
-            Updater.status = "Update failed: ${answer.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: result}"
+            Updater.status = Tongue.format("Update failed: %s",
+                answer.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: result)
         }
     }
 }

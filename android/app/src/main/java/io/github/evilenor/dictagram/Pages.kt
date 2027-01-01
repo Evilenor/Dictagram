@@ -19,7 +19,7 @@ import android.widget.Toast
 
 internal fun SettingsActivity.prefs() = Models.prefs(this)
 
-internal fun SettingsActivity.toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+internal fun SettingsActivity.toast(text: String) = Toast.makeText(this, Tongue.tr(text), Toast.LENGTH_SHORT).show()
 
 // ---- Dictation ----
 
@@ -174,14 +174,14 @@ private fun SettingsActivity.sounds(page: LinearLayout) {
     val languages = if (target.isNotEmpty()) listOf(target) else Translation.installed(this)
     for (language in languages) {
         val forms = Languages.FORMS[language] ?: continue
-        ui.pick(page, "text", "${Models.name(language)} as written in", "", "trForm.$language", "0",
+        ui.pick(page, "text", Tongue.format("%s as written in", Models.name(language)), "", "trForm.$language", "0",
             forms.mapIndexed { i, form -> "$i" to form })
     }
     ui.pick(page, "go", "Quality", "Best weighs more readings of each sentence and takes longer", "trQuality", "auto",
         listOf("auto" to "Automatic", "fast" to "Fast", "best" to "Best"))
 }
 
-internal fun megabytes(bytes: Long) = "${(bytes + 999_999) / 1_000_000} MB"
+internal fun megabytes(bytes: Long) = Tongue.format("%d MB", (bytes + 999_999) / 1_000_000)
 
 /** The language dictation and typed text are translated into, and what that still needs. */
 internal fun SettingsActivity.targetCard(page: LinearLayout, more: Boolean) {
@@ -221,14 +221,18 @@ internal fun SettingsActivity.packStatus(page: LinearLayout, target: String,
         val lacking = if (busy != null) emptyList() else Translation.lacking(this, pair)
         // named, so that it is plain whose packs the download is for
         val missing = if (busy != null) emptyList() else Translation.missing(this, pair)
-        val what = if (missing.isEmpty()) "" else " for ${listed(missing.map { Models.name(it) })}"
+        val whose = listed(missing.map { Models.name(it) })
         val line = when {
-            busy != null -> "Downloading ${Models.name(busy)}  \u00b7  $percent%"
+            busy != null -> Tongue.format("Downloading %s  \u00b7  %d%%", Models.name(busy), percent)
             failed != null -> Stopped.why("translate:$failed")
-            lacking.isEmpty() -> "Ready. Translates both ways, without the internet."
-            !Translation.hasEngine(this) -> "${megabytes(lacking.sumOf { it.size })} to download$what. " +
-                "${megabytes(Translation.engineSize)} of it is the translator, which every language shares."
-            else -> "${megabytes(lacking.sumOf { it.size })} to download$what"
+            lacking.isEmpty() -> Tongue.tr("Ready. Translates both ways, without the internet.")
+            else -> {
+                val size = megabytes(lacking.sumOf { it.size })
+                val first = if (whose.isEmpty()) Tongue.format("%s to download", size)
+                else Tongue.format("%s to download for %s", size, whose)
+                if (Translation.hasEngine(this)) first else first + ". " + Tongue.format(
+                    "%s of it is the translator, which every language shares.", megabytes(Translation.engineSize))
+            }
         }
         // only when it changed: the same text again would redraw the page twice a second
         if (line != last) {
@@ -236,7 +240,7 @@ internal fun SettingsActivity.packStatus(page: LinearLayout, target: String,
             card.hint.text = line
             bar.percent = percent
             bar.visibility = if (busy != null) View.VISIBLE else View.GONE
-            get.text = if (failed != null) "Retry" else "Download"
+            get.text = Tongue.tr(if (failed != null) "Retry" else "Download")
             get.visibility = if (busy == null && lacking.isNotEmpty()) View.VISIBLE else View.GONE
             action.visibility = get.visibility
         }
@@ -322,12 +326,12 @@ private fun SettingsActivity.wordsTab(page: LinearLayout) {
 /** One language's word list: getting it, or taking it off the phone. */
 private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
     val source = Dictionaries.all[board.code] ?: run {
-        ui.card(page, "words", board.english,
+        ui.card(page, "words", board.shown(),
             if (Layouts.spaced(board.code)) "No word list is published for it: the words you type are offered"
             else "Written without spaces between words: nothing is suggested")
         return
     }
-    val card = ui.card(page, "download", board.english, " ")
+    val card = ui.card(page, "download", board.shown(), " ")
     val bar = Bar(this)
     ui.add(card.body, bar, 8)
     var paint: () -> Unit = {}
@@ -355,27 +359,27 @@ private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
         else Emojis.progress[board.code] ?: -2
         val offer = when {
             names == null || wanting == null -> ""
-            wanting >= 0 -> "Emoji names $wanting%"
-            wanting == -1 -> "Retry emoji names"
-            else -> "Emoji names \u00b7 ${names.size / 1000} KB"
+            wanting >= 0 -> Tongue.format("Emoji names %d%%", wanting)
+            wanting == -1 -> Tongue.tr("Retry emoji names")
+            else -> Tongue.format("Emoji names \u00b7 %d KB", names.size / 1000)
         }
         if (faces.text.toString() != offer) {
             faces.text = offer
             faces.visibility = if (offer.isEmpty()) View.GONE else View.VISIBLE
         }
         val hint = when {
-            percent >= 0 -> "Downloading $percent%"
-            have && wanting == -1 -> "Ready. Emoji names: ${Stopped.why("emoji:${board.code}")}"
-            have -> "Ready"
+            percent >= 0 -> Tongue.format("Downloading %d%%", percent)
+            have && wanting == -1 -> Tongue.format("Ready. Emoji names: %s", Stopped.why("emoji:${board.code}"))
+            have -> Tongue.tr("Ready")
             percent == -1 -> Stopped.why("dictionary:${board.code}")
-            else -> "${source.size / 1000} KB to download"
+            else -> Tongue.format("%d KB to download", source.size / 1000)
         }
         if (hint != last) {
             last = hint
             card.hint.text = hint
             bar.percent = percent.coerceAtLeast(0)
             bar.visibility = if (percent >= 0) View.VISIBLE else View.GONE
-            button.text = if (have) "Delete" else if (percent == -1) "Retry" else "Download"
+            button.text = Tongue.tr(if (have) "Delete" else if (percent == -1) "Retry" else "Download")
             button.visibility = if (percent >= 0) View.GONE else View.VISIBLE
         }
     }
@@ -393,7 +397,7 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
         val wanted = typed.trim()
         val headings = HashSet<View>()
         for ((board, row, heading) in rows) {
-            val found = wanted.isEmpty() || board.english.contains(wanted, true) ||
+            val found = wanted.isEmpty() || board.english.contains(wanted, true) || board.shown().contains(wanted, true) ||
                 board.name.contains(wanted, true) || board.code.equals(wanted, true)
             row.visibility = if (found) View.VISIBLE else View.GONE
             if (found) headings.add(heading)
@@ -412,7 +416,8 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
         ui.title(list, title)
         val heading = list.getChildAt(list.childCount - 1)
         for (board in part) {
-            val row = ui.switch(list, null, board.name, if (board.english == board.name) "" else board.english,
+            val shown = board.shown()
+            val row = ui.switch(list, null, board.name, if (shown == board.name) "" else shown,
                 board.code in chosen) { keep ->
                 if (keep) chosen.add(board.code)
                 else if (chosen.size > 1) chosen.remove(board.code)

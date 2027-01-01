@@ -4,8 +4,8 @@ package io.github.evilenor.dictagram
 internal object KeyNames {
     /** [written] is what the key writes now (with shift applied); signs with no sound of their own get a name. */
     fun letter(written: String): String = when {
-        written == "zwnj" -> "Half space"
-        written == "\u0640" -> "Tatweel"
+        written == "zwnj" -> Tongue.tr("Half space")
+        written == "\u0640" -> Tongue.tr("Tatweel")
         written.length == 1 && Suggest.mark(written[0]) ->
             Character.getName(written[0].code)?.lowercase(java.util.Locale.ROOT) ?: written
         else -> written
@@ -14,13 +14,13 @@ internal object KeyNames {
     /** The dictation popup's buttons, in the order of `overlay::Hit` in the shared Rust code. */
     fun button(which: Int, language: String, stopped: Boolean, paused: Boolean, finishing: Boolean, into: String): String =
         when (which) {
-            0 -> "Settings"
-            1 -> "Dictation language, ${language.ifEmpty { "detecting" }}"
-            2 -> if (stopped) "Close" else if (finishing) "Finishing" else "Done, insert the text"
-            3 -> "Copy the text"
-            4 -> if (paused) "Resume" else "Pause"
-            5 -> "Cancel dictation"
-            6 -> if (into.isEmpty()) "Translation off" else "Translating into $into"
+            0 -> Tongue.tr("Settings")
+            1 -> Tongue.format("Dictation language, %s", language.ifEmpty { Tongue.tr("detecting") })
+            2 -> Tongue.tr(if (stopped) "Close" else if (finishing) "Finishing" else "Done, insert the text")
+            3 -> Tongue.tr("Copy the text")
+            4 -> Tongue.tr(if (paused) "Resume" else "Pause")
+            5 -> Tongue.tr("Cancel dictation")
+            6 -> if (into.isEmpty()) Tongue.tr("Translation off") else Tongue.format("Translating into %s", into)
             else -> ""
         }
 
@@ -31,31 +31,31 @@ internal object KeyNames {
     fun of(act: Act, label: String, written: String, language: String, shift: Int, symbols: Boolean, page: Int,
         side: Int, enter: String): String = when (act) {
         Act.TEXT -> letter(written)
-        Act.SPACE -> "Space, $language"
-        Act.SHIFT -> when (shift) { 2 -> "Caps lock on"; 1 -> "Shift on"; else -> "Shift" }
-        Act.DELETE -> "Delete"
-        Act.ENTER -> enter.replaceFirstChar { it.uppercase(java.util.Locale.ROOT) }
-        Act.SYMBOLS -> if (symbols) "Letters" else "Numbers and symbols"
-        Act.PAGE -> if (page == 0) "More symbols" else "Numbers and symbols"
-        Act.EMOJI -> "Emoji"
-        Act.LANGUAGE -> "Next language"
-        Act.MIC -> "Dictate"
-        Act.SETTINGS -> "Settings"
-        Act.PASTE -> "Clipboard"
-        Act.TRANSLATE -> "Translate"
-        Act.LEFT -> "Cursor left"
-        Act.RIGHT -> "Cursor right"
-        Act.UP -> "Cursor up"
-        Act.DOWN -> "Cursor down"
-        Act.HAND -> when (label) {
+        Act.SPACE -> Tongue.format("Space, %s", language)
+        Act.SHIFT -> Tongue.tr(when (shift) { 2 -> "Caps lock on"; 1 -> "Shift on"; else -> "Shift" })
+        Act.DELETE -> Tongue.tr("Delete")
+        Act.ENTER -> Tongue.tr(enter.replaceFirstChar { it.uppercase(java.util.Locale.ROOT) })
+        Act.SYMBOLS -> Tongue.tr(if (symbols) "Letters" else "Numbers and symbols")
+        Act.PAGE -> Tongue.tr(if (page == 0) "More symbols" else "Numbers and symbols")
+        Act.EMOJI -> Tongue.tr("Emoji")
+        Act.LANGUAGE -> Tongue.tr("Next language")
+        Act.MIC -> Tongue.tr("Dictate")
+        Act.SETTINGS -> Tongue.tr("Settings")
+        Act.PASTE -> Tongue.tr("Clipboard")
+        Act.TRANSLATE -> Tongue.tr("Translate")
+        Act.LEFT -> Tongue.tr("Cursor left")
+        Act.RIGHT -> Tongue.tr("Cursor right")
+        Act.UP -> Tongue.tr("Cursor up")
+        Act.DOWN -> Tongue.tr("Cursor down")
+        Act.HAND -> Tongue.tr(when (label) {
             "onehand" -> if (side == 0) "One-handed keyboard" else "Full width keyboard"
             "left" -> "Move keys to the left"
             "right" -> "Move keys to the right"
             else -> "Full width keyboard"
-        }
-        Act.TOOLS -> "Show toolbar"
+        })
+        Act.TOOLS -> Tongue.tr("Show toolbar")
         Act.SUGGEST -> label
-        Act.CLIP -> "Paste $label"
+        Act.CLIP -> Tongue.format("Paste %s", label)
         Act.SELECT_WORDS, Act.DELETE_SELECTED, Act.NONE -> ""
     }
 }

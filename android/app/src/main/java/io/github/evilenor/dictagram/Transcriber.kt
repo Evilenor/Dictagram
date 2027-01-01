@@ -143,7 +143,7 @@ object Transcriber {
             null
         } ?: return
         name = last.name
-        note = if (last.working) "Dictagram was closed at ${last.note}. What was read is here." else last.note
+        note = if (last.working) Tongue.format("Dictagram was closed at %s. What was read is here.", last.note) else last.note
         language = last.language
         words = last.words
         edited = last.edited
@@ -161,12 +161,12 @@ object Transcriber {
         if (busy) return
         forget()
         state = WORKING
-        note = "Reading the file\u2026"
+        note = Tongue.tr("Reading the file\u2026")
         stopped = false
         val service = Intent(c, TranscribeService::class.java)
         // the right to read a shared file lasts as long as the service does; the service reads it from here
         if (uri.scheme == "content") service.setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        if (!launch(c, service)) fail("Android did not let it start. Choose the file again.")
+        if (!launch(c, service)) fail(Tongue.tr("Android did not let it start. Choose the file again."))
     }
 
     private fun launch(c: Context, service: Intent): Boolean = try {
@@ -208,7 +208,7 @@ object Transcriber {
         stopped = false
         if (!launch(c, Intent(c, TranscribeService::class.java).setAction(TranscribeService.TRANSLATE))) {
             translating = false
-            trouble = "Android did not let it start. Try again."
+            trouble = Tongue.tr("Android did not let it start. Try again.")
         }
     }
 
@@ -248,10 +248,10 @@ object Transcriber {
         note = try {
             val out = c.contentResolver.openOutputStream(uri) ?: throw IOException("no access")
             out.use { it.write(render(c, saving).toByteArray()) }
-            "Saved ${displayName(c, uri)}"
+            Tongue.format("Saved %s", displayName(c, uri))
         } catch (e: Exception) {
             Log.w("Dictagram", "save: $e", e)
-            "Not saved: ${e.message}"
+            Tongue.format("Not saved: %s", e.message.orEmpty())
         }
     }
 
@@ -271,7 +271,7 @@ object Transcriber {
     /** A file that failed or was stopped halfway keeps what was read of it. */
     private fun partly(why: String) {
         if (words.isEmpty()) return fail(why)
-        note = "$why. What was read is here."
+        note = Tongue.format("%s. What was read is here.", why)
         state = DONE
     }
 
@@ -290,7 +290,7 @@ object Transcriber {
         var reached = 0.0
         val started = System.nanoTime()
         try {
-            if (!Models.ready(c)) return fail("Download a language first")
+            if (!Models.ready(c)) return fail(Tongue.tr("Download a language first"))
             speech = Native.open(Models.dir(c).path)
             val prefs = Models.prefs(c)
             Native.configure(speech, Words.read(c), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), prefs.getString("speed", "auto") == "fast", true)
@@ -307,20 +307,20 @@ object Transcriber {
                     val done = from + n.toDouble() / rate
                     reached = done
                     percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
-                    note = if (total > 0) "${time(done)} of ${time(total)}" else time(done)
+                    note = if (total > 0) Tongue.format("%s of %s", time(done), time(total)) else time(done)
                     keep(c)
                     moved()
                 }
                 !stopped
             }
             if (stopped) {
-                if (words.isNotEmpty()) partly("Stopped at ${time(reached)}")
+                if (words.isNotEmpty()) partly(Tongue.format("Stopped at %s", time(reached)))
                 else {
-                    note = "Stopped"
+                    note = Tongue.tr("Stopped")
                     state = READY
                 }
             } else if (words.isEmpty()) {
-                fail("No speech was found in this file")
+                fail(Tongue.tr("No speech was found in this file"))
             } else {
                 percent = 100
                 note = ""
@@ -333,9 +333,9 @@ object Transcriber {
             state = READY
         } catch (e: Exception) {
             Log.w("Dictagram", "transcribe: $e", e)
-            partly("This file could not be read on this phone (${e.message ?: e.javaClass.simpleName})")
+            partly(Tongue.format("This file could not be read on this phone (%s)", e.message ?: e.javaClass.simpleName))
         } catch (e: OutOfMemoryError) {
-            partly("This phone ran out of memory for this file")
+            partly(Tongue.tr("This phone ran out of memory for this file"))
         } finally {
             if (speech != 0L) Native.close(speech)
             if (state == DONE) keep(c)
@@ -363,7 +363,9 @@ object Transcriber {
                 val from = Languages.guess(text, language)
                 if (from == into || from !in Translation.languages) out.addAll(part)
                 else {
-                    if (!Translation.ready(c, from, into)) throw IOException("${Models.name(from)} is not downloaded")
+                    if (!Translation.ready(c, from, into)) {
+                        throw IOException(Tongue.format("%s is not downloaded", Models.name(from)))
+                    }
                     val handle = open.getOrPut(from) {
                         Native.translatorOpen(Translation.dir(c).path, from, into, Translation.threads())
                     }
@@ -381,9 +383,9 @@ object Transcriber {
             Log.i("Dictagram", "translated ${lines.size} lines in ${(System.nanoTime() - started) / 1_000_000} ms")
         } catch (e: Exception) {
             Log.w("Dictagram", "translate file: $e", e)
-            trouble = "The translation stopped: ${e.message ?: e.javaClass.simpleName}"
+            trouble = Tongue.format("The translation stopped: %s", e.message ?: e.javaClass.simpleName)
         } catch (e: OutOfMemoryError) {
-            trouble = "This phone ran out of memory for the translation"
+            trouble = Tongue.tr("This phone ran out of memory for the translation")
         } finally {
             open.values.forEach { Native.translatorClose(it) }
             translating = false
@@ -593,7 +595,8 @@ class TranscribeService : Service() {
     private fun note(): Notification {
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             val notes = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notes.createNotificationChannel(NotificationChannel("files", "Transcribing", NotificationManager.IMPORTANCE_LOW))
+            notes.createNotificationChannel(NotificationChannel("files", Tongue.tr("Transcribing"),
+                NotificationManager.IMPORTANCE_LOW))
             Notification.Builder(this, "files")
         } else {
             @Suppress("DEPRECATION") Notification.Builder(this)
@@ -606,11 +609,12 @@ class TranscribeService : Service() {
         val percent = if (translation) Transcriber.translated else Transcriber.percent
         @Suppress("DEPRECATION")
         builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("${if (translation) "Translating" else "Transcribing"} ${Transcriber.name}")
-            .setContentText(if (translation) "$percent%" else Transcriber.note)
+            .setContentTitle(Tongue.format(if (translation) "Translating %s" else "Transcribing %s", Transcriber.name))
+            .setContentText(if (translation) Tongue.format("%d%%", percent) else Transcriber.note)
             .setProgress(100, percent, percent == 0)
             .setContentIntent(PendingIntent.getActivity(this, 2, open, fixed))
-            .addAction(android.R.drawable.ic_media_pause, "Stop", PendingIntent.getService(this, 3, halt, fixed))
+            .addAction(android.R.drawable.ic_media_pause, Tongue.tr("Stop"),
+                PendingIntent.getService(this, 3, halt, fixed))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
         return builder.build()

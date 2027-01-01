@@ -35,7 +35,7 @@ object Rewriter {
         val started = System.nanoTime()
         try {
             if (!Models.ready(c)) {
-                error = "Download a language first"
+                error = Tongue.tr("Download a language first")
                 return
             }
             speech = Native.open(Models.dir(c).path)
@@ -52,7 +52,7 @@ object Rewriter {
             }
             val text = if (words.isEmpty()) "" else Native.tidy(Native.subtitles(words.toString(), "txt", "standard"),
                 prefs.getBoolean("noPeriod", false), prefs.getBoolean("latinDigits", false)).trim()
-            if (text.isEmpty()) error = "No words were heard in that recording"
+            if (text.isEmpty()) error = Tongue.tr("No words were heard in that recording")
             else {
                 History.rewrite(c, entry, language, text)
                 // numbers only: what was said is never written to the log
@@ -61,12 +61,12 @@ object Rewriter {
             }
         } catch (e: IOException) {
             Log.w("Dictagram", "again: $e")
-            error = "The recording could not be read"
+            error = Tongue.tr("The recording could not be read")
         } catch (e: RuntimeException) {
             Log.w("Dictagram", "again: $e", e)
-            error = e.message ?: "Something went wrong"
+            error = e.message ?: Tongue.tr("Something went wrong")
         } catch (e: OutOfMemoryError) {
-            error = "This phone ran out of memory"
+            error = Tongue.tr("This phone ran out of memory")
         } finally {
             if (speech != 0L) Native.close(speech)
             busy = ""

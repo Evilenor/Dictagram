@@ -98,7 +98,7 @@ class EmojiFind(
         top.gravity = Gravity.CENTER_VERTICAL
         val leave = word("\u2039", 28f, theme.text)
         leave.includeFontPadding = false
-        leave.contentDescription = "Back to the emoji"
+        leave.contentDescription = Tongue.tr("Back to the emoji")
         leave.setOnClickListener { back() }
         top.addView(leave, px(46), LayoutParams.MATCH_PARENT)
 
@@ -127,7 +127,7 @@ class EmojiFind(
         field.addView(after, LayoutParams(px(2), px(18)))
         field.addView(View(context), LayoutParams(0, 1, 1f))
         val cross = Glyph(context, icons, "close", theme.faint, 16f)
-        cross.contentDescription = "Clear the search"
+        cross.contentDescription = Tongue.tr("Clear the search")
         cross.setOnClickListener {
             query = ""
             show()
@@ -194,7 +194,7 @@ class EmojiFind(
         faces.forEachIndexed { i, face -> row.addView(cell(i, face), px(48), LayoutParams.MATCH_PARENT) }
         // nothing to say while the words are still being read
         if (!none && faces.isEmpty() && wanted == null && words.any { it.second.isNotEmpty() }) {
-            val nothing = word("No emoji for \u201c$query\u201d", 14f, theme.faint)
+            val nothing = word(Tongue.format("No emoji for \u201c%s\u201d", query), 14f, theme.faint)
             nothing.setPadding(px(16), 0, px(16), 0)
             row.addView(nothing, LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)
         }
@@ -215,8 +215,9 @@ class EmojiFind(
         val source = Emojis.source(context, code) ?: return
         val percent = Emojis.progress[code]
         val chip = word(when {
-            percent == null -> "Get ${Layouts.board(code).name} search words \u00b7 ${source.size / 1000} KB"
-            percent >= 0 -> "Downloading $percent%"
+            percent == null -> Tongue.format("Get %s search words \u00b7 %d KB", Layouts.board(code).name,
+                source.size / 1000)
+            percent >= 0 -> Tongue.format("Downloading %d%%", percent)
             else -> Stopped.brief("emoji:$code")
         }, 14f, theme.accent)
         chip.background = round(theme.key, 16)

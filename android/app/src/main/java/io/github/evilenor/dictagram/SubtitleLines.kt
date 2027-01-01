@@ -76,12 +76,12 @@ private fun SettingsActivity.fixLine(at: Int, start: Float, words: String) {
         setPadding(ui.dp(20), ui.dp(14), ui.dp(20), 0)
         addView(field)
     }
-    val dialog = AlertDialog.Builder(this).setTitle("Line at ${moment(start)}").setView(box)
-        .setPositiveButton("Keep") { _, _ ->
+    val dialog = AlertDialog.Builder(this).setTitle(Tongue.format("Line at %s", moment(start))).setView(box)
+        .setPositiveButton(Tongue.tr("Keep")) { _, _ ->
             Transcriber.correct(this, at, field.text.toString())
             redraw()
         }
-        .setNegativeButton("Cancel", null)
+        .setNegativeButton(Tongue.tr("Cancel"), null)
         .create()
     // the keyboard comes up with the window: fixing words is all it is for
     dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)

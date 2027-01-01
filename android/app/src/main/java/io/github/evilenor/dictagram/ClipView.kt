@@ -97,31 +97,32 @@ class ClipView(
         val leave = word("\u2039", theme.text) { back() }
         leave.textSize = 28f
         leave.includeFontPadding = false
-        leave.contentDescription = "Back to the keys"
+        leave.contentDescription = Tongue.tr("Back to the keys")
         head.addView(leave, LayoutParams(px(52), LayoutParams.MATCH_PARENT))
-        val title = word("Clipboard", theme.text, null)
+        val title = word(Tongue.tr("Clipboard"), theme.text, null)
         title.textSize = 17f
         title.typeface = Typeface.DEFAULT_BOLD
         title.gravity = Gravity.CENTER_VERTICAL
         head.addView(title, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         // adding by hand, shortcuts and the order are set in the app, where there is room to type
-        val change = word("Edit", theme.accent) { edit() }
-        change.contentDescription = "Add or change pinned texts"
+        val change = word(Tongue.tr("Edit"), theme.accent) { edit() }
+        change.contentDescription = Tongue.tr("Add or change pinned texts")
         head.addView(change, LayoutParams(px(56), LayoutParams.MATCH_PARENT))
-        head.addView(word("Clear", theme.accent) {
+        head.addView(word(Tongue.tr("Clear"), theme.accent) {
             Clips.clear(context)
             forget.run()
             fill()
         }, LayoutParams(px(64), LayoutParams.MATCH_PARENT))
         addView(head, LayoutParams.MATCH_PARENT, px(42))
-        empty.text = "Text and pictures you copy show up here.\nPin a copy to keep it, swipe it aside to remove it."
+        empty.text = Tongue.tr("Text and pictures you copy show up here.") + "\n" +
+            Tongue.tr("Pin a copy to keep it, swipe it aside to remove it.")
         empty.textSize = 15f
         empty.gravity = Gravity.CENTER
         empty.setPadding(px(24), 0, px(24), 0)
         empty.setTextColor(theme.faint)
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         undo.apply {
-            text = "Deleted. Tap to undo."
+            text = Tongue.tr("Deleted. Tap to undo.")
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(theme.accent)
@@ -174,7 +175,7 @@ class ClipView(
 
     private fun tile(clip: Clip): View {
         val pin = Pin(clip.pinned, if (clip.pic) -1 else theme.faint)
-        pin.contentDescription = if (clip.pinned) "Unpin" else "Pin"
+        pin.contentDescription = Tongue.tr(if (clip.pinned) "Unpin" else "Pin")
         pin.setOnClickListener {
             Clips.pin(context, clip)
             fill()
@@ -221,7 +222,7 @@ class ClipView(
 
     /** a small copy of the picture, read off the main thread so the panel opens at once */
     private fun picture(clip: Clip) = ImageView(context).apply {
-        contentDescription = "Picture"
+        contentDescription = Tongue.tr("Picture")
         scaleType = ImageView.ScaleType.CENTER_CROP
         val kept = thumbs.get(clip.text)
         if (kept != null) {

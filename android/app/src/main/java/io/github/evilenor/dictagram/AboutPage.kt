@@ -36,8 +36,9 @@ private val NEWS = listOf(
     "Sound and video files to text and subtitles",
     "A file's transcript is still there after the app is closed",
     "History with your recordings: play, write again, save",
-    "${Layouts.boards.size} keyboard languages, each found by name",
+    "%d keyboard languages, each found by name",
     "On-device translation of speech and typed text",
+    "The app speaks Persian, chosen at setup or on About",
 )
 
 private val LINKS = listOf(
@@ -102,8 +103,8 @@ private fun SettingsActivity.brand(page: LinearLayout) {
     glow.addView(logo, FrameLayout.LayoutParams(ui.dp(76), ui.dp(76), Gravity.CENTER))
     page.addView(glow, LinearLayout.LayoutParams(-1, ui.dp(148)))
     ui.add(page, ui.label("Dictagram", 26f, Palette.TEXT, true).apply { gravity = Gravity.CENTER }, -20)
-    ui.add(page, ui.label("Version ${Updater.version(this)}", 12.5f, Palette.GREY).apply { gravity = Gravity.CENTER }, 2)
-    ui.add(page, ui.label("Speak and it types. Your voice never leaves this phone.", 14f, 0xFFC9CBD4.toInt()).apply {
+    ui.add(page, ui.label(Tongue.format("Version %s", Updater.version(this)), 12.5f, Palette.GREY).apply { gravity = Gravity.CENTER }, 2)
+    ui.add(page, ui.label(Tongue.tr("Speak and it types. Your voice never leaves this phone."), 14f, 0xFFC9CBD4.toInt()).apply {
         gravity = Gravity.CENTER
         setPadding(ui.dp(24), 0, ui.dp(24), 0)
     }, 10)
@@ -112,7 +113,7 @@ private fun SettingsActivity.brand(page: LinearLayout) {
     for ((name, icon, url) in LINKS) {
         val cell = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            contentDescription = name
+            contentDescription = Tongue.tr(name)
             isClickable = true
             isFocusable = true
             setPadding(0, ui.dp(6), 0, ui.dp(6))
@@ -120,7 +121,7 @@ private fun SettingsActivity.brand(page: LinearLayout) {
             setOnClickListener { open(url) }
         }
         cell.addView(ui.tile(icon, 44), LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
-        cell.addView(ui.label(name, 11.5f, Palette.GREY),
+        cell.addView(ui.label(Tongue.tr(name), 11.5f, Palette.GREY),
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(6) })
         links.addView(cell, LinearLayout.LayoutParams(ui.dp(76), -2))
     }
@@ -137,13 +138,13 @@ private fun SettingsActivity.brand(page: LinearLayout) {
     }
     Motion.press(give)
     give.addView(IconView(this, "heart", -1, 16, true), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)))
-    give.addView(ui.label("Support Dictagram", 13.5f, -1, true),
+    give.addView(ui.label(Tongue.tr("Support Dictagram"), 13.5f, -1, true),
         LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(8) })
     page.addView(give, LinearLayout.LayoutParams(-2, -2).apply {
         gravity = Gravity.CENTER_HORIZONTAL
         topMargin = ui.dp(10)
     })
-    ui.add(page, ui.label("Free and open source. Donations help it grow.", 12f, Palette.GREY)
+    ui.add(page, ui.label(Tongue.tr("Free and open source. Donations help it grow."), 12f, Palette.GREY)
         .apply { gravity = Gravity.CENTER }, 8)
 }
 
@@ -211,8 +212,8 @@ private fun SettingsActivity.platforms(page: LinearLayout) {
             LinearLayout.LayoutParams(ui.dp(28), -1).apply { marginEnd = ui.dp(12) })
         val words = ui.column()
         val reached = stage == Stage.READY || stage == Stage.HERE
-        words.addView(ui.label(name, 15f, if (reached) Palette.TEXT else 0xFFC9CBD4.toInt(), reached))
-        words.addView(ui.label(status, 12.5f, if (stage == Stage.HERE) Palette.LINK else Palette.GREY))
+        words.addView(ui.label(Tongue.tr(name), 15f, if (reached) Palette.TEXT else 0xFFC9CBD4.toInt(), reached))
+        words.addView(ui.label(Tongue.tr(status), 12.5f, if (stage == Stage.HERE) Palette.LINK else Palette.GREY))
         row.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
         if (stage == Stage.READY) row.addView(IconView(this, "done", Palette.GREEN, 15),
             LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
@@ -243,8 +244,8 @@ private fun SettingsActivity.credit(into: LinearLayout, name: String, gives: Str
         setOnClickListener { open(url) }
     }
     val words = ui.column()
-    words.addView(ui.label(name, 14f, Palette.TEXT, true))
-    words.addView(ui.label(gives, 12f, Palette.GREY))
+    words.addView(ui.label(Tongue.tr(name), 14f, Palette.TEXT, true))
+    words.addView(ui.label(Tongue.tr(gives), 12f, Palette.GREY))
     row.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
     row.addView(IconView(this, "right", Palette.GREY, 13), LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
     ui.add(into, row, 2)
@@ -260,15 +261,15 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     val check = ui.chip("Check now") {
         val app = applicationContext
         val update = Updater.found
-        Updater.status = if (update == null) "Checking" else "Starting the download"
+        Updater.status = Tongue.tr(if (update == null) "Checking" else "Starting the download")
         Thread { if (update == null) Updater.check(app) else Updater.install(app, update) }.start()
     }
     ui.add(updates.body, ui.line().apply { addView(check) }, 8)
     live.add {
         // only when it changed: setting the same text again would redraw the page twice a second
-        val hint = Updater.status.ifEmpty { "New versions come from GitHub" }
+        val hint = Updater.status.ifEmpty { Tongue.tr("New versions come from GitHub") }
         if (updates.hint.text.toString() != hint) updates.hint.text = hint
-        val action = Updater.found?.let { "Install ${it.version}" } ?: "Check now"
+        val action = Updater.found?.let { Tongue.format("Install %s", it.version) } ?: Tongue.tr("Check now")
         if (check.text.toString() != action) check.text = action
     }
     ui.option(page, "clock", "Update automatically", "Looks once a day", "autoUpdate", true) { Updater.schedule(this) }
@@ -283,14 +284,16 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
 
     ui.title(page, "More")
     val privacy = ui.fold(page, "shield", "Private by design", "Your words and voice stay on this phone")
-    for (line in PRIVACY.split('\n')) marked(privacy, IconView(this, "done", Palette.GREEN, 13), 14, 17, 0, line)
+    for (line in PRIVACY.split('\n'))
+        marked(privacy, IconView(this, "done", Palette.GREEN, 13), 14, 17, 0, Tongue.tr(line))
     ui.actions(privacy, listOf("Clear recent emoji" to {
         prefs().edit().remove("emoji_recent").apply()
         toast("Recent emoji cleared")
     }))
 
-    val news = ui.fold(page, "star", "What's new", "In version ${Updater.version(this)}")
-    for (line in NEWS) marked(news, View(this).apply { background = ui.shape(Palette.LINK, 3) }, 5, 5, 7, line)
+    val news = ui.fold(page, "star", "What's new", Tongue.format("In version %s", Updater.version(this)))
+    for (line in NEWS) marked(news, View(this).apply { background = ui.shape(Palette.LINK, 3) }, 5, 5, 7,
+        Tongue.format(line, Layouts.boards.size))
 
     val built = ui.fold(page, "info", "Built on", "The open projects it stands on")
     // named as on the desktop, each with what it gives
@@ -314,5 +317,5 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
 private fun SettingsActivity.notice(title: String, file: String) {
     val text = assets.open("legal/$file").bufferedReader().use { it.readText() }
     android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-        .setTitle(title).setMessage(text).setPositiveButton("Close", null).create().showDressed(ui)
+        .setTitle(Tongue.tr(title)).setMessage(text).setPositiveButton(Tongue.tr("Close"), null).create().showDressed(ui)
 }

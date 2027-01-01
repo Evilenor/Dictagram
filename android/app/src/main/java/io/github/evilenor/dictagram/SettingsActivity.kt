@@ -131,11 +131,12 @@ class SettingsActivity : Activity() {
     private fun chosen(uri: Uri) {
         if (!Transcriber.fixed) return open(uri)
         go("transcribe")
-        confirm("The lines you fixed in ${Transcriber.name} will be lost. Open the other file?", "Open") { open(uri) }
+        confirm(Tongue.format("The lines you fixed in %s will be lost. Open the other file?", Transcriber.name),
+            "Open") { open(uri) }
     }
 
     private fun open(uri: Uri) {
-        if (!Transcriber.choose(this, uri)) toast("Still working on ${Transcriber.name}. Stop it first.")
+        if (!Transcriber.choose(this, uri)) toast(Tongue.format("Still working on %s. Stop it first.", Transcriber.name))
         go("transcribe")
     }
 
@@ -155,7 +156,7 @@ class SettingsActivity : Activity() {
             try {
                 contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
             } catch (e: java.io.IOException) {
-                toast("Not saved: ${e.message}")
+                toast(Tongue.format("Not saved: %s", e.message.orEmpty()))
             }
         }
     }
@@ -178,7 +179,7 @@ class SettingsActivity : Activity() {
             } catch (e: SecurityException) {
                 e.message ?: "writing was refused"
             }
-            runOnUiThread { toast(if (why.isEmpty()) "Saved" else "Not saved: $why") }
+            runOnUiThread { toast(if (why.isEmpty()) "Saved" else Tongue.format("Not saved: %s", Tongue.tr(why))) }
         }.start()
     }
 

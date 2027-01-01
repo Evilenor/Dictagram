@@ -996,7 +996,7 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
 
     /** Only a change that was asked for is announced, never the words being typed. */
     private fun say(what: String) {
-        if (spoken.on) announceForAccessibility(what)
+        if (spoken.on) announceForAccessibility(Tongue.tr(what))
     }
 
     @Suppress("DEPRECATION")
@@ -1024,17 +1024,17 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
                     send(Act.DELETE_SELECTED, "")
                 }
                 hold = word
-                more.add("Delete word" to word)
+                more.add(Tongue.tr("Delete word") to word)
             }
             key.act == Act.SPACE -> {
-                more.add("Cursor left" to { send(Act.LEFT, "") })
-                more.add("Cursor right" to { send(Act.RIGHT, "") })
+                more.add(Tongue.tr("Cursor left") to { send(Act.LEFT, "") })
+                more.add(Tongue.tr("Cursor right") to { send(Act.RIGHT, "") })
                 if (boards.size > 1) {
-                    more.add("Next language" to { switchLanguage(1) })
-                    more.add("Previous language" to { switchLanguage(-1) })
+                    more.add(Tongue.tr("Next language") to { switchLanguage(1) })
+                    more.add(Tongue.tr("Previous language") to { switchLanguage(-1) })
                 }
             }
-            key.act == Act.SHIFT -> more.add("Caps lock" to {
+            key.act == Act.SHIFT -> more.add(Tongue.tr("Caps lock") to {
                 shift = 2
                 invalidate()
                 spoken.changed()
@@ -1043,13 +1043,13 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             key.label == "onehand" -> {
                 val float = { afloat(true) }
                 hold = float
-                more.add("Floating keyboard" to float)
+                more.add(Tongue.tr("Floating keyboard") to float)
             }
             cell.zone == Zone.KEYS && key.act == Act.TEXT -> {
                 if (key.hint == Layouts.MIC_HINT) {
                     val dictate = { send(Act.MIC, "") }
                     hold = dictate
-                    more.add("Dictate" to dictate)
+                    more.add(Tongue.tr("Dictate") to dictate)
                 }
                 key.more.forEach { choice -> more.add(KeyNames.letter(written(key, choice)) to { type(key, choice) }) }
             }
@@ -1061,9 +1061,9 @@ class KeyboardView(context: Context, private val send: (Act, String) -> Unit) : 
             else -> key.label
         }
         val name = when {
-            secret && key.act == Act.TEXT && !ears() -> "Dot"
+            secret && key.act == Act.TEXT && !ears() -> Tongue.tr("Dot")
             // a copied password must not be read out
-            secret && key.act == Act.CLIP -> "Paste"
+            secret && key.act == Act.CLIP -> Tongue.tr("Paste")
             else -> KeyNames.of(key.act, key.label, shown, board.name, shift, symbols, page, side, enter)
         }
         val at = Rect()

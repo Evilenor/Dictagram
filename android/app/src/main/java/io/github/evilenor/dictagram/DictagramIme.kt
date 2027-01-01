@@ -537,7 +537,7 @@ class DictagramIme : InputMethodService() {
         keys?.copied = ""
         val lexicon = Dictionaries.lexicon(this, board, ::later)
         if (lexicon == null) {
-            if (!Dictionaries.has(this, board.code)) tell("Swiping needs the ${board.english} dictionary", false, "Download", "keyboard", 4)
+            if (!Dictionaries.has(this, board.code)) tell(Tongue.format("Swiping needs the %s dictionary", board.shown()), false, "Download", "keyboard", 4)
             return
         }
         val start = SystemClock.uptimeMillis()
@@ -896,8 +896,10 @@ class DictagramIme : InputMethodService() {
     private fun tell(text: String, bad: Boolean = false, fix: String? = null, page: String? = null, tab: Int = 0,
                      stay: Long = 0) {
         val card = notice
-        if (card == null || !isInputViewShown) Toast.makeText(this, text, Toast.LENGTH_LONG).show()
-        else card.show(text, bad, fix, stay) { settings(page, tab) }
+        // one of the app's own sentences is said in its language; one already made from parts passes through
+        val words = Tongue.tr(text)
+        if (card == null || !isInputViewShown) Toast.makeText(this, words, Toast.LENGTH_LONG).show()
+        else card.show(words, bad, fix?.let(Tongue::tr), stay) { settings(page, tab) }
     }
 
     private fun dictate() {
@@ -966,10 +968,11 @@ class DictagramIme : InputMethodService() {
         }
         if (to.isEmpty() || to == from) return type(text)
         if (!Translation.ready(this, from, to)) {
-            tell("Typed as spoken: ${Models.name(from)} translation is not downloaded", true, "Download", "languages", 1)
+            tell(Tongue.format("Typed as spoken: %s translation is not downloaded", Models.name(from)), true, "Download",
+                "languages", 1)
             return type(text)
         }
-        panel?.translated = "Translating\u2026"
+        panel?.translated = Tongue.tr("Translating\u2026")
         val at = turn
         translator.translate(from, to, text) { out ->
             // the field is gone: the words wait in History
@@ -994,7 +997,8 @@ class DictagramIme : InputMethodService() {
         val from = Languages.guess(text, Models.prefs(this).getString("speech", "") ?: "")
         val to = Languages.other(from, Translation.target(this))
         if (!Translation.ready(this, from, to)) {
-            return tell("${Models.name(from)} to ${Models.name(to)} is not downloaded", true, "Download", "languages", 1)
+            return tell(Tongue.format("%s to %s is not downloaded", Models.name(from), Models.name(to)), true, "Download",
+            "languages", 1)
         }
         tell("Translating\u2026", stay = 30_000)
         val at = turn

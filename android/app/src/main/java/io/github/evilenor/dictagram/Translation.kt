@@ -22,7 +22,8 @@ internal fun spokenFrom(to: String, typed: List<String>, heard: List<String>): L
 
 /** "Russian, Ukrainian and Azerbaijani" */
 internal fun listed(names: List<String>) =
-    if (names.size < 2) names.joinToString("") else names.dropLast(1).joinToString(", ") + " and " + names.last()
+    if (names.size < 2) names.joinToString("")
+    else names.dropLast(1).joinToString(Tongue.tr(", ")) + Tongue.tr(" and ") + names.last()
 
 /** The translation packs (dkaraush/tinytranslate, run on the phone): which are needed, and fetching them. */
 object Translation {
@@ -64,9 +65,9 @@ object Translation {
 
     /** the English name, and the language's own name for itself */
     fun label(code: String): String {
-        val english = Models.name(code)
+        val shown = Models.name(code)
         val own = Locale(code).getDisplayLanguage(Locale(code))
-        return if (own.isEmpty() || own.equals(english, true)) english else "$english  \u00b7  $own"
+        return if (own.isEmpty() || own.equals(shown, true)) shown else "$shown  \u00b7  $own"
     }
 
     fun ready(c: Context, from: String, to: String) =

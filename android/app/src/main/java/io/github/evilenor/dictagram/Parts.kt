@@ -150,7 +150,7 @@ class ActButton(
 
     init {
         gravity = Gravity.CENTER_VERTICAL
-        contentDescription = name
+        contentDescription = Tongue.tr(name)
         isClickable = true
         isFocusable = true
         dress(Palette.CHIP)
@@ -164,7 +164,7 @@ class ActButton(
         addView(word)
         setOnClickListener { tapped(this) }
         setOnLongClickListener {
-            open(name, Palette.CHIP)
+            open(Tongue.tr(name), Palette.CHIP)
             true
         }
     }
@@ -194,7 +194,7 @@ class ActButton(
     /** The first tap of something that cannot be undone: the button asks, and a second tap does it. */
     fun arm(question: String) {
         armed = true
-        open(question, Palette.RED)
+        open(Tongue.tr(question), Palette.RED)
     }
 
     /** It was done: the drawing turns into a tick for a moment. */

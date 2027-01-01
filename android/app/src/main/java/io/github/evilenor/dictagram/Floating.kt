@@ -140,7 +140,7 @@ class Grip(context: Context, private val ground: () -> Ground?, private val dock
 
     init {
         // a screen reader has no use for moving the keyboard about, only for putting it back
-        contentDescription = "Full width keyboard"
+        contentDescription = Tongue.tr("Full width keyboard")
         isClickable = true
     }
 

@@ -26,14 +26,14 @@ object Stopped {
     fun cause(e: Throwable, free: Long): String? {
         val said = e.message.orEmpty()
         return when {
-            said == DAMAGED -> "The file arrived damaged."
-            free < FULL || "ENOSPC" in said -> "The phone is out of space. Free some first."
+            said == DAMAGED -> Tongue.tr("The file arrived damaged.")
+            free < FULL || "ENOSPC" in said -> Tongue.tr("The phone is out of space. Free some first.")
             e is UnknownHostException || e is ConnectException || e is NoRouteToHostException ->
-                "No internet connection."
-            e is SocketTimeoutException -> "The connection is too slow."
-            e is SocketException -> "The connection was cut."
-            e is SSLException -> "No secure connection. Check the phone's date and time."
-            said.startsWith("HTTP ") -> "The server answered $said."
+                Tongue.tr("No internet connection.")
+            e is SocketTimeoutException -> Tongue.tr("The connection is too slow.")
+            e is SocketException -> Tongue.tr("The connection was cut.")
+            e is SSLException -> Tongue.tr("No secure connection. Check the phone's date and time.")
+            said.startsWith("HTTP ") -> Tongue.format("The server answered %s.", said)
             else -> null
         }
     }
@@ -41,10 +41,10 @@ object Stopped {
     /** For a download that keeps its half-fetched file. */
     fun reason(e: Throwable, free: Long): String {
         // a damaged file is thrown away, so asking again starts it over
-        if (e.message == DAMAGED) return "${cause(e, free)} Try again."
-        return "${cause(e, free) ?: "The download stopped."} It continues where it was."
+        if (e.message == DAMAGED) return "${cause(e, free)} ${Tongue.tr("Try again.")}"
+        return "${cause(e, free) ?: Tongue.tr("The download stopped.")} ${Tongue.tr("It continues where it was.")}"
     }
 
     /** The first sentence of [why], for a button in the keyboard's narrow row. */
-    fun brief(key: String) = why(key).substringBefore(". ").trimEnd('.') + ". Try again"
+    fun brief(key: String) = why(key).substringBefore(". ").trimEnd('.') + ". " + Tongue.tr("Try again")
 }

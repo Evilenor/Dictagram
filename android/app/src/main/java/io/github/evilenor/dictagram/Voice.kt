@@ -156,7 +156,7 @@ class Voice(
                 work()
             } catch (e: RuntimeException) {
                 Log.w("Dictagram", e)
-                if (message.isEmpty()) message = e.message ?: "Something went wrong"
+                if (message.isEmpty()) message = e.message ?: Tongue.tr("Something went wrong")
             }
         }
     }
@@ -312,7 +312,7 @@ class Voice(
             }
         } catch (e: Exception) {
             Log.w("Dictagram", e)
-            if (id == turn) message = "The microphone is not available"
+            if (id == turn) message = Tongue.tr("The microphone is not available")
         } finally {
             record?.release()
             level = 0f
@@ -330,7 +330,7 @@ class Voice(
                 finish(id, keep, audio)
             } catch (e: RuntimeException) {
                 Log.w("Dictagram", e)
-                if (message.isEmpty()) message = e.message ?: "Something went wrong"
+                if (message.isEmpty()) message = e.message ?: Tongue.tr("Something went wrong")
                 // no words, but the sound is there to be tried again
                 spare(id, keep, audio)
             }

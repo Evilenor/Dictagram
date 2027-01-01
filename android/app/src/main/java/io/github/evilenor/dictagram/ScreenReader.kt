@@ -78,7 +78,7 @@ class ScreenReader : AccessibilityService() {
         handler.postDelayed({ read() }, 450)
     }
 
-    private fun say(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    private fun say(text: String) = Toast.makeText(this, Tongue.tr(text), Toast.LENGTH_LONG).show()
 
     private fun read() {
         if (!possible) return
@@ -92,8 +92,9 @@ class ScreenReader : AccessibilityService() {
         Log.i("Dictagram", "screen: ${found.size} pieces, ${ready.size} to translate into $to")
         if (ready.isEmpty()) {
             return say(
-                if (others.isEmpty()) "Nothing here to translate into ${Models.name(to)}"
-                else "Download ${Models.name(others.first().from)} and ${Models.name(to)} translation first"
+                if (others.isEmpty()) Tongue.format("Nothing here to translate into %s", Models.name(to))
+                else Tongue.format("Download %s and %s translation first", Models.name(others.first().from),
+                    Models.name(to))
             )
         }
         show(ready, to)
@@ -172,7 +173,7 @@ private class Cover(context: Context, private val pieces: List<Piece>, private v
     private val laid = HashMap<Piece, StaticLayout>()
 
     init {
-        contentDescription = "Translation of the screen. Tap to close"
+        contentDescription = Tongue.tr("Translation of the screen. Tap to close")
         setOnClickListener { done() }
     }
 
@@ -227,7 +228,8 @@ private class Cover(context: Context, private val pieces: List<Piece>, private v
         }
         canvas.restore()
         // what is going on, and the way out
-        val note = if (waiting > 0) "Translating, $waiting left \u2022 tap to close" else "Tap anywhere to close"
+        val note = if (waiting > 0) Tongue.format("Translating, %d left \u2022 tap to close", waiting)
+        else Tongue.tr("Tap anywhere to close")
         words.textSize = 13 * resources.displayMetrics.scaledDensity
         val wide = words.measureText(note) + 32 * dp
         box.set((width - wide) / 2, height - 96 * dp, (width + wide) / 2, height - 60 * dp)
