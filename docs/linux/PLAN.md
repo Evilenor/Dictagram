@@ -21,7 +21,7 @@ the rest of the app are still to come.
 | Hold-to-talk and typing | XInput2 and XTest on X11; `/dev/input` and `uinput` on Wayland | X11 sessions (such as Mint Cinnamon) need no extra permission |
 | Microphone | The sound server's own recorder (PipeWire or PulseAudio) | Already on the desktop, nothing to link |
 | Tray and notifications | D-Bus (`StatusNotifierItem`) | No GTK |
-| Network | `ureq` with `rustls-graviola` | No OpenSSL |
+| Network | `ureq` with `rustls-graviola`; the system's `curl` or `wget` where graviola cannot run | No OpenSSL |
 | Word boundaries | `icu_segmenter` | The dictionaries travel inside the program |
 | Look | The same drawing code and bundled fonts; symbols from Fluent System Icons (MIT) | The pixels come from one code |
 | Folders | `~/.local/share/Dictagram` | XDG; portable mode as on Windows |
@@ -37,8 +37,9 @@ the rest of the app are still to come.
 
 ## Release blockers
 
-- `rustls-graviola` needs AVX2 and ADX and stops on older processors (Haswell and earlier, many Atom and
-  Celeron), where the recognizer itself runs. Downloads must work there too.
+- `rustls-graviola` needs AVX2 and ADX, which older processors lack (Haswell and earlier, many Atom and
+  Celeron). There the system's `curl` or `wget` downloads instead; without `curl`, a broken download starts
+  over. Still to be tried on such a processor.
 - On one English sample, Windows wrote "Hello," and Linux "Hello.". The cause is not found yet.
 
 ## Packages

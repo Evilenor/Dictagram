@@ -1,37 +1,8 @@
-//! Linux: HTTPS, checksums, free space and word boundaries, all in Rust, so the program is one
-//! static binary that runs on any distribution.
+//! Linux: checksums, free space and word boundaries, all in Rust, so the program is one static
+//! binary that runs on any distribution. HTTPS is in https.rs.
 use std::path::Path;
-use std::time::Duration;
 
 use sha1::Digest;
-
-use super::Response;
-
-fn agent() -> &'static ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT.get_or_init(|| {
-        let _ = rustls_graviola::default_provider().install_default();
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(20)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            // a stalled line is given up on; what arrived is kept and the rest asked for again
-            .timeout_recv_body(Some(Duration::from_secs(90)))
-            .build()
-            .into()
-    })
-}
-
-/// HTTPS GET of `path` on `host`, asking for what comes after the first `from` bytes. The proxy
-/// is taken from HTTPS_PROXY or ALL_PROXY.
-pub fn get(host: &str, path: &str, from: u64) -> Result<Response, String> {
-    let mut ask = agent().get(format!("https://{host}{path}")).header("User-Agent", "Dictagram");
-    if from > 0 {
-        ask = ask.header("Range", format!("bytes={from}-"));
-    }
-    let answer = ask.call().map_err(|e| format!("network error: {e}"))?;
-    Ok(Response { status: u32::from(answer.status().as_u16()), body: Box::new(answer.into_body().into_reader()) })
-}
 
 pub fn sha1(data: &[u8]) -> [u8; 20] {
     sha1::Sha1::digest(data).into()
@@ -75,6 +46,8 @@ pub fn last_word(text: &str) -> Option<usize> {
     Some(found.unwrap_or(from_left))
 }
 
+mod https;
+pub use self::https::get;
 mod desktop;
 pub use self::desktop::*;
 mod capture;
