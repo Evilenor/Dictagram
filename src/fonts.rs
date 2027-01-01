@@ -22,6 +22,9 @@ const VAZIRMATN: &[u8] = include_bytes!("../assets/fonts/Vazirmatn.ttf");
 /// The app's symbols under Windows' codes, for systems without that font (tools/icons.py).
 const ICON_FONT: &[u8] = include_bytes!("../assets/fonts/Icons.ttf");
 pub const ICONS: &str = "Dictagram Icons";
+/// The arrows and key marks written inside text, for the same systems (tools/icons.py).
+const MARK_FONT: &[u8] = include_bytes!("../assets/fonts/Marks.ttf");
+const MARKS: &str = "Dictagram Marks";
 pub const BUILT_IN: &str = "Roboto";
 pub const ARABIC: &str = "Vazirmatn";
 const MAX_BYTES: u64 = 64 << 20;
@@ -56,15 +59,21 @@ fn family_of(f: &FaceInfo) -> &str {
 
 /// Every installed font, with the two carried ones in place of any installed copy of them.
 pub fn system() -> FontSystem {
+    // where Windows' fonts are, they write the marks too
+    with_marks(dictagram::platform::icon_family().is_none())
+}
+
+/// `marks`: whether the carried marks come before the system's substitutes.
+fn with_marks(marks: bool) -> FontSystem {
     let mut db = Database::new();
     db.load_system_fonts();
     let theirs: Vec<ID> = db.faces().filter(|f| [BUILT_IN, ARABIC].contains(&family_of(f))).map(|f| f.id).collect();
     theirs.into_iter().for_each(|id| db.remove_face(id));
-    for data in [ROBOTO, ROBOTO_MEDIUM, VAZIRMATN, ICON_FONT] {
+    for data in [ROBOTO, ROBOTO_MEDIUM, VAZIRMATN, ICON_FONT, MARK_FONT] {
         db.load_font_source(Source::Binary(Arc::new(data)));
     }
     let windows = PlatformFallback;
-    let common = std::iter::once(ARABIC).chain(windows.common_fallback().iter().copied()).collect();
+    let common = std::iter::once(ARABIC).chain(marks.then_some(MARKS)).chain(windows.common_fallback().iter().copied()).collect();
     FontSystem::new_with_locale_and_db_and_fallback(dictagram::platform::locale(), db, Carried { windows, common })
 }
 
@@ -138,7 +147,8 @@ fn sample(data: &[u8], index: u32) -> String {
 }
 
 fn plain(folder: &str) -> bool {
-    !folder.starts_with('.') && Path::new(folder).file_name().is_some_and(|n| n == folder)
+    // a backslash too, on every system: no folder made here has one (see `folder_for`)
+    !folder.starts_with('.') && !folder.contains('\\') && Path::new(folder).file_name().is_some_and(|n| n == folder)
 }
 
 pub fn root() -> PathBuf {
@@ -389,6 +399,9 @@ pub struct Catalog {
     db: Database,
 }
 
+/// Linux's symbol fonts: they map letters to pictures and do not say that they are symbols.
+const PICTURES: [&str; 3] = ["D050000L", "OpenSymbol", "Standard Symbols PS"];
+
 /// Reads what is installed now, so a font added while the app runs is there too.
 pub fn catalog() -> Catalog {
     let mut db = Database::new();
@@ -402,7 +415,7 @@ pub fn catalog() -> Catalog {
     }
     let fonts = families.into_values().filter_map(|(name, ids)| {
         let [(main, look), (heavy, _)] = choose(&db, &ids)?;
-        if db.with_face_data(main, readable) != Some(true) {
+        if db.with_face_data(main, readable) != Some(true) || PICTURES.contains(&name.as_str()) {
             return None;
         }
         let sample = db.with_face_data(main, sample)?;
@@ -544,10 +557,12 @@ impl Previews {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     fn windows(name: &str) -> PathBuf {
         PathBuf::from(std::env::var_os("SYSTEMROOT").unwrap()).join("Fonts").join(name)
     }
 
+    #[cfg(windows)]
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("dictagram-fonts-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -577,6 +592,16 @@ mod tests {
     }
 
     #[test]
+    fn carried_marks_are_written_inside_plain_and_bold_text() {
+        let mut system = with_marks(true);
+        for weight in [Weight::NORMAL, Weight::MEDIUM, Weight::BOLD] {
+            let ui = Attrs::new().family(Family::Name(BUILT_IN)).weight(weight);
+            assert_eq!(drawn_by(&mut system, ui, "←→↵⌫"), [MARKS], "{weight:?}");
+        }
+    }
+
+    #[cfg(windows)] // uses Windows' own font files
+    #[test]
     fn a_font_with_one_weight_is_still_used_for_bold() {
         let root = scratch("one");
         let folder = add_files(&root, &[windows("impact.ttf")]).unwrap();
@@ -594,6 +619,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_second_weight_joins_the_first() {
         let root = scratch("two");
@@ -609,6 +635,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn what_cannot_be_read_is_refused_and_leaves_nothing() {
         let root = scratch("bad");
@@ -634,8 +661,9 @@ mod tests {
     fn the_list_offers_text_fonts_only() {
         let c = catalog();
         let names: Vec<&str> = c.fonts.iter().map(|f| f.name.as_str()).collect();
-        assert!(names.contains(&"Arial") && names.contains(&"Segoe UI"), "{names:?}");
-        assert!(!names.iter().any(|n| ["Wingdings", "Webdings", "Marlett", "Segoe MDL2 Assets", "Segoe Fluent Icons"].contains(n)), "{names:?}");
+        assert!(!cfg!(windows) || names.contains(&"Arial") && names.contains(&"Segoe UI"), "{names:?}");
+        let pictures = ["Wingdings", "Webdings", "Marlett", "Segoe MDL2 Assets", "Segoe Fluent Icons"];
+        assert!(!names.iter().any(|n| pictures.contains(n) || PICTURES.contains(n)), "{names:?}");
     }
 }
 
