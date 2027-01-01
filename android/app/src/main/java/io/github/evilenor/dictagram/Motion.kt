@@ -35,6 +35,20 @@ object Motion {
         return color
     }
 
+    /** What can be tapped gives way under the finger and springs back: one feel for the whole app. */
+    fun press(view: View, to: Float = 0.94f) {
+        if (!on(view.context)) return
+        fun size(at: Float, ms: Long) = android.animation.ObjectAnimator.ofPropertyValuesHolder(view,
+            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, at),
+            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, at)).setDuration(ms)
+        view.stateListAnimator = android.animation.StateListAnimator().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), size(to, 90))
+            addState(intArrayOf(), size(1f, 280).apply {
+                interpolator = android.view.animation.OvershootInterpolator(2.4f)
+            })
+        }
+    }
+
     /** A panel rises into place. Runs on the render thread, so it stays smooth on a busy phone. */
     fun enter(view: View, from: Float) {
         view.animate().cancel()

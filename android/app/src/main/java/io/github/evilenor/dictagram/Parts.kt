@@ -154,6 +154,7 @@ class ActButton(
         isClickable = true
         isFocusable = true
         dress(Palette.CHIP)
+        Motion.press(this, 0.9f)
         addView(glyph, LayoutParams(ui.dp(38), ui.dp(38)))
         addView(mark, LayoutParams(ui.dp(38), ui.dp(38)))
         mark.visibility = View.GONE

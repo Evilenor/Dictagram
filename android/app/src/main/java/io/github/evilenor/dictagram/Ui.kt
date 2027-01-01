@@ -119,6 +119,7 @@ class Ui(val context: Context) {
             if (click != null) {
                 background = ripple(shape(0, 0), 0)
                 isFocusable = true
+                Motion.press(this, 0.98f)
                 setOnClickListener { click() }
             }
         }
@@ -153,6 +154,7 @@ class Ui(val context: Context) {
         setPadding(dp(14), 0, dp(14), 0)
         isClickable = true
         isFocusable = true
+        Motion.press(this)
         setOnClickListener { click() }
     }
 
@@ -166,6 +168,7 @@ class Ui(val context: Context) {
         isFocusable = true
         addView(IconView(context, icon, Palette.TEXT, 15), LinearLayout.LayoutParams(dp(15), dp(15)))
         addView(label(value, 13f, Palette.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(7) })
+        Motion.press(this)
         setOnClickListener { click() }
     }
 
@@ -368,7 +371,7 @@ class IconView(context: Context, icon: String, private val color: Int, private v
             }
         }
     override fun onDraw(canvas: Canvas) =
-        icons.draw(canvas, icon, width / 2f, height / 2f, size * resources.displayMetrics.density, color, filled)
+        icons.draw(canvas, icon, width / 2f, height / 2f, size * resources.displayMetrics.density, color, filled, true)
 }
 
 /** A download's or a job's progress. */

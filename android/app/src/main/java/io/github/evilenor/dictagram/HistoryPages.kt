@@ -47,7 +47,6 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
         shut = null
         val found = History.all(this).filter { it.text.contains(query.trim(), ignoreCase = true) }
         var day = ""
-        var rows: Group? = null
         for (entry in found.take(limit)) {
             val of = if (DateUtils.isToday(entry.time)) "Today"
             else if (DateUtils.isToday(entry.time + DateUtils.DAY_IN_MILLIS)) "Yesterday"
@@ -55,7 +54,6 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
             if (of != day) {
                 day = of
                 ui.add(list, ui.line().apply { addView(ui.label(day, 12.5f, Palette.LINK, true).apply { background = ui.shape(Palette.CARD, 16, Palette.EDGE); setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6)) }) }, 18)
-                rows = Group(this).also { ui.add(list, it, 8) }
             }
             val card = EntryCard(this, entry) { fill() }
             card.setOnClickListener {
@@ -73,7 +71,7 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
                 card.open(true)
                 shut = { card.open(false) }
             }
-            rows?.addView(card, LinearLayout.LayoutParams(-1, -2))
+            ui.add(list, Group(this).apply { addView(card, LinearLayout.LayoutParams(-1, -2)) }, 8)
         }
         if (found.isEmpty()) ui.note(list, "Nothing matches")
         if (found.size > limit) ui.actions(list, listOf("Show more" to {
@@ -115,46 +113,34 @@ private fun SettingsActivity.historyBar(page: LinearLayout) {
         prefs().edit().putBoolean("history", toggle.on).apply()
         toggle.postDelayed({ redraw() }, 180)
     }
+    // one row, as on Windows: how many recordings, then what concerns all of them
+    val row = ui.line()
+    val track = ui.column()
     if (on) {
-        ui.add(card.body, ui.label("Recordings to keep", 12.5f, Palette.GREY), 10)
         val choices = listOf(0, 5, 10, 25)
-        ui.tabs(card.body, listOf("No audio", "5", "10", "25"), choices.indexOf(keep), 6) {
+        ui.tabs(track, listOf("No audio", "5", "10", "25"), choices.indexOf(keep), 0) {
             Player.stop()
             History.keepOnly(this, choices[it])
             redraw()
         }
-        if (keep > 0) ui.add(card.body, ui.label("The sound stays on this phone. Starred ones keep theirs. " +
-            "Password and private fields are never recorded.", 12.5f, Palette.GREY), 10)
     }
-    if (count == 0) return
-    val flow = Flow(this, ui.dp(6))
-    flow.addView(ui.iconChip("download", "Save as text") {
-        ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
-            .putExtra(Intent.EXTRA_TITLE, "dictagram-history.txt"), SettingsActivity.SAVE_HISTORY)
-    })
-    // asks by turning into its own question, as on Windows
-    val clear = ui.iconChip("trash", "Clear all but starred") {}
-    val name = clear.getChildAt(1) as TextView
-    var armed = false
-    val disarm = Runnable {
-        armed = false
-        name.text = "Clear all but starred"
-        ui.paint(clear, false)
+    row.addView(track, LinearLayout.LayoutParams(0, -2, 1f))
+    if (count > 0) {
+        fun beside() = LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(8) }
+        row.addView(ActButton(ui, "download", "Save as text") {
+            ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, "dictagram-history.txt"), SettingsActivity.SAVE_HISTORY)
+        }, beside())
+        row.addView(ActButton(ui, "trash", "Clear all but starred") {
+            if (it.armed) {
+                Player.stop()
+                History.clear(this, true)
+                redraw()
+            } else it.arm("Delete?")
+        }, beside())
     }
-    clear.setOnClickListener {
-        if (armed) {
-            Player.stop()
-            History.clear(this, true)
-            redraw()
-        } else {
-            armed = true
-            name.text = "Tap again to delete"
-            ui.wear(clear, ui.pill(ui.shape(Palette.RED, 17)))
-            clear.postDelayed(disarm, 3000)
-        }
-    }
-    flow.addView(clear)
-    ui.add(card.body, flow, 8)
+    ui.add(card.body, row, 10)
+    if (on && keep > 0) ui.add(card.body, ui.label("Audio stays on this phone. Private fields are never recorded.", 12f, Palette.GREY), 8)
 }
 
 /** One dictation: two lines of it until it is opened. */

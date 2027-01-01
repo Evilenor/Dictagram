@@ -308,6 +308,7 @@ class SettingsActivity : Activity() {
                 gravity = Gravity.CENTER
                 contentDescription = item.name
                 setPadding(ui.dp(2), 0, ui.dp(2), 0)
+                Motion.press(this, 0.88f)
                 setOnClickListener { go(item.id, tabs[item.id] ?: 0) }
             }
             val mark = IconView(this, item.icon, if (on) -1 else Palette.GREY, 22).apply {

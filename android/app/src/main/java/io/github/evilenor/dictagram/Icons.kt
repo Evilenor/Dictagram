@@ -27,7 +27,7 @@ class Icons {
         path.addRoundRect(oval, round, round, Path.Direction.CW)
     }
 
-    fun draw(c: Canvas, name: String, x: Float, y: Float, size: Float, color: Int, filled: Boolean = false) {
+    fun draw(c: Canvas, name: String, x: Float, y: Float, size: Float, color: Int, filled: Boolean = false, soft: Boolean = false) {
         path.reset()
         when (name) {
             "shift", "lock" -> {
@@ -253,6 +253,19 @@ class Icons {
         pen.color = color
         pen.strokeWidth = 1.7f
         pen.style = if (filled) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
+        // the family mark: an icon's closed body lies softly under its lines
+        val body = android.graphics.PathMeasure(path, false)
+        if (soft && !filled && body.isClosed) {
+            val under = Path()
+            body.getSegment(0f, body.length, under, true)
+            under.close()
+            val solid = pen.alpha
+            pen.style = Paint.Style.FILL
+            pen.alpha = solid / 4
+            c.drawPath(under, pen)
+            pen.alpha = solid
+            pen.style = Paint.Style.STROKE
+        }
         c.drawPath(path, pen)
         c.restore()
     }
