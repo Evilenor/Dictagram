@@ -19,6 +19,9 @@ use unicode_script::Script;
 const ROBOTO: &[u8] = include_bytes!("../assets/telegram/Roboto-Regular.ttf");
 const ROBOTO_MEDIUM: &[u8] = include_bytes!("../assets/telegram/rmedium.ttf");
 const VAZIRMATN: &[u8] = include_bytes!("../assets/fonts/Vazirmatn.ttf");
+/// The app's symbols under Windows' codes, for systems without that font (tools/icons.py).
+const ICON_FONT: &[u8] = include_bytes!("../assets/fonts/Icons.ttf");
+pub const ICONS: &str = "Dictagram Icons";
 pub const BUILT_IN: &str = "Roboto";
 pub const ARABIC: &str = "Vazirmatn";
 const MAX_BYTES: u64 = 64 << 20;
@@ -57,7 +60,7 @@ pub fn system() -> FontSystem {
     db.load_system_fonts();
     let theirs: Vec<ID> = db.faces().filter(|f| [BUILT_IN, ARABIC].contains(&family_of(f))).map(|f| f.id).collect();
     theirs.into_iter().for_each(|id| db.remove_face(id));
-    for data in [ROBOTO, ROBOTO_MEDIUM, VAZIRMATN] {
+    for data in [ROBOTO, ROBOTO_MEDIUM, VAZIRMATN, ICON_FONT] {
         db.load_font_source(Source::Binary(Arc::new(data)));
     }
     let windows = PlatformFallback;
@@ -635,3 +638,38 @@ mod tests {
         assert!(!names.iter().any(|n| ["Wingdings", "Webdings", "Marlett", "Segoe MDL2 Assets", "Segoe Fluent Icons"].contains(n)), "{names:?}");
     }
 }
+
+#[cfg(test)]
+mod symbols {
+    use super::{Database, FontRef, ICON_FONT, ICONS, MetadataProvider};
+
+    /// The font database drops a font it cannot name, without a word: the symbols would be blank.
+    #[test]
+    fn the_carried_icon_font_is_found_by_its_family() {
+        let mut db = Database::new();
+        db.load_font_data(ICON_FONT.to_vec());
+        assert!(db.faces().any(|f| f.families.iter().any(|(name, _)| name == ICONS)));
+    }
+
+    /// A symbol added on Windows must be in the other systems' icon font too.
+    #[test]
+    fn every_symbol_the_app_draws_is_carried() {
+        let carried = FontRef::new(ICON_FONT).unwrap();
+        let carried = carried.charmap();
+        // a test program copied to another computer has no sources to read
+        let Ok(sources) = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")) else { return };
+        let mut missing = Vec::new();
+        for file in sources.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")) {
+            for written in std::fs::read_to_string(&file).unwrap().split("\\u{").skip(1) {
+                let code = written.split('}').next().and_then(|hex| u32::from_str_radix(hex, 16).ok());
+                if let Some(code) = code.filter(|c| (0xE000..=0xF8FF).contains(c))
+                    && carried.map(code).is_none()
+                {
+                    missing.push(format!("{code:04X}"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "add these to tools/icons.py and run it: {missing:?}");
+    }
+}
+

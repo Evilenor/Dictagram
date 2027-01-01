@@ -34,6 +34,13 @@ pub fn local_time() -> LocalTime {
     LocalTime { year: t.wYear, month: t.wMonth, day: t.wDay, hour: t.wHour, minute: t.wMinute, second: t.wSecond, millis: t.wMilliseconds }
 }
 
+/// Windows' own icon font.
+pub fn icon_family() -> Option<&'static str> {
+    static FLUENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let fluent = *FLUENT.get_or_init(|| Path::new("C:\\Windows\\Fonts\\SegoeIcons.ttf").exists());
+    Some(if fluent { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" })
+}
+
 pub fn locale() -> String {
     let mut buf = [0u16; 85];
     let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };

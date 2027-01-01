@@ -25,6 +25,11 @@ pub fn local_time() -> LocalTime {
     }
 }
 
+/// No system icon font to rely on: the one carried in the program draws the symbols.
+pub fn icon_family() -> Option<&'static str> {
+    None
+}
+
 /// The language tag from the locale variables; it decides which Han shapes are shown.
 pub fn locale() -> String {
     let set = ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();

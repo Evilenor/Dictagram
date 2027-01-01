@@ -210,15 +210,13 @@ impl Painter {
         Block { buffer, width: w, height: h }
     }
 
-    /// One symbol from Windows' own icon font, centred on (cx, cy).
+    /// One symbol from the system's icon font, or from the carried one, centred on (cx, cy).
     pub fn glyph(&mut self, pix: &mut Pixmap, g: char, cx: f32, cy: f32, size: f32, c: Rgba) {
-        static FLUENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let fluent = *FLUENT.get_or_init(|| std::path::Path::new("C:\\Windows\\Fonts\\SegoeIcons.ttf").exists());
         let key: Line = (g.to_string(), size.to_bits(), 0, c, false, u8::MAX);
         let mut block = self.laid.remove(&key).unwrap_or_else(|| {
             let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, (size * 1.5).round()));
             buffer.set_size(Some(size * 2.0), None);
-            let family = if fluent { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" };
+            let family = dictagram::platform::icon_family().unwrap_or(fonts::ICONS);
             let a = Attrs::new().family(Family::Name(family)).color(Color::rgba(c[0], c[1], c[2], c[3]));
             buffer.set_rich_text([(key.0.as_str(), a.clone())], &a, Shaping::Advanced, Some(Align::Center));
             buffer.shape_until_scroll(&mut self.fonts, false);
