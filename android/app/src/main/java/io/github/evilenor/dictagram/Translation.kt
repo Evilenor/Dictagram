@@ -12,6 +12,18 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
+/**
+ * Whose words get translated into [to]. A speech model covers a family of languages (Turkish comes with
+ * Azerbaijani, English with Russian and Ukrainian), so what can be heard says little about what this person
+ * speaks: the languages on their keyboard say it. Only when those name nothing else is it what can be heard.
+ */
+internal fun spokenFrom(to: String, typed: List<String>, heard: List<String>): List<String> =
+    typed.filter { it != to }.ifEmpty { heard.filter { it != to } }
+
+/** "Russian, Ukrainian and Azerbaijani" */
+internal fun listed(names: List<String>) =
+    if (names.size < 2) names.joinToString("") else names.dropLast(1).joinToString(", ") + " and " + names.last()
+
 /** The translation packs (dkaraush/tinytranslate, run on the phone): which are needed, and fetching them. */
 object Translation {
     private const val SOURCE =
@@ -90,7 +102,8 @@ object Translation {
     fun pair(c: Context, to: String): List<String> {
         if (to.isEmpty()) return emptyList()
         val chosen = Models.prefs(c).getString("speech", "") ?: ""
-        val spoken = if (chosen.isNotEmpty()) listOf(chosen) else Models.installed(c)
+        val typed = Layouts.chosen(Models.prefs(c).getString("boards", "en,fa") ?: "en,fa").map { it.code }
+        val spoken = if (chosen.isNotEmpty()) listOf(chosen) else spokenFrom(to, typed, Models.installed(c))
         val from = spoken.filter { it != to && it in languages }
             .ifEmpty { listOf(phone().takeIf { it != to && it in languages } ?: Languages.other(to, to)) }
         return from.distinct() + to
@@ -106,6 +119,9 @@ object Translation {
     /** what to offer before anything is downloaded: what this person speaks, what the phone is in, English */
     fun suggested(c: Context) =
         (Models.installed(c) + phone() + "en").filter { it in languages }.distinct().take(3)
+
+    /** those of [codes] with a pack of their own still to fetch; the translator they share does not count */
+    fun missing(c: Context, codes: List<String>) = codes.filter { code -> parts(code).any { !onPhone(c, it.name) } }
 
     /** what is still to fetch for these languages, the translator included */
     fun lacking(c: Context, codes: List<String>): List<Pack> =

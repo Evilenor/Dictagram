@@ -179,13 +179,16 @@ internal fun SettingsActivity.packStatus(page: LinearLayout, target: String,
         val percent = busy?.let { Translation.progress[it] } ?: 0
         val failed = busy == null && pair.any { Translation.progress[it] == Translation.FAILED }
         val lacking = if (busy != null) emptyList() else Translation.lacking(this, pair)
+        // named, so that it is plain whose packs the download is for
+        val missing = if (busy != null) emptyList() else Translation.missing(this, pair)
+        val what = if (missing.isEmpty()) "" else " for ${listed(missing.map { Models.name(it) })}"
         val line = when {
             busy != null -> "Downloading ${Models.name(busy)}  \u00b7  $percent%"
             failed -> "The download stopped. It continues where it was."
             lacking.isEmpty() -> "Ready. Translates both ways, without the internet."
-            !Translation.hasEngine(this) -> "${megabytes(lacking.sumOf { it.size })} to download, " +
-                "${megabytes(Translation.engineSize)} of it the translator, which every language shares"
-            else -> "${megabytes(lacking.sumOf { it.size })} to download"
+            !Translation.hasEngine(this) -> "${megabytes(lacking.sumOf { it.size })} to download$what. " +
+                "${megabytes(Translation.engineSize)} of it is the translator, which every language shares."
+            else -> "${megabytes(lacking.sumOf { it.size })} to download$what"
         }
         // only when it changed: the same text again would redraw the page twice a second
         if (line != last) {
