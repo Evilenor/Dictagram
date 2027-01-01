@@ -97,7 +97,7 @@ class Ui(val context: Context) {
     }
 
     fun title(into: LinearLayout, value: String) =
-        add(into, label(value, 11.5f, Palette.GREY, true).apply { isAllCaps = true; letterSpacing = 0.12f; setPadding(dp(16), 0, 0, 0) }, 24)
+        add(into, label(value, 11.5f, Palette.GREY, true).apply { isAllCaps = true; letterSpacing = 0.12f; contentDescription = value; setPadding(dp(16), 0, 0, 0) }, 24)
 
     fun note(into: LinearLayout, value: String) =
         add(into, label(value, 12.5f, Palette.GREY).apply { setPadding(dp(14), 0, dp(14), 0) }, 8)
