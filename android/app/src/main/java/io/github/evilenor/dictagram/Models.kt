@@ -58,6 +58,7 @@ object Models {
                 progress.remove(pack.name)
             } catch (e: Exception) {
                 Log.w("Dictagram", "download ${pack.name}: $e", e)
+                Stopped.note("model:${pack.name}", e, dir.usableSpace)
                 progress[pack.name] = -1
             }
         }.start()
@@ -76,8 +77,12 @@ object Models {
                     throw IOException("checksum mismatch")
                 }
                 val tmp = File(dir, p.name + ".tmp")
-                GZIPInputStream(part.inputStream()).use { from -> FileOutputStream(tmp).use { from.copyTo(it) } }
-                if (!tmp.renameTo(File(dir, p.name))) throw IOException("could not save")
+                try {
+                    GZIPInputStream(part.inputStream()).use { from -> FileOutputStream(tmp).use { from.copyTo(it) } }
+                    if (!tmp.renameTo(File(dir, p.name))) throw IOException("could not save")
+                } finally {
+                    tmp.delete() // already gone after the rename; on a full phone it would only take room
+                }
                 part.delete()
                 return
             } catch (e: Exception) {

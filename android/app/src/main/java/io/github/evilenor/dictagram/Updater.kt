@@ -70,7 +70,8 @@ object Updater {
         found
     } catch (e: Exception) {
         Log.w("Dictagram", "update check: $e", e)
-        status = "Could not check for updates"
+        status = Stopped.cause(e, Long.MAX_VALUE)?.let { "Could not check for updates. $it" }
+            ?: "Could not check for updates"
         null
     }
 
@@ -104,7 +105,8 @@ object Updater {
             }
         } catch (e: Exception) {
             Log.w("Dictagram", "update: $e", e)
-            status = "Update failed: ${e.message}"
+            // the installer starts an update over, so nothing here says that it continues
+            status = "Update failed. ${Stopped.cause(e, c.filesDir.usableSpace) ?: e.message.orEmpty()}".trim()
         } finally {
             busy.set(false)
         }

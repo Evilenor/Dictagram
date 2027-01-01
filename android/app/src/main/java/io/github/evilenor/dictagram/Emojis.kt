@@ -88,6 +88,7 @@ internal object Emojis {
                 progress.remove(code)
             } catch (e: Exception) {
                 Log.w("Dictagram", "emoji words $code: $e", e)
+                Stopped.note("emoji:$code", e, app.filesDir.usableSpace)
                 progress[code] = -1
             }
         }.start()

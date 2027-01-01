@@ -168,23 +168,25 @@ internal fun SettingsActivity.packStatus(page: LinearLayout, target: String,
     val card = ui.card(page, "download", "$from  \u21c4  ${Models.name(target)}", " ")
     val bar = Bar(this)
     ui.add(card.body, bar, 8)
+    var paint: () -> Unit = {}
     val get = ui.chip("Download") {
         Translation.download(this, pair.filter { !Translation.has(this, it) })
+        paint() // at once: a retry that fails straight away is still seen to have tried
     }
     ui.add(card.body, ui.line().apply { addView(get) }, 8)
     var last = ""
-    live.add {
+    paint = {
         // one language downloads at a time, in the order of the pair
         val busy = pair.firstOrNull { (Translation.progress[it] ?: -1) >= 0 }
         val percent = busy?.let { Translation.progress[it] } ?: 0
-        val failed = busy == null && pair.any { Translation.progress[it] == Translation.FAILED }
+        val failed = if (busy != null) null else pair.firstOrNull { Translation.progress[it] == Translation.FAILED }
         val lacking = if (busy != null) emptyList() else Translation.lacking(this, pair)
         // named, so that it is plain whose packs the download is for
         val missing = if (busy != null) emptyList() else Translation.missing(this, pair)
         val what = if (missing.isEmpty()) "" else " for ${listed(missing.map { Models.name(it) })}"
         val line = when {
             busy != null -> "Downloading ${Models.name(busy)}  \u00b7  $percent%"
-            failed -> "The download stopped. It continues where it was."
+            failed != null -> Stopped.why("translate:$failed")
             lacking.isEmpty() -> "Ready. Translates both ways, without the internet."
             !Translation.hasEngine(this) -> "${megabytes(lacking.sumOf { it.size })} to download$what. " +
                 "${megabytes(Translation.engineSize)} of it is the translator, which every language shares."
@@ -196,10 +198,11 @@ internal fun SettingsActivity.packStatus(page: LinearLayout, target: String,
             card.hint.text = line
             bar.percent = percent
             bar.visibility = if (busy != null) View.VISIBLE else View.GONE
-            get.text = if (failed) "Retry" else "Download"
+            get.text = if (failed != null) "Retry" else "Download"
             get.visibility = if (busy == null && lacking.isNotEmpty()) View.VISIBLE else View.GONE
         }
     }
+    live.add(paint)
 }
 
 private fun SettingsActivity.panelTab(page: LinearLayout) {
@@ -285,19 +288,24 @@ private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
     val card = ui.card(page, "download", board.english, " ")
     val bar = Bar(this)
     ui.add(card.body, bar, 8)
+    var paint: () -> Unit = {}
     val button = ui.chip("Download") {
         if (Dictionaries.has(this, board.code)) Dictionaries.delete(this, board.code)
         else Dictionaries.download(this, board.code)
+        paint()
     }
     // a list fetched before the keyboard knew emoji has none of their names: they are a small download of their own
     val names = Emojis.source(this, board.code)
-    val faces = ui.chip("") { Emojis.fetch(this, board.code) }.apply { visibility = View.GONE }
+    val faces = ui.chip("") {
+        Emojis.fetch(this, board.code)
+        paint()
+    }.apply { visibility = View.GONE }
     val buttons = Flow(this, (8 * resources.displayMetrics.density).toInt())
     buttons.addView(button)
     buttons.addView(faces)
     ui.add(card.body, buttons, 8)
     var last = ""
-    live.add {
+    paint = {
         val percent = Dictionaries.progress[board.code] ?: -2
         val have = Dictionaries.has(this, board.code)
         // null when there is nothing to offer: no list yet, none published, or the names are already here
@@ -315,8 +323,9 @@ private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
         }
         val hint = when {
             percent >= 0 -> "Downloading $percent%"
+            have && wanting == -1 -> "Ready. Emoji names: ${Stopped.why("emoji:${board.code}")}"
             have -> "Ready"
-            percent == -1 -> "The download stopped"
+            percent == -1 -> Stopped.why("dictionary:${board.code}")
             else -> "${source.size / 1000} KB to download"
         }
         if (hint != last) {
@@ -328,6 +337,7 @@ private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
             button.visibility = if (percent >= 0) View.GONE else View.VISIBLE
         }
     }
+    live.add(paint)
 }
 
 private fun SettingsActivity.boardsTab(page: LinearLayout) {

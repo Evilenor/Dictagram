@@ -210,7 +210,7 @@ class EmojiFind(
         val chip = word(when {
             percent == null -> "Get ${Layouts.board(code).name} search words \u00b7 ${source.size / 1000} KB"
             percent >= 0 -> "Downloading $percent%"
-            else -> "The download stopped. Try again"
+            else -> Stopped.brief("emoji:$code")
         }, 14f, theme.accent)
         chip.background = round(theme.key, 16)
         chip.setPadding(px(14), 0, px(14), 0)

@@ -146,6 +146,7 @@ object Translation {
                     progress.remove(code)
                 } catch (e: Exception) {
                     Log.w("Dictagram", "translation download: $e", e)
+                    Stopped.note("translate:$code", e, dir(app).usableSpace)
                     progress[code] = FAILED
                 }
             }

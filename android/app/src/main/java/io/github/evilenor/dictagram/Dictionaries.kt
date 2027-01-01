@@ -127,6 +127,7 @@ object Dictionaries {
                 progress.remove(code)
             } catch (e: Exception) {
                 Log.w("Dictagram", "dictionary $code: $e", e)
+                Stopped.note("dictionary:$code", e, dir(app).usableSpace)
                 progress[code] = -1
             }
         }.start()

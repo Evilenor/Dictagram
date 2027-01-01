@@ -263,7 +263,10 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
                         Models.delete(this, pack)
                         redraw()
                     }
-                } else Models.download(this, pack)
+                } else {
+                    Models.download(this, pack)
+                    rows.forEach { it() }
+                }
             }
             var last = -100
             rows.add {
@@ -276,7 +279,7 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
                     card.hint.text = when {
                         has -> "Downloaded  \u00b7  $size"
                         percent == null -> size
-                        percent < 0 -> "The download stopped. It continues where it was."
+                        percent < 0 -> Stopped.why("model:${pack.name}")
                         else -> "Downloading  \u00b7  $percent% of $size"
                     }
                     bar.percent = percent ?: 0
@@ -341,7 +344,10 @@ private fun SettingsActivity.translationPacks(page: LinearLayout) {
                         if (Translation.target(this) == code) Translation.choose(this, "")
                         redraw()
                     }
-                } else Translation.download(this, listOf(code))
+                } else {
+                    Translation.download(this, listOf(code))
+                    rows.forEach { it() }
+                }
             }
             var last = -100
             rows.add {
@@ -355,7 +361,7 @@ private fun SettingsActivity.translationPacks(page: LinearLayout) {
                     card.hint.text = when {
                         has -> "Downloaded  \u00b7  $size"
                         percent == null -> size
-                        percent < 0 -> "The download stopped. It continues where it was."
+                        percent < 0 -> Stopped.why("translate:$code")
                         else -> "Downloading  \u00b7  $percent%"
                     }
                     bar.percent = percent ?: 0
