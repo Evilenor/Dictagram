@@ -10,6 +10,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.SystemClock
 import android.text.Editable
@@ -23,13 +24,15 @@ import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.sin
 
-/** The desktop window's colors, sampled from it. */
+/** True black with lifted grey surfaces on it, and the blue of the desktop window. */
 object Palette {
-    const val WINDOW = 0xFF1A1A22.toInt()
-    const val CARD = 0xFF0C0C0F.toInt()
-    const val EDGE = 0xFF26272E.toInt()
-    const val CHIP = 0xFF2C2C2E.toInt()
-    const val CIRCLE = 0xFF202022.toInt()
+    const val WINDOW = 0xFF000000.toInt()
+    const val CARD = 0xFF141418.toInt()
+    const val EDGE = 0xFF23242A.toInt()
+    const val CHIP = 0xFF26272E.toInt()
+    const val TRACK = 0xFF1F2026.toInt()
+    const val SEPARATOR = 0xFF25262C.toInt()
+    const val GREEN = 0xFF30C466.toInt()
     const val BLUE_TOP = 0xFF3B8BF4.toInt()
     const val BLUE_LOW = 0xFF254ECE.toInt()
     const val LINK = 0xFF419CFF.toInt()
@@ -60,6 +63,38 @@ class Ui(val context: Context) {
     fun ripple(back: Drawable, radius: Int) =
         RippleDrawable(ColorStateList.valueOf(0x26FFFFFF), back, shape(-1, radius))
 
+    /** A drawable put behind a view without taking its padding away: an inset drawable brings its own. */
+    fun wear(view: View, back: Drawable) {
+        val left = view.paddingLeft
+        val right = view.paddingRight
+        view.background = back
+        view.setPadding(left, 0, right, 0)
+    }
+
+    /** What a pill button wears: drawn lower than it is tall, so it stays easy to hit without looking heavy. */
+    fun pill(back: Drawable) = InsetDrawable(ripple(back, 17), 0, dp(3), 0, dp(3))
+
+    /** The colored square a row is known by: found by eye before its name is read. */
+    fun tile(icon: String, side: Int = 30): IconView {
+        val color = tint(icon)
+        return IconView(context, icon, -1, side * 3 / 5).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Motion.mix(color, -1, 0.18f), color)).apply { cornerRadius = dp(side * 4 / 15).toFloat() }
+        }
+    }
+
+    private fun tint(icon: String): Int = when (icon) {
+        "globe", "keyboard", "shift", "file", "download" -> 0xFF2F7CF6
+        "mic", "trash", "heart", "pin" -> 0xFFEB5048
+        "sound", "vibrate", "swipe" -> 0xFFE4487A
+        "mute", "palette", "popup" -> 0xFF9555E0
+        "clock", "clipboard", "onehand", "star", "emoji" -> 0xFFE8861A
+        "memory", "height", "shield" -> 0xFF26A05C
+        "go", "float", "signs", "send" -> 0xFF1C98B8
+        "words", "numbers", "arrows", "translate", "code" -> 0xFF5B5CD6
+        else -> 0xFF5E626E
+    }.toInt()
+
     fun label(value: CharSequence, size: Float, color: Int = Palette.TEXT, bold: Boolean = false) =
         TextView(context).apply {
             text = value
@@ -76,29 +111,38 @@ class Ui(val context: Context) {
     }
 
     fun title(into: LinearLayout, value: String) =
-        add(into, label(value, 13f, Palette.LINK, true).apply { setPadding(dp(6), 0, 0, 0) }, 22)
+        add(into, label(value, 13f, Palette.LINK, true).apply { setPadding(dp(14), 0, 0, 0) }, 20)
 
     fun note(into: LinearLayout, value: String) =
-        add(into, label(value, 12.5f, Palette.GREY).apply { setPadding(dp(6), 0, dp(6), 0) }, 8)
+        add(into, label(value, 12.5f, Palette.GREY).apply { setPadding(dp(14), 0, dp(14), 0) }, 8)
 
-    /** A card: a round icon, a title and a line under it; what the caller adds to its body goes below them. */
+    /** Ends a group of rows where no title or note does. */
+    fun gap(into: LinearLayout) {
+        into.addView(android.widget.Space(context), LinearLayout.LayoutParams(-1, dp(4)))
+    }
+
+    /**
+     * A row: a colored icon, a title and a line under it; what the caller adds to its body goes below them.
+     * Rows added one after another share a surface.
+     */
     fun card(into: LinearLayout, icon: String?, title: String, hint: String = "", end: View? = null,
         click: (() -> Unit)? = null): Card {
         val root = line().apply {
             gravity = Gravity.TOP
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            val back = shape(Palette.CARD, 22, Palette.EDGE)
-            background = if (click == null) back else ripple(back, 22)
-            if (click != null) setOnClickListener { click() }
+            setPadding(dp(14), dp(11), dp(14), dp(12))
+            if (click != null) {
+                background = ripple(shape(0, 0), 0)
+                isFocusable = true
+                setOnClickListener { click() }
+            }
         }
-        if (icon != null) root.addView(IconView(context, icon, Palette.TEXT, 20).apply {
-            background = shape(Palette.CIRCLE, 20)
-        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
+        if (icon != null) root.addView(tile(icon),
+            LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(12); topMargin = dp(2) })
         val body = column()
         root.addView(body, LinearLayout.LayoutParams(0, -2, 1f))
-        val head = line().apply { minimumHeight = dp(40) }
+        val head = line().apply { minimumHeight = dp(34) }
         val words = column()
-        val name = label(title, 15.5f)
+        val name = label(title, 15f)
         val under = label(hint, 12.5f, Palette.GREY)
         // a name in Persian or Arabic keeps its letters' order but starts where the other rows start
         name.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -109,16 +153,18 @@ class Ui(val context: Context) {
         head.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
         if (end != null) head.addView(end, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
         body.addView(head, -1, -2)
-        add(into, root, 10)
+        val group = into.getChildAt(into.childCount - 1) as? Group ?: Group(context).also { add(into, it, 10) }
+        root.tag = if (icon != null) 56 else 14
+        group.addView(root, LinearLayout.LayoutParams(-1, -2))
         return Card(root, body, name, under)
     }
 
-    fun chip(value: String, click: () -> Unit) = label(value, 13.5f, Palette.TEXT, true).apply {
+    fun chip(value: String, click: () -> Unit) = label(value, 13f, Palette.TEXT, true).apply {
         gravity = Gravity.CENTER
         minHeight = dp(40)
-        minWidth = dp(60)
-        setPadding(dp(16), 0, dp(16), 0)
-        background = ripple(shape(Palette.CHIP, 20), 20)
+        minWidth = dp(56)
+        background = pill(shape(Palette.CHIP, 17))
+        setPadding(dp(14), 0, dp(14), 0)
         isClickable = true
         isFocusable = true
         setOnClickListener { click() }
@@ -128,24 +174,47 @@ class Ui(val context: Context) {
     fun iconChip(icon: String, value: String, click: () -> Unit) = line().apply {
         gravity = Gravity.CENTER
         minimumHeight = dp(40)
-        setPadding(dp(13), 0, dp(15), 0)
-        background = ripple(shape(Palette.CHIP, 20), 20)
+        background = pill(shape(Palette.CHIP, 17))
+        setPadding(dp(12), 0, dp(14), 0)
         isClickable = true
         isFocusable = true
-        addView(IconView(context, icon, Palette.TEXT, 16), LinearLayout.LayoutParams(dp(16), dp(16)))
-        addView(label(value, 13.5f, Palette.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(7) })
+        addView(IconView(context, icon, Palette.TEXT, 15), LinearLayout.LayoutParams(dp(15), dp(15)))
+        addView(label(value, 13f, Palette.TEXT, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(7) })
         setOnClickListener { click() }
     }
 
     fun paint(chip: View, on: Boolean) {
-        chip.background = ripple(if (on) blue(20) else shape(Palette.CHIP, 20), 20)
+        wear(chip, pill(if (on) blue(17) else shape(Palette.CHIP, 17)))
         chip.isSelected = on
     }
 
-    /** Chips of which one is chosen. */
+    /** where each sliding choice last stood, so that one rebuilt with its page still slides from there */
+    private val stood = HashMap<String, Int>()
+
+    private fun segments(names: List<String>, at: Int, key: String, tapped: (Int) -> Unit): Segments {
+        val from = stood.put(key, at) ?: at
+        return Segments(this, names, at, from) {
+            tapped(it)
+            // only now: a page redrawn by the tap has to find the old place still here
+            stood[key] = it
+        }
+    }
+
+    /** Choices of which one is chosen: a few short ones on a sliding track, a long or open list as pills. */
     fun chips(into: LinearLayout, options: List<Pair<String, String>>, current: () -> String,
-        more: List<Pair<String, () -> Unit>> = emptyList(), pick: (String) -> Unit) {
-        val flow = Flow(context, dp(8))
+        more: List<Pair<String, () -> Unit>> = emptyList(), key: String = "", pick: (String) -> Unit) {
+        if (more.isEmpty() && options.size in 2..4 && options.sumOf { it.second.length } <= 36) {
+            fun at() = options.indexOfFirst { it.first == current() }
+            var track: Segments? = null
+            track = segments(options.map { it.second }, at(), key + options.joinToString { it.first }) {
+                pick(options[it].first)
+                // a choice that was refused slides back
+                track?.choose(at())
+            }
+            add(into, track, 10)
+            return
+        }
+        val flow = Flow(context, dp(6))
         val all = ArrayList<Pair<String, View>>()
         fun repaint() = all.forEach { paint(it.second, it.first == current()) }
         for ((id, name) in options) {
@@ -159,7 +228,7 @@ class Ui(val context: Context) {
         // chips that do something sit in the same rows, never chosen
         for ((name, act) in more) flow.addView(chip(name, act))
         repaint()
-        add(into, flow, 10)
+        add(into, flow, 8)
     }
 
     /** A quiet way out under the step that matters: words alone, so it does not compete with the button. */
@@ -175,14 +244,15 @@ class Ui(val context: Context) {
 
     /** Chips that each do something. */
     fun actions(into: LinearLayout, actions: List<Pair<String, () -> Unit>>) {
-        val flow = Flow(context, dp(8))
+        val flow = Flow(context, dp(6))
         for ((name, act) in actions) flow.addView(chip(name, act))
-        add(into, flow, 10)
+        add(into, flow, 8)
     }
 
-    fun switch(into: LinearLayout, icon: String?, title: String, hint: String, on: Boolean, set: (Boolean) -> Unit) {
+    fun switch(into: LinearLayout, icon: String?, title: String, hint: String, on: Boolean,
+        set: (Boolean) -> Unit): Card {
         val toggle = Toggle(context, on).apply { contentDescription = title }
-        card(into, icon, title, hint, toggle) {
+        return card(into, icon, title, hint, toggle) {
             toggle.on = !toggle.on
             set(toggle.on)
         }
@@ -199,39 +269,23 @@ class Ui(val context: Context) {
     fun pick(into: LinearLayout, icon: String, title: String, hint: String, key: String, start: String,
         options: List<Pair<String, String>>, changed: () -> Unit = {}) {
         val card = card(into, icon, title, hint)
-        chips(card.body, options, { prefs.getString(key, start) ?: start }) {
+        chips(card.body, options, { prefs.getString(key, start) ?: start }, key = key) {
             prefs.edit().putString(key, it).apply()
             changed()
         }
     }
 
     /** The segmented control under the header. */
-    fun tabs(into: LinearLayout, names: List<String>, at: Int, top: Int = 14, pick: (Int) -> Unit) {
-        val bar = line().apply {
-            background = shape(Palette.CARD, 24, Palette.EDGE)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-        }
-        names.forEachIndexed { i, name ->
-            val tab = label(name, 13f, Palette.TEXT, i == at).apply {
-                gravity = Gravity.CENTER
-                maxLines = 1
-                background = ripple(if (i == at) blue(20) else shape(0, 20), 20)
-                setPadding(dp(6), 0, dp(6), 0)
-                setOnClickListener { pick(i) }
-            }
-            // each takes its word's width and an equal share of what is left: a long name is not squeezed to the edges
-            bar.addView(tab, LinearLayout.LayoutParams(-2, dp(40), 1f))
-        }
-        add(into, bar, top)
-    }
+    fun tabs(into: LinearLayout, names: List<String>, at: Int, top: Int = 14, pick: (Int) -> Unit) =
+        add(into, segments(names, at, names.joinToString(), pick), top)
 
     fun field(hint: String) = EditText(context).apply {
         this.hint = hint
         textSize = 15f
         setTextColor(Palette.TEXT)
         setHintTextColor(Palette.GREY)
-        background = shape(Palette.CARD, 22, Palette.EDGE)
-        setPadding(dp(18), dp(13), dp(18), dp(13))
+        background = shape(Palette.CARD, 16, Palette.EDGE)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
     }
 
     fun search(into: LinearLayout, hint: String, changed: (String) -> Unit) {

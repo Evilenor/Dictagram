@@ -14,6 +14,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
@@ -89,6 +90,7 @@ class SettingsActivity : Activity() {
         wizard = !Models.prefs(this).getBoolean("wizardDone", false) && !trying &&
             !intent.hasExtra("page") && intent.action != Intent.ACTION_SEND
         window.statusBarColor = Palette.WINDOW
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Palette.WINDOW))
         window.navigationBarColor = Palette.WINDOW
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
@@ -245,7 +247,10 @@ class SettingsActivity : Activity() {
             }
         }
         val main = ui.column()
-        val header = ui.line().apply { setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(4)) }
+        // on a tablet, or a phone on its side, the rows stop widening: a setting stays one short line to read
+        val across = resources.configuration.screenWidthDp - if (wide) 94 else 0
+        val side = maxOf(14, (across - 620) / 2)
+        val header = ui.line().apply { setPadding(ui.dp(side + 2), ui.dp(12), ui.dp(side + 2), ui.dp(4)) }
         header.addView(ImageView(this).apply {
             setImageResource(R.drawable.icon)
             contentDescription = "Dictagram"
@@ -259,7 +264,7 @@ class SettingsActivity : Activity() {
         header.addView(heading, LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(14) })
         main.addView(header, -1, -2)
         content = ui.column().apply {
-            setPadding(ui.dp(14), ui.dp(4), ui.dp(14), ui.dp(28))
+            setPadding(ui.dp(side), ui.dp(4), ui.dp(side), ui.dp(28))
             // takes the first focus, so a page opens at the top and no keyboard pops up
             isFocusableInTouchMode = true
         }
@@ -272,7 +277,7 @@ class SettingsActivity : Activity() {
         main.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         nav = ui.column().apply {
             orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            background = ui.shape(0xFF191921.toInt(), 30, Palette.EDGE)
+            background = ui.shape(Palette.CARD, 30, Palette.EDGE)
             setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6))
             gravity = Gravity.CENTER
         }
@@ -297,7 +302,7 @@ class SettingsActivity : Activity() {
         show(section)
     }
 
-    private fun paintNav() {
+    private fun paintNav(moved: Boolean) {
         nav.removeAllViews()
         for (item in SECTIONS) {
             val on = item.id == section || item.id == "keyboard" && section == "pins"
@@ -307,9 +312,15 @@ class SettingsActivity : Activity() {
                 setPadding(0, ui.dp(2), 0, ui.dp(2))
                 setOnClickListener { go(item.id, tabs[item.id] ?: 0) }
             }
-            cell.addView(IconView(this, item.icon, if (on) -1 else Palette.GREY, 21).apply {
+            val mark = IconView(this, item.icon, if (on) -1 else Palette.GREY, 21).apply {
                 background = if (on) ui.blue(18) else null
-            }, ui.dp(48), ui.dp(36))
+            }
+            // the pill opens out under the section just chosen
+            if (on && moved && Motion.on(this)) {
+                mark.scaleX = 0.55f
+                mark.animate().scaleX(1f).setDuration(260).setInterpolator(OvershootInterpolator(2f)).start()
+            }
+            cell.addView(mark, ui.dp(48), ui.dp(36))
             cell.addView(ui.label(item.short, 10.5f, if (on) Palette.TEXT else Palette.GREY, on).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
@@ -328,7 +339,7 @@ class SettingsActivity : Activity() {
         content.removeAllViews()
         heading.text = if (wizard) "Setup" else if (id == "pins") "Pinned"
             else SECTIONS.firstOrNull { it.id == id }?.name ?: "Dictation"
-        paintNav()
+        paintNav(moved)
         when (if (wizard) "wizard" else id) {
             "wizard" -> wizardPage(content)
             "keyboard" -> keyboardPage(content)

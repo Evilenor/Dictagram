@@ -138,6 +138,21 @@ class Icons {
                 line(9f, 16f, 15f, 16f)
             }
             "clock" -> { circle(12f, 12f, 9.5f); line(12f, 7f, 12f, 12f, 15.5f, 14f) }
+            // ---- where to find the maker ----
+            "code" -> {
+                line(8f, 7f, 3f, 12f, 8f, 17f)
+                line(16f, 7f, 21f, 12f, 16f, 17f)
+                line(13.5f, 5f, 10.5f, 19f)
+            }
+            "at" -> {
+                circle(12f, 12f, 4f)
+                line(16f, 8f, 16f, 14f)
+                oval.set(16f, 10.5f, 21.5f, 16f)
+                path.addArc(oval, 0f, 180f)
+                line(21.5f, 13.2f, 21.5f, 12f)
+                oval.set(2.5f, 2.5f, 21.5f, 21.5f)
+                path.addArc(oval, 0f, -300f)
+            }
             "info" -> { circle(12f, 12f, 9.5f); line(12f, 11f, 12f, 16.5f); circle(12f, 7.8f, 0.6f) }
             "sound", "mute" -> {
                 line(3f, 9.5f, 7f, 9.5f, 12f, 5f, 12f, 19f, 7f, 14.5f, 3f, 14.5f)

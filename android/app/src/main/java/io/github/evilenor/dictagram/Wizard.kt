@@ -4,21 +4,37 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 
 private val VERBS = listOf("Turn on", "Choose keyboard", "Allow", "Choose a language")
+private val SHORT = listOf("Turn on", "Choose", "Allow", "Get")
 private val ICONS = listOf("gear", "keyboard", "mic", "download")
 
-/** One setup step. Only the next one carries a button, so what to press is never a guess. */
-internal fun SettingsActivity.stepCard(page: LinearLayout, which: Int, step: Step, done: Boolean, next: Boolean) {
-    val badge = if (done) ui.label("\u2713 Done", 13f, Palette.LINK, true) else null
-    val card = ui.card(page, ICONS[which], step.title, step.hint, badge)
-    if (next) {
+/**
+ * One setup step. Only the next one carries a button, so what to press is never a guess. In the setup itself
+ * the button is the width of the row; [small] puts a short one at the row's end.
+ */
+internal fun SettingsActivity.stepCard(page: LinearLayout, which: Int, step: Step, done: Boolean, next: Boolean,
+    small: Boolean = false) {
+    val end: View? = when {
+        done -> ui.label("\u2713", 13f, -1, true).apply {
+            gravity = Gravity.CENTER
+            setWidth(ui.dp(22))
+            setHeight(ui.dp(22))
+            background = ui.shape(Palette.GREEN, 11)
+            contentDescription = "Done"
+        }
+        next && small -> ui.chip(SHORT[which]) { step.act() }.also { ui.paint(it, true) }
+        else -> null
+    }
+    val card = ui.card(page, ICONS[which], step.title, step.hint, end)
+    if (next && !small) {
         val button = ui.chip(VERBS[which]) { step.act() }
         ui.paint(button, true)
-        ui.add(card.body, button, 10)
+        ui.add(card.body, button, 8)
     }
     card.root.alpha = if (done || next) 1f else 0.5f
 }

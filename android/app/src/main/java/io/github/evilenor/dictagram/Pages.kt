@@ -73,7 +73,7 @@ private fun SettingsActivity.setupCard(page: LinearLayout) {
     if (state.all { it }) return
     ui.title(page, "Finish setup \u00b7 ${state.count { it }} of 4 done")
     val next = state.indexOf(false)
-    steps.forEachIndexed { i, step -> stepCard(page, i, step, state[i], i == next) }
+    steps.forEachIndexed { i, step -> stepCard(page, i, step, state[i], i == next, small = true) }
 }
 
 private fun SettingsActivity.voiceTab(page: LinearLayout) {
@@ -83,10 +83,12 @@ private fun SettingsActivity.voiceTab(page: LinearLayout) {
         prefs().edit().putString("speech", it).apply()
     }
     ui.option(page, "words", "Mixed speech", "Fill gaps with your other language", "mixed", true)
+    ui.title(page, "While you speak")
     ui.pick(page, "clock", "Stop after silence", "Ends the dictation by itself", "silence", "0",
         listOf("0" to "Off", "2" to "2 s", "4" to "4 s", "8" to "8 s"))
     ui.option(page, "sound", "Sounds", "A soft tick when listening starts and ends", "sounds", true)
     ui.option(page, "mute", "Pause other sound", "Music and videos wait while you speak", "muteOthers", true)
+    ui.title(page, "Speed and memory")
     ui.pick(page, "memory", "Free memory when unused", "Models kept in memory start the next dictation sooner",
         "unload", "120", listOf("30" to "30 s", "120" to "2 min", "300" to "5 min"))
     ui.pick(page, "go", "Speed", "Automatic times your dictations and picks for this phone. Fastest shows words a phrase at a time, Most careful reads twice",
@@ -104,6 +106,8 @@ private fun SettingsActivity.textTab(page: LinearLayout) {
         minLines = 4
         gravity = Gravity.TOP
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        // sunk into its card, not another card on top of it
+        background = ui.shape(Palette.WINDOW, 14, Palette.EDGE)
         setText(Words.read(context))
     }
     field.addTextChangedListener(object : TextWatcher {
@@ -376,7 +380,7 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
         ui.title(list, title)
         val heading = list.getChildAt(list.childCount - 1)
         for (board in part) {
-            ui.switch(list, null, board.name, if (board.english == board.name) "" else board.english,
+            val row = ui.switch(list, null, board.name, if (board.english == board.name) "" else board.english,
                 board.code in chosen) { keep ->
                 if (keep) chosen.add(board.code)
                 else if (chosen.size > 1) chosen.remove(board.code)
@@ -387,138 +391,7 @@ private fun SettingsActivity.boardsTab(page: LinearLayout) {
                 val codes = Layouts.boards.filter { it.code in chosen }.joinToString(",") { it.code }
                 prefs().edit().putString("boards", codes).apply()
             }
-            rows.add(Triple(board, list.getChildAt(list.childCount - 1), heading))
+            rows.add(Triple(board, row.root, heading))
         }
     }
-}
-
-// ---- About ----
-
-private val NEWS = listOf(
-    "Swipe typing wherever a word list is published",
-    "One-handed typing",
-    "Skin tones: press and hold an emoji",
-    "Emoji search in your language, and emoji for your words",
-    "Clipboard history with pins and pictures",
-    "Word suggestions, learned words and typo fixing",
-    "Settings laid out like the Windows app",
-    "Sound and video files to text and subtitles",
-    "A file's transcript is still there after the app is closed",
-    "History with your recordings: play, write again, save",
-    "${Layouts.boards.size} keyboard languages, each found by name",
-    "On-device translation of speech and typed text",
-)
-
-private val BUILT_ON = listOf(
-    Triple("TinyASR models", "Speech recognition by Telegram", "https://huggingface.co/TelegramMessenger/TinyASR"),
-    Triple("tinyasr engine", "Rust, by dkaraush, Apache-2.0", "https://github.com/dkaraush/tinyasr"),
-    Triple("tinytranslate", "Translation, by dkaraush, Apache-2.0", "https://github.com/dkaraush/tinytranslate"),
-    Triple("Telegram for Android", "Icons and type, GPL-2.0+", "https://github.com/DrKLO/Telegram"),
-    Triple("Silero VAD", "Speech detection, MIT", "https://github.com/snakers4/silero-vad"),
-    Triple("FrequencyWords", "Word lists, CC BY-SA 4.0", "https://github.com/hermitdave/FrequencyWords"),
-)
-
-/** One credit: who, what they gave, and a tap to their page. */
-private fun SettingsActivity.credit(into: LinearLayout, name: String, gives: String, url: String) {
-    val row = ui.column().apply {
-        minimumHeight = ui.dp(48)
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6))
-        background = ui.ripple(ui.shape(0, 12), 12)
-        isClickable = true
-        isFocusable = true
-        setOnClickListener { open(url) }
-        addView(ui.label(name, 14f, Palette.LINK, true))
-        addView(ui.label(gives, 12.5f, Palette.GREY))
-    }
-    ui.add(into, row, 4)
-}
-
-// One text, split when shown: written as a list of separate strings it crashed this page on Android 6, where the
-// instruction the build picks for such an array (filled-new-array/range) handed back nothing.
-private const val PRIVACY =
-    "Speech is recognized and translated on this phone. Your words and your voice are never sent anywhere.\n" +
-    "History keeps the sound of your last few dictations on this phone. Choose No audio there to keep none.\n" +
-    "The text of the last file you transcribed stays on this phone until you clear it or open another.\n" +
-    "No accounts, no ads, no analytics.\n" +
-    "The internet is used only to download models, word lists and updates.\n" +
-    "In password fields there is no dictation, translation, history, suggestion or key pop-up.\n" +
-    "Copies are not kept when an app marks them as secret, or when made in a private field.\n" +
-    "The app's data is left out of backups and phone-to-phone copies."
-
-internal fun SettingsActivity.aboutPage(page: LinearLayout) {
-    val logo = ImageView(this).apply {
-        setImageResource(R.drawable.icon)
-        contentDescription = "Dictagram"
-    }
-    val brand = ui.card(page, null, "Dictagram ${Updater.version(this)}",
-        "Speak and it types. Your voice never leaves this phone.")
-    brand.root.addView(logo, 0, LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)).apply { marginEnd = ui.dp(12) })
-
-    val updates = ui.card(page, "download", "Updates", "New versions come from GitHub")
-    val check = ui.chip("Check now") {
-        val app = applicationContext
-        val update = Updater.found
-        Updater.status = if (update == null) "Checking" else "Starting the download"
-        Thread { if (update == null) Updater.check(app) else Updater.install(app, update) }.start()
-    }
-    ui.add(updates.body, ui.line().apply { addView(check) }, 10)
-    live.add {
-        // only when it changed: setting the same text again would redraw the page twice a second
-        val hint = Updater.status.ifEmpty { "New versions come from GitHub" }
-        if (updates.hint.text.toString() != hint) updates.hint.text = hint
-        val action = Updater.found?.let { "Install ${it.version}" } ?: "Check now"
-        if (check.text.toString() != action) check.text = action
-    }
-    ui.option(page, "clock", "Update automatically", "Looks once a day", "autoUpdate", true) { Updater.schedule(this) }
-    if (Build.VERSION.SDK_INT >= 26 && !Updater.allowed(this)) {
-        val allow = ui.card(page, "download", "Allow updates to install", "Android asks this once")
-        ui.actions(allow.body, listOf("Allow" to {
-            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-        }))
-    }
-
-    val privacy = ui.card(page, "shield", "Private by design")
-    for (line in PRIVACY.split('\n')) ui.add(privacy.body, ui.label("\u2022 $line", 13f, Palette.GREY), 8)
-    ui.actions(privacy.body, listOf("Clear recent emoji" to {
-        prefs().edit().remove("emoji_recent").apply()
-        toast("Recent emoji cleared")
-    }))
-
-    val news = ui.card(page, "star", "What's new")
-    for (line in NEWS) ui.add(news.body, ui.label("\u2022 $line", 13f, Palette.GREY), 8)
-
-    val support = ui.card(page, "heart", "Support Dictagram", "Free and open source. Donations help it grow.")
-    ui.actions(support.body, listOf("Donate" to { open("https://the-evilenor.vercel.app/support") }))
-
-    val links = ui.card(page, "globe", "The Evilenor")
-    ui.actions(links.body, listOf(
-        "Website" to { open("https://the-evilenor.vercel.app") },
-        "GitHub" to { open("https://github.com/Evilenor") },
-        "X" to { open("https://x.com/evilenor0") },
-        "Telegram" to { open("https://t.me/TheEvilenor") },
-    ))
-
-    val built = ui.card(page, "info", "Built on")
-    // named as on the desktop, each with what it gives
-    for ((name, gives, url) in BUILT_ON) credit(built.body, name, gives, url)
-    // the legal notices: the added terms ask every copy to keep this credit line here
-    val legal = ui.card(page, "file", "License", "Free software, GPL-3.0 or later")
-    ui.add(legal.body, ui.label("Based on Dictagram by Evilenor, https://github.com/Evilenor/Dictagram", 13f, Palette.GREY), 8)
-    ui.actions(legal.body, listOf(
-        "GPL-3.0" to { notice("GNU GPL, version 3", "license.txt") },
-        "Added terms" to { notice("Added terms", "added-terms.txt") },
-        "Apache-2.0" to { notice("Apache License 2.0", "apache-2.0.txt") },
-        "Third party" to { notice("Third party", "third-party.txt") },
-    ))
-    val source = ui.card(page, "globe", "Source code", "Free to read and build")
-    ui.actions(source.body, listOf("Open on GitHub" to { open("https://github.com/Evilenor/Dictagram") }))
-    ui.note(page, "An independent project, not made by or affiliated with Telegram.")
-}
-
-/** A license text that ships inside the APK, readable with no internet. */
-private fun SettingsActivity.notice(title: String, file: String) {
-    val text = assets.open("legal/$file").bufferedReader().use { it.readText() }
-    android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-        .setTitle(title).setMessage(text).setPositiveButton("Close", null).create().showDressed(ui)
 }

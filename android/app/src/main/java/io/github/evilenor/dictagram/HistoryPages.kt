@@ -26,7 +26,7 @@ import java.util.Date
 import kotlin.math.abs
 
 // The History page, after the desktop window: what is kept, then the dictations under their days,
-// each a card that opens into its words, its recording and what can be done with them.
+// one surface a day, each row opening into its words, its recording and what can be done with them.
 
 private fun clock(millis: Int) = "%d:%02d".format(millis / 60_000, millis / 1000 % 60)
 
@@ -47,6 +47,7 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
         shut = null
         val found = History.all(this).filter { it.text.contains(query.trim(), ignoreCase = true) }
         var day = ""
+        var rows: Group? = null
         for (entry in found.take(limit)) {
             val of = if (DateUtils.isToday(entry.time)) "Today"
             else if (DateUtils.isToday(entry.time + DateUtils.DAY_IN_MILLIS)) "Yesterday"
@@ -54,6 +55,7 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
             if (of != day) {
                 day = of
                 ui.title(list, day)
+                rows = Group(this).also { ui.add(list, it, 8) }
             }
             val card = EntryCard(this, entry) { fill() }
             card.setOnClickListener {
@@ -71,7 +73,7 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
                 card.open(true)
                 shut = { card.open(false) }
             }
-            ui.add(list, card, 10)
+            rows?.addView(card, LinearLayout.LayoutParams(-1, -2))
         }
         if (found.isEmpty()) ui.note(list, "Nothing matches")
         if (found.size > limit) ui.actions(list, listOf("Show more" to {
@@ -114,7 +116,7 @@ private fun SettingsActivity.historyBar(page: LinearLayout) {
         toggle.postDelayed({ redraw() }, 180)
     }
     if (on) {
-        ui.add(card.body, ui.label("Recordings to keep", 12.5f, Palette.GREY), 12)
+        ui.add(card.body, ui.label("Recordings to keep", 12.5f, Palette.GREY), 10)
         val choices = listOf(0, 5, 10, 25)
         ui.tabs(card.body, listOf("No audio", "5", "10", "25"), choices.indexOf(keep), 6) {
             Player.stop()
@@ -125,7 +127,7 @@ private fun SettingsActivity.historyBar(page: LinearLayout) {
             "Password and private fields are never recorded.", 12.5f, Palette.GREY), 10)
     }
     if (count == 0) return
-    val flow = Flow(this, ui.dp(8))
+    val flow = Flow(this, ui.dp(6))
     flow.addView(ui.iconChip("download", "Save as text") {
         ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
             .putExtra(Intent.EXTRA_TITLE, "dictagram-history.txt"), SettingsActivity.SAVE_HISTORY)
@@ -137,7 +139,7 @@ private fun SettingsActivity.historyBar(page: LinearLayout) {
     val disarm = Runnable {
         armed = false
         name.text = "Clear all but starred"
-        clear.background = ui.ripple(ui.shape(Palette.CHIP, 20), 20)
+        ui.paint(clear, false)
     }
     clear.setOnClickListener {
         if (armed) {
@@ -147,12 +149,12 @@ private fun SettingsActivity.historyBar(page: LinearLayout) {
         } else {
             armed = true
             name.text = "Tap again to delete"
-            clear.background = ui.ripple(ui.shape(Palette.RED, 20), 20)
+            ui.wear(clear, ui.pill(ui.shape(Palette.RED, 17)))
             clear.postDelayed(disarm, 3000)
         }
     }
     flow.addView(clear)
-    ui.add(card.body, flow, 12)
+    ui.add(card.body, flow, 8)
 }
 
 /** One dictation: two lines of it until it is opened. */
@@ -160,13 +162,13 @@ private fun SettingsActivity.historyBar(page: LinearLayout) {
 private class EntryCard(activity: SettingsActivity, entry: Entry, changed: () -> Unit) : LinearLayout(activity) {
     private val ui = activity.ui
     private val words: TextView
-    private val arrow = IconView(activity, "down", Palette.GREY, 14)
+    private val arrow = IconView(activity, "down", Palette.GREY, 13)
     private val detail = ui.column()
 
     init {
         orientation = VERTICAL
-        setPadding(ui.dp(16), ui.dp(13), ui.dp(16), ui.dp(12))
-        background = ui.ripple(ui.shape(Palette.CARD, 22, Palette.EDGE), 22)
+        setPadding(ui.dp(14), ui.dp(11), ui.dp(12), ui.dp(10))
+        tag = 14
         isClickable = true
         isFocusable = true
         val writing = entry.audio.isNotEmpty() && Rewriter.busy == entry.audio
@@ -184,48 +186,56 @@ private class EntryCard(activity: SettingsActivity, entry: Entry, changed: () ->
 
         val file = History.recording(activity, entry)
         val meta = ui.line()
-        if (entry.star) meta.addView(IconView(activity, "star", Palette.LINK, 13, true),
-            LayoutParams(ui.dp(13), ui.dp(13)).apply { marginEnd = ui.dp(6) })
+        if (entry.star) meta.addView(IconView(activity, "star", STAR, 12, true),
+            LayoutParams(ui.dp(12), ui.dp(12)).apply { marginEnd = ui.dp(6) })
         var about = DateFormat.getTimeFormat(activity).format(Date(entry.time))
         if (file != null) about += "   " + clock(Tape.millis(file))
         if (entry.language.isNotEmpty()) about += "   " + Models.name(entry.language)
         if (writing && entry.text.isNotEmpty()) about += "   writing again\u2026"
-        meta.addView(ui.label(about, 12.5f, Palette.GREY), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        meta.addView(arrow, LayoutParams(ui.dp(20), ui.dp(20)))
-        ui.add(this, meta, 8)
+        meta.addView(ui.label(about, 12f, Palette.GREY), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        meta.addView(arrow, LayoutParams(ui.dp(18), ui.dp(18)))
+        ui.add(this, meta, 5)
 
-        if (file != null) ui.add(detail, Playbar(activity, file), 12)
-        val flow = Flow(activity, ui.dp(8))
-        if (entry.text.isNotEmpty()) flow.addView(ui.iconChip("copy", "Copy") { activity.copy(entry.text) })
+        if (file != null) ui.add(detail, Playbar(activity, file), 8)
+        val row = ui.line()
+        fun put(button: View) = row.addView(button, LayoutParams(-2, -2).apply { marginEnd = ui.dp(6) })
+        if (entry.text.isNotEmpty()) put(ActButton(ui, "copy", "Copy") {
+            activity.copy(entry.text)
+            it.done()
+        })
         if (file != null) {
-            flow.addView(ui.iconChip("again", "Write again") {
+            put(ActButton(ui, "again", "Write again") {
                 if (Rewriter.busy.isNotEmpty()) activity.toast("Another recording is being written out")
                 else {
                     Rewriter.start(activity, entry)
                     changed()
                 }
             })
-            flow.addView(ui.iconChip("download", "Save audio") {
+            put(ActButton(ui, "download", "Save audio") {
                 History.saving = entry.audio
                 activity.ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("audio/wav")
                     .putExtra(Intent.EXTRA_TITLE, "dictagram-${entry.audio}"), SettingsActivity.SAVE_AUDIO)
             })
         }
-        flow.addView(ui.iconChip("star", if (entry.star) "Unstar" else "Star") {
+        put(ActButton(ui, "star", if (entry.star) "Unstar" else "Star", if (entry.star) STAR else Palette.TEXT,
+            entry.star) {
             History.star(activity, entry)
             changed()
         })
+        // what throws away stands apart, at the far end
+        row.addView(View(activity), LayoutParams(0, 1, 1f))
         fun remove() {
             Player.stop()
             History.delete(activity, entry)
             changed()
         }
-        flow.addView(ui.iconChip("trash", "Delete") {
-            // a starred one was marked to be kept: ask first
+        row.addView(ActButton(ui, "trash", "Delete", Palette.RED) {
+            // a starred one was marked to be kept: ask in words; the others ask on the button itself
             if (entry.star) activity.confirm("Delete this starred dictation?", "Delete") { remove() }
-            else remove()
-        })
-        ui.add(detail, flow, 10)
+            else if (it.armed) remove()
+            else it.arm("Delete?")
+        }, LayoutParams(-2, -2))
+        ui.add(detail, row, 8)
         ui.add(this, detail)
         open(false)
     }
@@ -235,6 +245,12 @@ private class EntryCard(activity: SettingsActivity, entry: Entry, changed: () ->
         words.ellipsize = if (yes) null else TextUtils.TruncateAt.END
         detail.visibility = if (yes) View.VISIBLE else View.GONE
         arrow.icon = if (yes) "up" else "down"
+        // the open one is lifted a shade above its neighbours
+        background = ui.ripple(ui.shape(if (yes) 0xFF1B1B21.toInt() else 0, 0), 0)
+    }
+
+    private companion object {
+        const val STAR = 0xFFF5A623.toInt()
     }
 }
 
@@ -246,7 +262,7 @@ private class Playbar(context: Context, private val file: File) : View(context) 
     private val box = RectF()
     private val icons = Icons()
     private val length = maxOf(1, Tape.millis(file))
-    private val blue = LinearGradient(0f, 2 * dp, 0f, 42 * dp, Palette.BLUE_TOP, Palette.BLUE_LOW, Shader.TileMode.CLAMP)
+    private val blue = LinearGradient(0f, 3 * dp, 0f, 37 * dp, Palette.BLUE_TOP, Palette.BLUE_LOW, Shader.TileMode.CLAMP)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -258,34 +274,34 @@ private class Playbar(context: Context, private val file: File) : View(context) 
         contentDescription = "Play recording"
     }
 
-    private val from get() = 54 * dp
-    private val to get() = width - 78 * dp
+    private val from get() = 46 * dp
+    private val to get() = width - 76 * dp
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) =
-        setMeasuredDimension(MeasureSpec.getSize(widthSpec), (44 * dp).toInt())
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), (40 * dp).toInt())
 
     override fun onDraw(canvas: Canvas) {
         val middle = height / 2f
         val playing = Player.playing(file)
         val at = minOf(Player.at(file), length)
         paint.shader = blue
-        canvas.drawCircle(20 * dp, middle, 20 * dp, paint)
+        canvas.drawCircle(17 * dp, middle, 17 * dp, paint)
         paint.shader = null
-        icons.draw(canvas, if (playing) "pause" else "play", 20 * dp, middle, 18 * dp, -1, true)
+        icons.draw(canvas, if (playing) "pause" else "play", 17 * dp, middle, 15 * dp, -1, true)
 
         val end = maxOf(from, to)
         val here = from + (end - from) * at / length
         paint.color = Palette.CHIP
-        box.set(from, middle - 3 * dp, end, middle + 3 * dp)
-        canvas.drawRoundRect(box, 3 * dp, 3 * dp, paint)
+        box.set(from, middle - 2 * dp, end, middle + 2 * dp)
+        canvas.drawRoundRect(box, 2 * dp, 2 * dp, paint)
         paint.color = Palette.LINK
-        box.right = maxOf(here, from + 6 * dp)
-        canvas.drawRoundRect(box, 3 * dp, 3 * dp, paint)
+        box.right = maxOf(here, from + 4 * dp)
+        canvas.drawRoundRect(box, 2 * dp, 2 * dp, paint)
         paint.color = -1
-        canvas.drawCircle(here, middle, 7 * dp, paint)
+        canvas.drawCircle(here, middle, 6 * dp, paint)
 
         paint.color = Palette.GREY
-        paint.textSize = 12 * resources.displayMetrics.scaledDensity
+        paint.textSize = 11.5f * resources.displayMetrics.scaledDensity
         paint.textAlign = Paint.Align.RIGHT
         canvas.drawText("${clock(at)} / ${clock(length)}", width.toFloat(), middle + 4 * dp, paint)
 
@@ -309,7 +325,7 @@ private class Playbar(context: Context, private val file: File) : View(context) 
             }
             MotionEvent.ACTION_MOVE -> {
                 // sideways on the line seeks; up and down stays the page's scroll
-                if (!dragging && downX >= 44 * dp && abs(e.x - downX) > slop && abs(e.x - downX) > abs(e.y - downY)) {
+                if (!dragging && downX >= 38 * dp && abs(e.x - downX) > slop && abs(e.x - downX) > abs(e.y - downY)) {
                     dragging = true
                     parent.requestDisallowInterceptTouchEvent(true)
                 }
@@ -317,7 +333,7 @@ private class Playbar(context: Context, private val file: File) : View(context) 
             }
             MotionEvent.ACTION_UP -> {
                 if (dragging) seek(e.x)
-                else if (downX < 46 * dp) performClick()
+                else if (downX < 40 * dp) performClick()
                 else seek(e.x)
             }
         }
