@@ -225,6 +225,17 @@ tap "[Kk][Ee][Ee][Pp]" || { echo "the line did not open for fixing"; exit 1; }
 sleep 3
 has "zzfixed" || { echo "the fixed line is not in the list"; exit 1; }
 adb exec-out screencap -p > shots/subtitle-fixed.png
+# Android closes apps to free memory: what was read, and the fix made to it, must still be there afterwards
+pid() { adb shell "for p in /proc/[0-9]*; do grep -q '^$P' \$p/cmdline 2>/dev/null && echo \${p#/proc/}; done" | tr -d '\r' | head -1; }
+was=$(pid)
+[[ -n $was ]] || { echo "the app's process was not found"; exit 1; }
+adb shell kill -9 $was
+sleep 4
+[[ $(pid) != "$was" ]] || { echo "the app was not closed"; exit 1; }
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page transcribe
+sleep 5
+has "zzfixed" || { echo "the transcript was lost when the app was closed"; exit 1; }
+adb exec-out screencap -p > shots/transcript-kept.png
 # back to the top of the page, where the copy button is
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page transcribe
 sleep 5

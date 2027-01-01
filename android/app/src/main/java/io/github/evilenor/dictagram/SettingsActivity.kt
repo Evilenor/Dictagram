@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -76,6 +78,9 @@ class SettingsActivity : Activity() {
         section = saved?.getString("page") ?: intent.getStringExtra("page") ?: "dictation"
         tabs[section] = saved?.getInt("tab") ?: intent.getIntExtra("tab", 0)
         trying = intent.getBooleanExtra("try", false)
+        // the last file's words, if Android closed the app since they were read
+        Transcriber.restore(this)
+        saved?.getString("saving")?.let { Transcriber.saving = it }
         wizard = !Models.prefs(this).getBoolean("wizardDone", false) && !trying &&
             !intent.hasExtra("page") && intent.action != Intent.ACTION_SEND
         window.statusBarColor = Palette.WINDOW
@@ -115,6 +120,12 @@ class SettingsActivity : Activity() {
     }
 
     private fun chosen(uri: Uri) {
+        if (!Transcriber.fixed) return open(uri)
+        go("transcribe")
+        confirm("The lines you fixed in ${Transcriber.name} will be lost. Open the other file?", "Open") { open(uri) }
+    }
+
+    private fun open(uri: Uri) {
         if (!Transcriber.choose(this, uri)) toast("Still working on ${Transcriber.name}. Stop it first.")
         go("transcribe")
     }
@@ -171,11 +182,16 @@ class SettingsActivity : Activity() {
         super.onSaveInstanceState(out)
         out.putString("page", section)
         out.putInt("tab", tab)
+        // the format picked in the save window, should Android restart the app under it
+        out.putString("saving", Transcriber.saving)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // turning the phone keeps the place on the page
+        val y = scroll.scrollY
         build()
+        scroll.post { scroll.scrollTo(0, y) }
     }
 
     @Deprecated("Deprecated in Java")
@@ -337,9 +353,21 @@ class SettingsActivity : Activity() {
         redraw()
     }
 
+    /** what is in the try-out field, which every redraw of the page makes anew */
+    private var tried = ""
+
     /** The field for trying the keyboard out. */
     fun tryField(into: LinearLayout) {
         val field: EditText = ui.field("Try the keyboard here")
+        field.setText(tried)
+        field.setSelection(field.length())
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                tried = s?.toString().orEmpty()
+            }
+        })
         ui.add(into, field, 12)
         if (trying) {
             field.requestFocus()

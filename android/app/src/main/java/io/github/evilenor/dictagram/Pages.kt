@@ -382,6 +382,7 @@ private val NEWS = listOf(
     "Word suggestions, learned words and typo fixing",
     "Settings laid out like the Windows app",
     "Sound and video files to text and subtitles",
+    "A file's transcript is still there after the app is closed",
     "History with your recordings: play, write again, save",
     "${Layouts.boards.size} keyboard languages, each found by name",
     "On-device translation of speech and typed text",
@@ -417,6 +418,7 @@ private fun SettingsActivity.credit(into: LinearLayout, name: String, gives: Str
 private const val PRIVACY =
     "Speech is recognized and translated on this phone. Your words and your voice are never sent anywhere.\n" +
     "History keeps the sound of your last few dictations on this phone. Choose No audio there to keep none.\n" +
+    "The text of the last file you transcribed stays on this phone until you clear it or open another.\n" +
     "No accounts, no ads, no analytics.\n" +
     "The internet is used only to download models, word lists and updates.\n" +
     "In password fields there is no dictation, translation, history, suggestion or key pop-up.\n" +

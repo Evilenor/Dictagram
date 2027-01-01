@@ -101,7 +101,7 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
             Transcriber.READY -> ui.actions(card.body, listOf(
                 "Start" to { begin() },
                 "Another file" to { chooseFile() },
-                "Clear" to { Transcriber.clear(); redraw() },
+                "Clear" to { Transcriber.clear(this); redraw() },
             ))
             Transcriber.WORKING -> ui.actions(card.body, listOf("Stop" to { Transcriber.stop() }))
             Transcriber.FAILED -> ui.actions(card.body, listOf(
@@ -117,6 +117,13 @@ internal fun SettingsActivity.transcribePage(page: LinearLayout) {
                         startActivity(Intent.createChooser(send, "Share the text"))
                     },
                     "Another file" to { chooseFile() },
+                    // the words stay on the phone until this, or another file
+                    "Clear" to {
+                        confirm("Remove this transcript from the phone?", "Remove") {
+                            Transcriber.clear(this)
+                            redraw()
+                        }
+                    },
                 ))
                 ui.title(card.body, "Save as")
                 ui.actions(card.body, listOf(

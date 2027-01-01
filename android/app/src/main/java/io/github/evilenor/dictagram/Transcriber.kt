@@ -19,6 +19,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.util.Log
+import java.io.File
 import java.io.IOException
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
@@ -90,6 +91,7 @@ object Transcriber {
     /** False while another file is being worked on. */
     fun choose(c: Context, uri: Uri): Boolean {
         if (busy) return false
+        drop(c)
         source = uri
         name = displayName(c, uri)
         forget()
@@ -97,11 +99,61 @@ object Transcriber {
         return true
     }
 
-    fun clear() {
+    fun clear(c: Context) {
         if (busy) return
+        drop(c)
         source = null
         forget()
         state = IDLE
+    }
+
+    /** Lines fixed by hand: work that opening another file would throw away. */
+    val fixed get() = state == DONE && edited.isNotEmpty()
+
+    private fun kept(c: Context) = File(c.filesDir, "transcript")
+
+    private fun drop(c: Context) {
+        kept(c).delete()
+    }
+
+    /** Writes down what has been read, so closing the app loses nothing. */
+    @Synchronized
+    private fun keep(c: Context) {
+        if (words.isEmpty()) return
+        try {
+            val next = File(c.filesDir, "transcript.next")
+            next.outputStream().buffered().use {
+                Kept(state == WORKING, name, note, language, words, edited, editedStyle, told, toldInto, toldOf, toldMask)
+                    .write(it)
+            }
+            if (!next.renameTo(kept(c))) throw IOException("could not be saved")
+        } catch (e: IOException) {
+            Log.w("Dictagram", "keep the transcript: $e")
+        }
+    }
+
+    /** Brings the last file's words back after the app was closed. */
+    fun restore(c: Context) {
+        if (state != IDLE) return
+        val file = kept(c)
+        if (!file.isFile) return
+        val last = try {
+            file.inputStream().buffered().use { Kept.read(it) }
+        } catch (e: IOException) {
+            null
+        } ?: return
+        name = last.name
+        note = if (last.working) "Dictagram was closed at ${last.note}. What was read is here." else last.note
+        language = last.language
+        words = last.words
+        edited = last.edited
+        editedStyle = last.editedStyle
+        told = last.told
+        toldInto = last.toldInto
+        toldOf = last.toldOf
+        toldMask = last.toldMask
+        percent = 100
+        state = DONE
     }
 
     fun start(c: Context) {
@@ -189,6 +241,7 @@ object Transcriber {
     fun correct(c: Context, at: Int, text: String) {
         edited = correctCue(packed(c), at, text)
         editedStyle = style(c)
+        keep(c)
     }
 
     fun write(c: Context, uri: Uri) {
@@ -255,6 +308,7 @@ object Transcriber {
                     reached = done
                     percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
                     note = if (total > 0) "${time(done)} of ${time(total)}" else time(done)
+                    keep(c)
                     moved()
                 }
                 !stopped
@@ -284,6 +338,7 @@ object Transcriber {
             partly("This phone ran out of memory for this file")
         } finally {
             if (speech != 0L) Native.close(speech)
+            if (state == DONE) keep(c)
         }
     }
 
@@ -321,6 +376,7 @@ object Transcriber {
             toldOf = source
             toldInto = into
             toldMask = mask
+            keep(c)
             // numbers only: what was said is never written to the log
             Log.i("Dictagram", "translated ${lines.size} lines in ${(System.nanoTime() - started) / 1_000_000} ms")
         } catch (e: Exception) {
