@@ -2,6 +2,7 @@ package io.github.evilenor.dictagram
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -14,69 +15,97 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams
 import android.widget.AbsListView
 import android.widget.BaseAdapter
+import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
+import kotlin.math.abs
 
-/** The five skin tones, for the hands and people of the panel. */
+/** The five skin tones, for the hands and people Unicode gives them to. */
 internal object Tones {
-    private val people = ("👍 👎 👌 ✌ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝ ✋ 🖖 👋 ✊ 👊 👏 🙌 👐 🤲 🙏 ✍ 💪 👶 👦 👧 👨 👩 👴 👵 " +
-        "🙅 🙆 💁 🙋 🤦 🤷 💃 🕺 🚶 🏃 🏂 🏋 🏊 🚴").split(' ').toSet()
     private val range = 0x1F3FB..0x1F3FF
+    /** an emoji without what asks for its colour -> as Unicode writes it; learned from the emoji list */
+    private var toned = emptyMap<String, String>()
 
-    // these three are drawn as black and white signs unless they ask to be emoji
-    private val thin = setOf("\u270C", "\u261D", "\u270D")
+    fun learn(faces: List<String>) {
+        toned = faces.associateBy { bare(it) }
+    }
+
+    private fun bare(face: String) = face.replace("\uFE0F", "")
+    private fun first(face: String) = Character.charCount(face.codePointAt(0))
 
     /** [face] without its tone: what tone 0 shows, and what a choice is filed under. */
     fun base(face: String): String {
-        val bare = if (face.length > 2 && face.codePointBefore(face.length) in range) face.dropLast(2) else face
-        return if (bare in thin) bare + "\uFE0F" else bare
+        if (face.isEmpty()) return face
+        // a tone stands right after the first sign, in a person doing something too
+        val at = first(face)
+        val plain = if (face.length > at && face.codePointAt(at) in range) face.removeRange(at, at + 2) else face
+        return toned[bare(plain)] ?: plain
     }
 
-    fun takes(face: String) = base(face).removeSuffix("\uFE0F") in people
+    fun takes(face: String) = bare(base(face)) in toned
 
     /** [face] in tone 1 to 5; 0 is the plain one, and what takes no tone stays as it is. */
     fun of(face: String, tone: Int): String {
         val plain = base(face)
-        return if (tone !in 1..5 || !takes(face)) plain
-        else plain.removeSuffix("\uFE0F") + String(Character.toChars(range.first + tone - 1))
+        if (tone !in 1..5 || !takes(face)) return plain
+        val at = first(plain)
+        return plain.substring(0, at) + String(Character.toChars(range.first + tone - 1)) +
+            plain.substring(at).removePrefix("\uFE0F")
     }
 }
 
-/** The emoji panel: recent ones first, then by kind, with letters and delete underneath. */
+/** A small drawn icon that takes taps like a button. */
+@SuppressLint("ViewConstructor")
+internal class Glyph(
+    context: Context,
+    private val icons: Icons,
+    private val name: String,
+    private val color: Int,
+    private val size: Float,
+) : View(context) {
+    override fun onDraw(canvas: Canvas) =
+        icons.draw(canvas, name, width / 2f, height / 2f, size * resources.displayMetrics.density, color)
+}
+
+/**
+ * The emoji panel, in the keys' place: recent ones first, then Unicode's kinds, a tap or a swipe apart;
+ * search, letters, space and delete underneath.
+ */
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class EmojiView(
     context: Context,
     private val send: (Act, String) -> Unit,
     private val back: () -> Unit,
+    private val find: () -> Unit,
     /** false in password and incognito fields: the pick is not kept in the recent ones */
     private val remember: () -> Boolean,
 ) : LinearLayout(context) {
 
     private val dp = resources.displayMetrics.density
-    private val prefs = Models.prefs(context)
+    private val icons = Icons()
     private var theme = Theme(context)
     private var shown = emptyList<String>()
     private var chosen = 0
     private val tabs = LinearLayout(context)
     private val grid = GridView(context)
+    private val empty = TextView(context)
+    private val body = FrameLayout(context)
     private var offer: PopupWindow? = null
+    /** each kind's emoji that this phone can draw, worked out once */
+    private val kinds = HashMap<Int, List<String>>()
+    private var downX = 0f
+    private var downY = 0f
+    private var paging = false
 
-    private val kinds = listOf(
-        "🕘" to "",
-        "😀" to "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😲 😳 🥺 😦 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 💩 🤡 👻 👽 🤖 🙈 🙉 🙊",
-        "👍" to "👍 👎 👌 ✌\uFE0F 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝\uFE0F ✋ 🖖 👋 ✊ 👊 👏 🙌 👐 🤲 🤝 🙏 ✍\uFE0F 💪 👀 👅 👄 👶 👦 👧 👨 👩 👴 👵 🙅 🙆 💁 🙋 🤦 🤷 💃 🕺 🚶 🏃 👫 👪",
-        "❤" to "❤ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💞 💓 💗 💖 💘 💝 💯 ✅ ❌ ❓ ❗ ⚠ 🔥 ✨ ⭐ 🌟 💫 💥 💦 💤 🎵 ➕ ➖ ✔ 🔴 🟢 🔵 ⚫ ⚪ 🇮🇷",
-        "🐻" to "🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦅 🦉 🐺 🐴 🦄 🐝 🦋 🐌 🐞 🐢 🐍 🐙 🐠 🐬 🐳 🦈 🐘 🐪 🐈 🌵 🎄 🌳 🌴 🌱 🍀 🍁 🌷 🌹 🥀 🌺 🌸 🌻 🌞 🌙 🌍 ⚡ ❄ 🌈 ☁ 🌧 🌊",
-        "🍔" to "🍏 🍎 🍊 🍋 🍌 🍉 🍇 🍓 🍒 🍑 🥭 🍍 🥝 🍅 🍆 🥑 🥒 🌶 🌽 🥕 🥔 🍞 🧀 🍳 🥓 🥩 🍗 🌭 🍔 🍟 🍕 🌮 🥗 🍝 🍜 🍲 🍛 🍣 🍚 🍦 🍰 🎂 🍭 🍫 🍿 🍩 🍪 ☕ 🍵 🥤 🍺 🍻 🥂 🍷 🍹",
-        "🚗" to "🚗 🚕 🚌 🏎 🚓 🚑 🚒 🚚 🚜 🏍 🚲 🚨 ✈ 🚀 🛸 🚁 ⛵ 🚢 ⚓ ⛽ 🚦 🗽 🗼 🏰 🎡 🎢 🏖 🏝 ⛰ 🏔 🏕 🏠 🏢 🏥 🏦 🏨 🏫 🕌 ⛪ 🌃 🌄 🌅 🌆",
-        "⚽" to "⚽ 🏀 🏈 ⚾ 🎾 🏐 🎱 🏓 🏸 🥊 🥋 ⛸ 🏂 🏋 🏊 🚴 🏆 🥇 🥈 🥉 🏅 🎨 🎬 🎤 🎧 🎹 🥁 🎷 🎺 🎸 🎻 🎲 🎯 🎳 🎮 🧩 🎁 🎈 🎉 🎊",
-        "💡" to "⌚ 📱 💻 ⌨ 🖥 🖨 💾 💿 📷 📹 📞 📺 📻 ⏰ ⏳ 🔋 🔌 💡 🔦 💸 💵 💳 💎 🔧 🔨 🛠 ⚙ 💊 💉 🌡 🔑 🚪 🛏 ✉ 📦 📄 📊 📈 📅 📁 📚 📖 🔖 📎 📌 📍 ✂ ✏ 🔍 🔒 🔓",
-    )
+    private val signs = listOf("🕘" to "Recent", "😀" to "Smileys", "👋" to "People", "🐻" to "Animals and nature",
+        "🍔" to "Food and drink", "🚗" to "Travel and places", "⚽" to "Activities", "💡" to "Objects",
+        "🔣" to "Symbols", "🏳️" to "Flags")
 
     init {
         orientation = VERTICAL
-        grid.selector = android.graphics.drawable.ColorDrawable(0)
+        grid.selector = ColorDrawable(0)
         grid.adapter = object : BaseAdapter() {
             override fun getCount() = shown.size
             override fun getItem(i: Int) = shown[i]
@@ -85,9 +114,9 @@ class EmojiView(
                 val view = old as? TextView ?: TextView(context).apply {
                     textSize = 28f
                     gravity = Gravity.CENTER
-                    setTextColor(theme.text)
-                    height = (48 * dp).toInt()
+                    height = px(48)
                 }
+                view.setTextColor(theme.text)
                 view.text = shown[i]
                 return view
             }
@@ -101,34 +130,126 @@ class EmojiView(
 
             override fun onScroll(view: AbsListView?, first: Int, visible: Int, total: Int) {}
         })
-        addView(tabs, LayoutParams.MATCH_PARENT, (42 * dp).toInt())
-        addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        grid.setOnTouchListener { _, e -> turn(e) }
+        empty.text = "Emoji you use show up here."
+        empty.textSize = 14f
+        empty.gravity = Gravity.CENTER
+        body.addView(grid, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        body.addView(empty, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        grid.emptyView = empty
+        // and it can be swiped away from, like the grid
+        empty.setOnTouchListener { _, e -> turn(e); true }
     }
 
-    private fun label(text: String, size: Float, weight: Float, into: LinearLayout): TextView {
-        val view = TextView(context).apply {
-            this.text = text
-            textSize = size
-            gravity = Gravity.CENTER
-            setTextColor(theme.text)
+    private fun px(value: Int) = (value * dp).toInt()
+
+    /** A finger drawn well to the side goes to the next or the previous kind. */
+    private fun turn(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x
+                downY = e.y
+                paging = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val across = e.x - downX
+                if (!paging && abs(across) > 48 * dp && abs(across) > 2 * abs(e.y - downY)) {
+                    paging = true
+                    // the emoji under the finger is not picked after all
+                    val cancel = MotionEvent.obtain(e)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    grid.onTouchEvent(cancel)
+                    cancel.recycle()
+                    val way = if (across < 0) 1 else -1
+                    val next = (chosen + way).coerceIn(0, signs.size - 1)
+                    if (next != chosen) select(next, way)
+                }
+            }
         }
-        into.addView(view, LayoutParams(0, LayoutParams.MATCH_PARENT, weight))
-        return view
+        return paging
+    }
+
+    /** One kind's sign in the top row; the chosen one is underlined. */
+    private inner class Tab(private val kind: Int) : TextView(context) {
+        private val mark = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (kind != chosen) return
+            mark.color = theme.accent
+            canvas.drawRoundRect(width / 2f - 9 * dp, height - 4 * dp, width / 2f + 9 * dp, height - 1.5f * dp,
+                2 * dp, 2 * dp, mark)
+        }
+    }
+
+    private fun face(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = 9 * dp
     }
 
     /** Called each time the panel opens. */
-    @SuppressLint("ClickableViewAccessibility")
     fun open(letters: String) {
         theme = Theme(context)
         setBackgroundColor(theme.back)
-        tabs.setBackgroundColor(theme.bar)
+        empty.setTextColor(theme.faint)
+        removeAllViews()
         tabs.removeAllViews()
-        kinds.forEachIndexed { i, (icon, _) -> label(icon, 18f, 1f, tabs).setOnClickListener { select(i) } }
-        if (childCount > 2) removeViewAt(2)
+        tabs.setBackgroundColor(theme.bar)
+        signs.forEachIndexed { i, (sign, name) ->
+            val tab = Tab(i)
+            tab.text = sign
+            tab.textSize = 17f
+            tab.gravity = Gravity.CENTER
+            tab.setTextColor(theme.text)
+            tab.contentDescription = name
+            tab.setOnClickListener { select(i, if (i > chosen) 1 else -1) }
+            tabs.addView(tab, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        }
+        addView(tabs, LayoutParams.MATCH_PARENT, px(42))
+        addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(bottom(letters), LayoutParams.MATCH_PARENT, px(48))
+        grid.numColumns = maxOf(6, (resources.displayMetrics.widthPixels / (46 * dp)).toInt())
+        select(if (Emojis.recent(context).isEmpty()) 1 else 0, 0)
+    }
+
+    private fun bottom(letters: String): View {
         val row = LinearLayout(context)
-        label(letters, 17f, 1.5f, row).setOnClickListener { back() }
-        label("␣", 20f, 4f, row).setOnClickListener { send(Act.SPACE, "") }
-        val delete = label("⌫", 20f, 1.5f, row)
+        row.setPadding(px(3), px(3), px(3), px(4))
+        fun add(view: View, weight: Float, color: Int) {
+            view.background = face(color)
+            row.addView(view, LayoutParams(0, LayoutParams.MATCH_PARENT, weight).apply { setMargins(px(3), 0, px(3), 0) })
+        }
+        fun word(text: String, size: Float, color: Int) = TextView(context).apply {
+            this.text = text
+            textSize = size
+            gravity = Gravity.CENTER
+            setTextColor(color)
+        }
+        val keys = word(letters, 15f, theme.text)
+        keys.setOnClickListener { back() }
+        add(keys, 1.4f, theme.special)
+
+        val search = LinearLayout(context)
+        search.gravity = Gravity.CENTER
+        search.addView(Glyph(context, icons, "search", theme.faint, 17f), px(24), px(24))
+        search.addView(word("Search", 14f, theme.faint))
+        search.contentDescription = "Search emoji"
+        search.setOnClickListener { find() }
+        add(search, 2.4f, theme.key)
+        // where it stands, once it has settled: the smoke test taps there
+        search.postDelayed({
+            val at = IntArray(2)
+            search.getLocationOnScreen(at)
+            Log.i("Dictagram", "emoji search key at ${at[0] + search.width / 2} ${at[1] + search.height / 2}")
+        }, 400)
+
+        val space = word("␣", 18f, theme.faint)
+        space.contentDescription = "Space"
+        space.setOnClickListener { send(Act.SPACE, "") }
+        add(space, 2.6f, theme.key)
+
+        val delete = Glyph(context, icons, "delete", theme.text, 22f)
+        delete.contentDescription = "Delete"
         val again = object : Runnable {
             override fun run() {
                 send(Act.DELETE, "")
@@ -144,51 +265,46 @@ class EmojiView(
             }
             true
         }
-        addView(row, LayoutParams.MATCH_PARENT, (48 * dp).toInt())
-        grid.numColumns = maxOf(6, (resources.displayMetrics.widthPixels / (46 * dp)).toInt())
-        select(if (recent().isEmpty()) 1 else 0)
+        add(delete, 1.4f, theme.special)
+        return row
     }
 
-    private fun recent() = (prefs.getString("emoji_recent", "") ?: "").split(' ').filter { it.isNotEmpty() }
-
-    private fun select(kind: Int) {
+    /** [way] is the side the new kind comes in from: 1 the right, -1 the left, 0 none. */
+    private fun select(kind: Int, way: Int) {
         closeTones()
         chosen = kind
         fill()
         for (i in 0 until tabs.childCount) {
-            tabs.getChildAt(i).setBackgroundColor(if (i == chosen) theme.pressed else 0)
+            val tab = tabs.getChildAt(i)
+            tab.alpha = if (i == chosen) 1f else 0.5f
+            tab.invalidate()
         }
         grid.setSelection(0)
+        grid.animate().cancel()
+        val move = way != 0 && Motion.on(context)
+        grid.translationX = if (move) way * 24 * dp else 0f
+        grid.alpha = if (move) 0.3f else 1f
+        if (move) grid.animate().translationX(0f).alpha(1f).setDuration(160).start()
     }
 
     /** The chosen kind's emoji, each in the tone last picked for it. */
     private fun fill() {
-        val toned = tones().associateBy { Tones.base(it) }
-        val all = if (chosen == 0) recent() else kinds[chosen].second.split(' ').map { toned[it] ?: it }
-        // an old Android shows a box for emoji it does not have: leave those out
-        val paint = Paint()
-        shown = if (Build.VERSION.SDK_INT >= 23) all.filter { paint.hasGlyph(it) } else all
+        shown = if (chosen == 0) Emojis.drawn(Emojis.recent(context))
+        else Emojis.toned(context, kinds.getOrPut(chosen) {
+            Emojis.drawn(Emojis.groups(context).getOrElse(chosen - 1) { emptyList() })
+        })
         (grid.adapter as BaseAdapter).notifyDataSetChanged()
-    }
-
-    private fun tones() = (prefs.getString("emoji_tones", "") ?: "").split(' ').filter { it.isNotEmpty() }
-
-    private fun keepTone(face: String) {
-        val rest = tones().filter { Tones.base(it) != Tones.base(face) }
-        val all = if (face == Tones.base(face)) rest else rest + face
-        prefs.edit().putString("emoji_tones", all.joinToString(" ")).apply()
     }
 
     /** A held hand or person offers its tones above it; the one picked stays that emoji's from then on. */
     private fun offerTones(over: View, face: String): Boolean {
         // Android 6 and older draw a tone as a square of its own, so nothing is offered there
         if (Build.VERSION.SDK_INT < 24 || !Tones.takes(face)) return false
-        val paint = Paint()
-        val faces = (0..5).map { Tones.of(face, it) }.filter { paint.hasGlyph(it) }
+        val faces = Emojis.drawn((0..5).map { Tones.of(face, it) })
         if (faces.size < 2) return false
         closeTones()
-        val cell = (44 * dp).toInt()
-        val pad = (4 * dp).toInt()
+        val cell = px(44)
+        val pad = px(4)
         val row = LinearLayout(context)
         row.setPadding(pad, pad, pad, pad)
         row.background = GradientDrawable().apply {
@@ -204,7 +320,7 @@ class EmojiView(
             view.setTextColor(theme.text)
             view.setOnClickListener {
                 closeTones()
-                if (remember()) keepTone(one)
+                if (remember()) Emojis.keepTone(context, one)
                 pick(one)
                 // the recent ones keep their places under the finger
                 if (chosen != 0) fill()
@@ -258,8 +374,6 @@ class EmojiView(
 
     private fun pick(emoji: String) {
         send(Act.TEXT, emoji)
-        if (!remember()) return
-        val list = listOf(emoji) + recent().filter { it != emoji }
-        prefs.edit().putString("emoji_recent", list.take(32).joinToString(" ")).apply()
+        if (remember()) Emojis.keep(context, emoji)
     }
 }

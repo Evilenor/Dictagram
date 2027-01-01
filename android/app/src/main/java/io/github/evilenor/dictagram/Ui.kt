@@ -255,6 +255,8 @@ class Flow(context: Context, private val gap: Int) : ViewGroup(context) {
         var tall = 0
         for (i in 0 until childCount) {
             val child = getChildAt(i)
+            // what is put away takes no room and no gap
+            if (child.visibility == View.GONE) continue
             if (!place) child.measure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.AT_MOST),
                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             if (x > 0 && x + child.measuredWidth > wide) {

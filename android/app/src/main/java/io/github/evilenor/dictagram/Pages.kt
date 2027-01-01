@@ -246,6 +246,7 @@ internal fun SettingsActivity.keyboardPage(page: LinearLayout) {
 private fun SettingsActivity.wordsTab(page: LinearLayout) {
     ui.option(page, "words", "Swipe to type", "Draw a word through its letters; it uses that language's dictionary", "swipe", true)
     ui.option(page, "text", "Suggest words", "Above the keys while you type", "suggestions", true)
+    ui.option(page, "emoji", "Offer emoji for words", "Type “pizza” and 🍕 stands beside the words; comes with a language's word list", "emojiOffer", true)
     ui.option(page, "text", "Fix typos on space", "Delete right after brings your own word back", "autocorrect", false)
     ui.option(page, "words", "Learn my words", "Never from password or private fields", "learn", true)
     ui.title(page, "Clipboard")
@@ -265,7 +266,7 @@ private fun SettingsActivity.wordsTab(page: LinearLayout) {
         Dictionaries.forget(this)
         toast("Learned words forgotten")
     }))
-    ui.note(page, "Lists: FrequencyWords (CC BY-SA 4.0).")
+    ui.note(page, "Word lists: FrequencyWords (CC BY-SA 4.0). Emoji names: Unicode CLDR.")
 }
 
 /** One language's word list: getting it, or taking it off the phone. */
@@ -283,11 +284,30 @@ private fun SettingsActivity.wordList(page: LinearLayout, board: Board) {
         if (Dictionaries.has(this, board.code)) Dictionaries.delete(this, board.code)
         else Dictionaries.download(this, board.code)
     }
-    ui.add(card.body, ui.line().apply { addView(button) }, 8)
+    // a list fetched before the keyboard knew emoji has none of their names: they are a small download of their own
+    val names = Emojis.source(this, board.code)
+    val faces = ui.chip("") { Emojis.fetch(this, board.code) }.apply { visibility = View.GONE }
+    val buttons = Flow(this, (8 * resources.displayMetrics.density).toInt())
+    buttons.addView(button)
+    buttons.addView(faces)
+    ui.add(card.body, buttons, 8)
     var last = ""
     live.add {
         val percent = Dictionaries.progress[board.code] ?: -2
         val have = Dictionaries.has(this, board.code)
+        // null when there is nothing to offer: no list yet, none published, or the names are already here
+        val wanting = if (names == null || !have || Emojis.has(this, board.code)) null
+        else Emojis.progress[board.code] ?: -2
+        val offer = when {
+            names == null || wanting == null -> ""
+            wanting >= 0 -> "Emoji names $wanting%"
+            wanting == -1 -> "Retry emoji names"
+            else -> "Emoji names \u00b7 ${names.size / 1000} KB"
+        }
+        if (faces.text.toString() != offer) {
+            faces.text = offer
+            faces.visibility = if (offer.isEmpty()) View.GONE else View.VISIBLE
+        }
         val hint = when {
             percent >= 0 -> "Downloading $percent%"
             have -> "Ready"
@@ -357,6 +377,7 @@ private val NEWS = listOf(
     "Swipe typing wherever a word list is published",
     "One-handed typing",
     "Skin tones: press and hold an emoji",
+    "Emoji search in your language, and emoji for your words",
     "Clipboard history with pins and pictures",
     "Word suggestions, learned words and typo fixing",
     "Settings laid out like the Windows app",

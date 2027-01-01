@@ -143,6 +143,26 @@ adb shell input swipe 324 $(row 1) 612 $(row 1) 400
 sleep 3; adb exec-out screencap -p > shots/swiped.png
 has 'text="[Tt]o "' || { echo "the swiped word did not reach the field"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
 adb logcat -d | grep 'swipe:' || true
+# emoji, end to end: the English names go where a download would put them. A typed word is offered its emoji above
+# the keys (seen in the screenshot); "dog" typed into the emoji search finds the dog, and a tap writes it
+adb push android/emoji-words/en /data/local/tmp/emoji-en > /dev/null
+emoji=/data/data/$P/files/emoji
+adb shell "mkdir -p $emoji && cp /data/local/tmp/emoji-en $emoji/en && chown -R $owner /data/data/$P/files && restorecon -R /data/data/$P/files"
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true
+sleep 8
+adb shell input text dog
+sleep 4; adb exec-out screencap -p > shots/emoji-offered.png
+# where a key of the panel or of the search stands, as the keyboard itself says
+at() { adb logcat -d | grep -o "$1 [0-9]* [0-9]*" | tail -1 | grep -o '[0-9]* [0-9]*$'; }
+adb shell input tap 108 $(row 4); sleep 3; adb exec-out screencap -p > shots/emoji-panel.png
+adb shell input tap $(at 'emoji search key at'); sleep 2
+adb exec-out screencap -p > shots/emoji-search.png
+# d, o, g
+adb shell input tap 216 $(row 2); adb shell input tap 612 $(row 1); adb shell input tap 360 $(row 2)
+sleep 3; adb exec-out screencap -p > shots/emoji-searched.png
+adb shell input tap $(at 'first at'); sleep 2
+adb exec-out screencap -p > shots/emoji-found.png
+adb logcat -d | grep 'emoji search: picked' || { echo "no emoji was found and written"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
 # one-handed typing, end to end: the toolbar's first key moves the keys to the right and they type there; the two
 # buttons beside them then move them to the left and back to the full width
 adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --ez try true

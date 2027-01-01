@@ -103,10 +103,13 @@ object Dictionaries {
     fun delete(c: Context, code: String) {
         file(c, code).delete()
         loaded.remove(code)
+        Emojis.delete(c, code)
     }
 
     fun download(c: Context, code: String) {
         val source = all[code] ?: return
+        // the language's emoji names come along: a small file that lets a typed word offer its emoji
+        Emojis.fetch(c, code)
         val old = progress.put(code, 0)
         if (old != null && old >= 0) return
         val app = c.applicationContext

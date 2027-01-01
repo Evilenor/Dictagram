@@ -45,6 +45,11 @@ class DictagramIme : InputMethodService() {
     private var keys: KeyboardView? = null
     private var panel: PanelView? = null
     private var emoji: EmojiView? = null
+    private var finder: EmojiFind? = null
+    /** emoji are being searched: the keys write there */
+    private val searching get() = finder?.visibility == View.VISIBLE
+    /** the emoji offered above the keys for the word being typed */
+    private var face: String? = null
     private var clips: ClipView? = null
     /** only the phone's current keyboard hears of copies made in other apps */
     private val copies = ClipboardManager.OnPrimaryClipChangedListener {
@@ -104,10 +109,18 @@ class DictagramIme : InputMethodService() {
 
     override fun onCreateInputView(): View {
         val keyboard = KeyboardView(this, ::key)
-        keyboard.switched = ::later
+        keyboard.switched = {
+            if (searching) finder?.language(keyboard.typing)
+            later()
+        }
         keyboard.glided = ::glide
         val dictation = PanelView(this, voice, ::button).apply { visibility = View.GONE }
-        val faces = EmojiView(this, ::key, ::backToKeys) { !incognito }.apply { visibility = View.GONE }
+        val faces = EmojiView(this, ::key, ::backToKeys, ::findEmoji) { !incognito }.apply { visibility = View.GONE }
+        val search = EmojiFind(this, {
+            currentInputConnection?.commitText(it, 1)
+            Log.i("Dictagram", "emoji search: picked")
+        }, ::openEmoji) { !incognito }.apply { visibility = View.GONE }
+        finder = search
         val copied = ClipView(this, { if (it.pic) insertPicture(it) else insert(it.text) }, ::backToKeys).apply { visibility = View.GONE }
         keys = keyboard
         panel = dictation
@@ -117,6 +130,7 @@ class DictagramIme : InputMethodService() {
             root = this
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme(context).back)
+            addView(search, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(keyboard, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(faces, LayoutParams.MATCH_PARENT, 0)
             addView(copied, LayoutParams.MATCH_PARENT, 0)
@@ -172,7 +186,7 @@ class DictagramIme : InputMethodService() {
 
     /** Something lies over the keys: Back puts that away first, and only the next Back the keyboard. */
     private fun covered() = panel?.visibility == View.VISIBLE || emoji?.visibility == View.VISIBLE ||
-        clips?.visibility == View.VISIBLE
+        clips?.visibility == View.VISIBLE || searching
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown && covered()) {
@@ -185,7 +199,8 @@ class DictagramIme : InputMethodService() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && event.isTracking && !event.isCanceled && covered()) {
             // emoji and clipboard close over a dictation, which goes on; the next Back ends it
-            if (emoji?.visibility == View.VISIBLE || clips?.visibility == View.VISIBLE) backToKeys()
+            if (searching) openEmoji()
+            else if (emoji?.visibility == View.VISIBLE || clips?.visibility == View.VISIBLE) backToKeys()
             else {
                 val spoke = voice.text().isNotBlank() && !incognito && History.on(this)
                 voice.cancel(keep = true)
@@ -267,6 +282,8 @@ class DictagramIme : InputMethodService() {
     private fun offer() {
         val keyboard = keys ?: return
         if (!visible || keyboard.visibility != View.VISIBLE) return
+        // nothing of the app's text is offered over a search
+        if (searching) return keyboard.suggest(emptyList())
         keyboard.copied = if (incognito) "" else Clips.offered()
         // a swipe cannot wait for its word list: it is read before the first stroke
         if (!passwordField() && Models.prefs(this).getBoolean("swipe", true))
@@ -276,6 +293,7 @@ class DictagramIme : InputMethodService() {
 
     private fun words(board: Board): List<String> {
         val input = currentInputConnection
+        face = null
         // after a swipe, its other readings stand above the keys, the written one in the middle
         swiped?.let { if (stands(it)) return it.readings }
         if (!offers || selecting || input == null || !Layouts.spaced(board.code)) return emptyList()
@@ -287,12 +305,22 @@ class DictagramIme : InputMethodService() {
         if (typed.isEmpty()) {
             val previous = Suggest.previous(before)
             return if (previous.isEmpty()) emptyList()
-            else Dictionaries.learned(this).after(board.code, Suggest.low(board.code, previous))
+            else named(board, previous, Dictionaries.learned(this).after(board.code, Suggest.low(board.code, previous)))
         }
         val lexicon = Dictionaries.lexicon(this, board, ::later)
         val found = Suggest.offer(lexicon, Dictionaries.learned(this), board.code, typed)
         // without a word list the toolbar stays unless there is something real to offer
-        return if (lexicon == null && found.size < 2) emptyList() else found
+        return named(board, typed, if (lexicon == null && found.size < 2) emptyList() else found)
+    }
+
+    /** The emoji a word names stands beside the offered words, once that language's emoji names are here. */
+    private fun named(board: Board, word: String, words: List<String>): List<String> {
+        if (careful || !Models.prefs(this).getBoolean("emojiOffer", true)) return words
+        val all = Emojis.words(this, board.code, ::later)
+        val meant = Emojis.meant(all, Suggest.low(board.code, word)) ?: return words
+        val shown = Emojis.drawn(Emojis.toned(this, listOf(meant))).firstOrNull() ?: return words
+        face = shown
+        return words.take(2) + shown
     }
 
     private fun learn(board: Board, previous: String, word: String, times: Int = 1) {
@@ -345,6 +373,15 @@ class DictagramIme : InputMethodService() {
         val board = keys?.typing ?: return
         val before = input.getTextBeforeCursor(64, 0) ?: return
         val typed = Suggest.word(before)
+        if (word == face) {
+            // the word stays as it was typed, and its emoji follows it
+            input.commitText(if (typed.isEmpty()) "$word " else " $word ", 1)
+            if (!incognito) Emojis.keep(this, word)
+            if (typed.isNotEmpty()) learn(board, Suggest.previous(before), typed)
+            autoSpace = true
+            lastSpace = 0
+            return
+        }
         input.beginBatchEdit()
         if (typed.isNotEmpty()) input.deleteSurroundingText(typed.length, 0)
         input.commitText("$word ", 1)
@@ -387,6 +424,11 @@ class DictagramIme : InputMethodService() {
         // counts and timing only, never the words
         Log.i("Dictagram", "swipe: ${readings.size} readings in ${SystemClock.uptimeMillis() - start} ms")
         val word = readings.firstOrNull() ?: return
+        // drawn into the emoji search, not into the app
+        if (searching) {
+            finder?.write(word)
+            return
+        }
         // a swiped word brings its own space after a word or a sign
         val last = input.getTextBeforeCursor(1, 0)?.firstOrNull()
         val lead = if (!careful && last != null && last != '\'' && last != '’' &&
@@ -456,7 +498,10 @@ class DictagramIme : InputMethodService() {
         super.onTrimMemory(level)
         if (panel?.visibility != View.VISIBLE) voice.drop()
         translator.drop()
-        if (!visible) Dictionaries.drop()
+        if (!visible) {
+            Dictionaries.drop()
+            Emojis.drop()
+        }
     }
 
     override fun onDestroy() {
@@ -470,7 +515,7 @@ class DictagramIme : InputMethodService() {
     private fun updateShift() {
         val info = currentInputEditorInfo ?: return
         val caps = info.inputType != InputType.TYPE_NULL && (currentInputConnection?.getCursorCapsMode(info.inputType) ?: 0) != 0
-        keys?.autoShift(caps)
+        keys?.autoShift(caps && !searching)
     }
 
     /** The background and the navigation bar take the keyboard's color. */
@@ -494,6 +539,7 @@ class DictagramIme : InputMethodService() {
 
     /** From emoji or the clipboard: a dictation that is running stays up. */
     private fun backToKeys() {
+        finder?.visibility = View.GONE
         emoji?.visibility = View.GONE
         clips?.visibility = View.GONE
         keys?.visibility = View.VISIBLE
@@ -504,6 +550,7 @@ class DictagramIme : InputMethodService() {
     private fun showKeys() {
         val away = keys?.visibility != View.VISIBLE
         turn++
+        finder?.visibility = View.GONE
         panel?.visibility = View.GONE
         emoji?.visibility = View.GONE
         clips?.visibility = View.GONE
@@ -513,7 +560,39 @@ class DictagramIme : InputMethodService() {
         later()
     }
 
+    /** While emoji are searched the keys write into the search; true when it took the key. */
+    private fun searched(act: Act, text: String): Boolean {
+        val search = finder ?: return false
+        when (act) {
+            Act.TEXT -> search.type(text)
+            Act.SPACE -> search.type(" ")
+            Act.DELETE -> if (!search.erase()) openEmoji()
+            Act.ENTER, Act.EMOJI -> openEmoji()
+            // the app's text and its cursor stay as they are
+            Act.LEFT, Act.RIGHT, Act.UP, Act.DOWN, Act.SELECT_WORDS, Act.DELETE_SELECTED, Act.SUGGEST, Act.NONE -> {}
+            // another tool: the search is over, and the key does what it always does
+            else -> {
+                search.visibility = View.GONE
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun findEmoji() {
+        val keyboard = keys ?: return
+        val search = finder ?: return
+        emoji?.visibility = View.GONE
+        keyboard.visibility = View.VISIBLE
+        search.visibility = View.VISIBLE
+        search.open(keyboard.typing)
+        keyboard.autoShift(false)
+        keyboard.suggest(emptyList())
+        rise(search, 12)
+    }
+
     private fun key(act: Act, text: String) {
+        if (searching && searched(act, text)) return
         val input = currentInputConnection
         val undo = fixed
         fixed = null
@@ -608,6 +687,7 @@ class DictagramIme : InputMethodService() {
     private fun openEmoji() {
         val keyboard = keys ?: return
         val faces = emoji ?: return
+        finder?.visibility = View.GONE
         under(faces)
         faces.open("ABC")
         keyboard.visibility = View.GONE
@@ -618,6 +698,7 @@ class DictagramIme : InputMethodService() {
     private fun openClips() {
         val keyboard = keys ?: return
         val history = clips ?: return
+        finder?.visibility = View.GONE
         under(history)
         // what was copied while another keyboard was in use is taken now
         if (!incognito) Clips.copied(this, true) { history.refresh() }
