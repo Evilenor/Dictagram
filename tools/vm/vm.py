@@ -3,7 +3,8 @@
 
 QEMU runs the live ISO: nothing is installed and nothing is kept. Only Python is needed.
 
-  python tools/vm/vm.py up [--mic]     start the desktop; closing its window ends it
+  python tools/vm/vm.py up [--window] [--mic]
+                                       start the desktop, with no window unless --window; `down` ends it
   python tools/vm/vm.py agent          once the desktop shows: let this script run commands in it
   python tools/vm/vm.py put FILE...    copy files into the VM's ~/dg
   python tools/vm/vm.py get FILE OUT   copy a file of the VM's ~/dg back here
@@ -16,8 +17,9 @@ QEMU runs the live ISO: nothing is installed and nothing is kept. Only Python is
   python tools/vm/vm.py click X Y
   python tools/vm/vm.py down
 
-DICTAGRAM_VM (default D:\\Dictagram-vm) holds qemu\\ and the shared files; DICTAGRAM_ISO names
-the Mint ISO (default: the newest linuxmint*cinnamon*.iso on D:\\).
+DICTAGRAM_VM names the folder with qemu\\ and the shared files (default: a Dictagram-vm folder at the
+root of a drive, else in your user folder); DICTAGRAM_ISO names the Mint ISO (default: the newest
+linuxmint*cinnamon*.iso in that folder or next to it).
 """
 import functools
 import glob
@@ -32,7 +34,16 @@ import sys
 import threading
 import time
 
-HOME = os.environ.get("DICTAGRAM_VM", r"D:\Dictagram-vm")
+def folder():
+    if os.environ.get("DICTAGRAM_VM"):
+        return os.environ["DICTAGRAM_VM"]
+    for drive in "CDEFG":
+        if os.path.isdir(f"{drive}:\\Dictagram-vm"):
+            return f"{drive}:\\Dictagram-vm"
+    return os.path.join(os.path.expanduser("~"), "Dictagram-vm")
+
+
+HOME = folder()
 SHARE = os.path.join(HOME, "share")
 HTTP = 8765
 QMP = 4444
@@ -41,7 +52,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def iso():
     named = os.environ.get("DICTAGRAM_ISO")
-    found = [named] if named else sorted(glob.glob("D:\\linuxmint*cinnamon*.iso"))
+    found = [named] if named else sorted(
+        (path for place in (HOME, os.path.dirname(HOME))
+         for path in glob.glob(os.path.join(place, "linuxmint*cinnamon*.iso"))),
+        key=os.path.basename)
     if not found or not os.path.isfile(found[-1]):
         sys.exit("No Linux Mint ISO: set DICTAGRAM_ISO to its path.")
     return found[-1]
@@ -99,7 +113,7 @@ def up(args):
         "-name", "Dictagram test (Linux Mint)",
         "-accel", "whpx", "-machine", "q35", "-cpu", "max", "-smp", "4", "-m", "4096",
         "-cdrom", iso(), "-boot", "d",
-        "-vga", "none", "-device", "virtio-vga,xres=1280,yres=800", "-display", "gtk",
+        "-vga", "none", "-device", "virtio-vga,xres=1280,yres=800", "-display", "gtk" if "--window" in args else "none",
         "-device", "qemu-xhci", "-device", "usb-tablet",
         "-nic", "user,model=virtio-net-pci",
         "-audiodev", audio, "-device", "intel-hda", "-device", "hda-duplex,audiodev=a0",

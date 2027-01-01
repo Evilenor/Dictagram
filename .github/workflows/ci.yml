@@ -1,0 +1,72 @@
+name: ci
+
+# Builds and tests every system on every change. Releases are a separate matter: see build.yml.
+on:
+  push:
+    branches: [main, linux, "release/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: rustup update stable --no-self-update; rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Test
+        run: cargo test --release
+
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "$TARGET"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --target "$TARGET" --lib --bin dictagram-cli
+
+      - name: Test
+        run: cargo test --release --target "$TARGET" --lib --bin dictagram-cli
+
+      - name: Draw every surface
+        run: |
+          cargo build --release --target "$TARGET" --features render --bin dictagram-render
+          "target/$TARGET/release/dictagram-render" shots
+
+      - name: Pack
+        run: |
+          mkdir -p dist
+          python3 tools/pack_linux.py dist/Dictagram-Linux-cli-x86_64.tar.gz "target/$TARGET/release/dictagram-cli" -- LICENSE
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-screenshots
+          path: shots
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Dictagram-Linux-cli-x86_64
+          path: dist

@@ -1,66 +1,64 @@
-# نسخه‌ی لینوکس دیکتاگرام
+# Dictagram on Linux
 
-## هدف
+The same app, the same look, the same behaviour, from the same code. No fork and no second UI.
+Linux targets the 0.2 feature set (the `release/0.2` branch): what 0.2 does on Windows, it does on Linux.
+The structure rules of the porting guide (`docs/PORTING.md`, pull request #4) apply here too.
 
-همان برنامه، همان ظاهر، همان رفتار. یک کد، یک ریلیز، بدون فورک و بدون UI دوم. قانون‌های
-[PORTING.md](../PORTING.md) برای لینوکس هم برقرار است.
+## Decisions
 
-## تصمیم‌ها
-
-| موضوع | انتخاب | دلیل |
+| Subject | Choice | Why |
 |---|---|---|
-| بیلد | `x86_64-unknown-linux-musl` با `rust-lld` | یک فایل استاتیک برای همه‌ی توزیع‌ها، ساخته‌شده از روی ویندوز |
-| وابستگی‌ها | فقط کریت‌های راست | نیازی به کامپایلر C یا کتابخانه‌ی سیستم نیست |
-| پنجره‌ها | X11 با `x11rb` (روی Wayland از طریق XWayland) | جای دقیق پاپ‌آپ و «همیشه رو» روی GNOME و KDE و Xorg |
-| کلید نگه‌داشتن و تایپ | روی X11: ‏XInput2 و XTest. روی Wayland: ‏`/dev/input` و `uinput` | روی X11 (مثل Mint Cinnamon) هیچ دسترسی اضافه‌ای نمی‌خواهد |
-| میکروفون و پخش | پروتکل PulseAudio (روی PipeWire هم کار می‌کند) | کریت خالص راست `pulseaudio` |
-| آیکون تری و اعلان | D-Bus با `zbus` (StatusNotifierItem) | بدون GTK |
-| شبکه | `ureq` + `rustls-graviola` | بدون OpenSSL |
-| مرز کلمه‌ها (CJK، تایلندی و…) | `icu_segmenter` | دیکشنری داخل خود برنامه |
-| ظاهر | همان کد رسم ویندوز (`tiny-skia` و `cosmic-text`) و همان فونت‌های داخل برنامه | پیکسل‌ها از یک کد می‌آیند |
-| پوشه‌ها | `~/.local/share/Dictagram` | استاندارد XDG؛ حالت Portable مثل ویندوز |
+| Build | `x86_64-unknown-linux-musl`, linked with `rust-lld` | One static program for every distribution, which also builds from Windows |
+| Dependencies | Rust crates only | No C compiler and no system libraries to build |
+| Windows on screen | X11 with `x11rb`; XWayland on Wayland | Exact popup placement and "always on top" |
+| Hold-to-talk and typing | XInput2 and XTest on X11; `/dev/input` and `uinput` on Wayland | X11 sessions (such as Mint Cinnamon) need no extra permission |
+| Microphone | The sound server's own recorder (PipeWire or PulseAudio) | Already on the desktop, nothing to link |
+| Tray and notifications | D-Bus (`StatusNotifierItem`) | No GTK |
+| Network | `ureq` with `rustls-graviola` | No OpenSSL |
+| Word boundaries | `icu_segmenter` | The dictionaries travel inside the program |
+| Look | The same drawing code and bundled fonts; symbols from Fluent System Icons (MIT) | The pixels come from one code |
+| Folders | `~/.local/share/Dictagram` | XDG; portable mode as on Windows |
 
-## تفاوت‌هایی که سیستم‌عامل تحمیل می‌کند
+## What the system imposes
 
-- **کلید سراسری و تایپ روی Wayland** یک بار دسترسی می‌خواهد (قانون udev که بسته‌ی نصب می‌گذارد). این دسترسی
-  یعنی برنامه‌های همان کاربر می‌توانند کیبورد را بخوانند؛ باید موقع نصب صریح گفته شود.
-- **بلور پشت پاپ‌آپ** فقط جایی هست که کامپوزیتور پشتیبانی کند (KDE). روی GNOME پس‌زمینه بدون
-  بلور کشیده می‌شود.
-- **آیکون تری** روی GNOME خام (مثلاً Fedora) افزونه‌ی AppIndicator می‌خواهد. Ubuntu آن را دارد.
-- **شکستن خط زیرنویس تایلندی، لائو، خمر و برمه‌ای** ممکن است کمی با ویندوز فرق کند (ICU4X جلوتر را
-  نگاه نمی‌کند). فرمان «حذف کلمه» در این زبان‌ها درست شده است.
-- **باز:** روی یک نمونه‌ی انگلیسی، ویندوز «Hello,» و لینوکس «Hello.» نوشت. علت هنوز پیدا نشده.
+- On Wayland, the global key and typing into other programs need a one-time permission. With it, programs of
+  the same user can read the keyboard, so the installer has to say so plainly.
+- Stock GNOME (Fedora, for example) shows tray icons only with the AppIndicator extension. Ubuntu has it.
+- The menu blur is made by the app from a picture of the screen. It is not tried on Linux yet, and Wayland may
+  not allow the picture.
+- Thai, Lao, Khmer and Burmese subtitle lines may break a little differently than on Windows.
 
-## مرحله‌ها
+## Release blockers
 
-1. **هسته و خط فرمان** (این برنچ): کتابخانه، `dictagram-cli` و سرور MCP روی لینوکس. دانلود مدل،
-   رونویسی فایل، زیرنویس، ترجمه، ایجنت‌ها.
-2. **لایه‌ی برنامه:** رفتار برنامه از `main.rs` به ماژول مشترک می‌رود (رویداد می‌گیرد، از پلتفرم
-   کار می‌خواهد). فقط ویندوز، بدون تغییر رفتار. این مرحله باید وقتی انجام شود که کار باز روی
-   `main` کامیت شده باشد.
-3. **دیکته روی لینوکس:** میکروفون، کلید نگه‌داشتن، پاپ‌آپ، چسباندن متن.
-4. **بقیه‌ی برنامه:** تری، تنظیمات، شروع اولیه، تاریخچه، کلمه‌ها، ترنسکرایب فایل، ترجمه.
-5. **بسته و آپدیت:** AppImage و deb و اسکریپت نصب، آپدیت خودکار، ریلیز کنار ویندوز زیر همان
-   تگ `vX.Y.Z` با نام‌های `Dictagram-Linux-*`. ریلیز فقط‌لینوکس هرگز latest نمی‌شود.
+- `rustls-graviola` needs AVX2 and ADX and stops on older processors (Haswell and earlier, many Atom and
+  Celeron), where the recognizer itself runs. Downloads must work there too.
+- On one English sample, Windows wrote "Hello," and Linux "Hello.". The cause is not found yet.
 
-## قانون برای هر تغییر بعدی
+## Packages
 
-- کد وابسته به سیستم‌عامل فقط در `src/platform/`.
-- قبل از مرج: بیلد و تست ویندوز، و `tools/linux.ps1`. اگر قابلیتی روی لینوکس کامپایل نشود
-  همان‌جا معلوم می‌شود.
+Built by CI and attached to the same `vX.Y.Z` release as Windows, named `Dictagram-Linux-*`:
+a `tar.gz` with an install script, `.deb`, `.rpm` and AppImage. Flatpak comes after Wayland works, because its
+sandbox stands between the app and the global key. A Linux-only release is never marked latest, so installed
+Windows copies keep updating.
 
-## ساختن و امتحان
+## Rules for every change
 
-    powershell -File tools\linux.ps1
+- Code bound to a system lives in `src/platform/` only.
+- CI builds and tests Windows and Linux on every push and pull request.
 
-خروجی: `dist\Dictagram-Linux-cli-x86_64.tar.gz`.
+## Building and trying it
 
-امتحان روی دسکتاپ واقعی (Linux Mint Cinnamon به صورت Live در QEMU، بدون نصب). یک بار: QEMU در
-`D:\Dictagram-vm\qemu` و فایل ISO مینت در ریشه‌ی `D:\` (یا `DICTAGRAM_VM` و `DICTAGRAM_ISO`).
+    powershell -File tools\linux.ps1          # from Windows
 
-    python tools\vm\vm.py up            # پنجره‌ی مینت باز می‌شود؛ بستنش همه چیز را تمام می‌کند
-    python tools\vm\vm.py agent         # بعد از بالا آمدن دسکتاپ، در یک ترمینال دیگر
+Output: `dist\Dictagram-Linux-cli-x86_64.tar.gz`.
+
+To try it on a real desktop without installing Linux (Mint Cinnamon, live, in QEMU): put QEMU in a
+`Dictagram-vm\qemu` folder and the Mint ISO next to `Dictagram-vm` (or set `DICTAGRAM_VM` and `DICTAGRAM_ISO`).
+
+    python tools\vm\vm.py up                  # no window; add --window to see the desktop
+    python tools\vm\vm.py agent               # once the desktop is up, from another terminal
     python tools\vm\vm.py put dist\Dictagram-Linux-cli-x86_64.tar.gz
     python tools\vm\vm.py sh "tar -xzf *.tar.gz && ./dictagram-cli version"
+    python tools\vm\vm.py down
 
-میکروفون این کامپیوتر فقط با `up --mic` به ماشین مجازی می‌رسد.
+This computer's microphone reaches the virtual machine only with `up --mic`.
