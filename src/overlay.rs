@@ -71,6 +71,30 @@ fn chosen(bit: u8) -> bool {
     LOOK.load(std::sync::atomic::Ordering::SeqCst) & bit != 0
 }
 
+/// Set by `dictagram-render --pinned`, which compares two systems. The panel's time then moves
+/// only when the renderer calls `pass`, so the same pictures come out on every run.
+pub static PINNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PASSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The time everything on the panel moves by.
+fn clock() -> Instant {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !PINNED.load(Relaxed) {
+        return Instant::now();
+    }
+    *EPOCH + std::time::Duration::from_micros(PASSED.load(Relaxed))
+}
+
+/// Waits, or in a pinned drawing moves the panel's time on without waiting.
+pub fn pass(time: std::time::Duration) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if PINNED.load(Relaxed) {
+        PASSED.fetch_add(time.as_micros() as u64, Relaxed);
+    } else {
+        std::thread::sleep(time);
+    }
+}
+
 /// Transparent room above what is drawn, in dp.
 pub fn empty_above() -> f32 {
     if chosen(VOICE) { 68.0 } else { 0.0 }
@@ -98,7 +122,7 @@ struct Motion { words: Vec<Word>, copy_born: Option<Instant>, height: f32, level
     /// Where the last words stood (from the text's left and the field's bottom), and those a command took.
     places: Vec<(usize, String, Area)>, ghosts: Vec<(String, Area, Instant)> }
 
-static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), copy_born: None, height: 0.0, level: 0.0, last: Instant::now(), trail: Vec::new(), stepped: Instant::now(), commands: Vec::new(), noted: None, places: Vec::new(), ghosts: Vec::new() }));
+static MOTION: LazyLock<Mutex<Motion>> = LazyLock::new(|| Mutex::new(Motion { words: Vec::new(), copy_born: None, height: 0.0, level: 0.0, last: *EPOCH, trail: Vec::new(), stepped: *EPOCH, commands: Vec::new(), noted: None, places: Vec::new(), ghosts: Vec::new() }));
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn ease_out(t: f32) -> f32 {
@@ -168,8 +192,8 @@ pub(crate) fn translate_icon(pix: &mut Pixmap, x: f32, y: f32, s: f32, ink: Rgba
 /// Draws the panel at scale `s` and returns it with the places that can be clicked.
 pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<(Area, Hit)>) {
     let k = |x: f32| x * s;
-    let now = Instant::now();
-    let t = if chosen(STILL) { 0.0 } else { EPOCH.elapsed().as_secs_f32() };
+    let now = clock();
+    let t = if chosen(STILL) { 0.0 } else { now.duration_since(*EPOCH).as_secs_f32() };
     let voice = chosen(VOICE) && v.message.is_empty();
     let busy = v.polishing || v.finishing;
     let mut motion = MOTION.lock().unwrap_or_else(|e| e.into_inner());
@@ -202,7 +226,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     }
     m.commands.clone_from(&v.commands);
     let noting = m.noted.as_ref().map_or(0.0, |(_, at)| {
-        let age = at.elapsed().as_secs_f32();
+        let age = now.duration_since(*at).as_secs_f32();
         ease_out(age / 0.18).min(ease_out((NOTED - age) / 0.3))
     });
 
@@ -251,7 +275,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
                     if w.draft {
                         alpha *= 0.5;
                     } else if let Some(at) = w.settled {
-                        alpha *= 0.5 + 0.5 * ease_in_out(at.elapsed().as_secs_f32() / 0.3);
+                        alpha *= 0.5 + 0.5 * ease_in_out(now.duration_since(at).as_secs_f32() / 0.3);
                     }
                     colour[3] = (255.0 * alpha) as u8;
                     if w.pops && age < 0.32 { size = 0.6 + 0.4 * ease_back(age / 0.32); }
@@ -346,7 +370,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
             }
         }
     }
-    glow::sparks(&mut pix, field, k(22.0), level, s);
+    glow::sparks(&mut pix, field, k(22.0), level, s, now);
     // the accurate pass: blue and violet drift through the letters
     let band = k(150.0);
     let (near, far) = (blend(WHITE, [91, 140, 255, 255], 0.6), blend(WHITE, [162, 124, 255, 255], 0.6));
@@ -382,9 +406,9 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
             }
         }
     }
-    m.ghosts.retain(|g| g.2.elapsed().as_secs_f32() < 0.8);
+    m.ghosts.retain(|g| now.duration_since(g.2).as_secs_f32() < 0.8);
     for (word, [x, y, w, h], at) in &m.ghosts {
-        let age = at.elapsed().as_secs_f32() / 0.8;
+        let age = now.duration_since(*at).as_secs_f32() / 0.8;
         let red = [255, 112, 102, (255.0 * (1.0 - ease_in_out(age))) as u8];
         let (x, y) = (text_x + x, floor + y - k(16.0) * ease_out(age));
         let block = p.lines(&[(word.clone(), WHITE)], k(18.0), k(LINE), k(FIELD_WIDE - 34.0));
@@ -456,7 +480,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         m.copy_born = None;
     } else {
         let born = *m.copy_born.get_or_insert(now);
-        let at = born.elapsed().as_secs_f32();
+        let at = now.duration_since(born).as_secs_f32();
         let grow = 0.6 + 0.4 * ease_back(at / 0.28);
         let margin = k(10.0);
         let copy = [tr[0] + tr[2] + k(8.0), cy - k(18.0), k(36.0), k(36.0)];

@@ -53,14 +53,14 @@ pub fn render(dir: &Path) {
     let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new(), into: "English".into(), translated: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
     let panel = |name: &str, view: &overlay::View, p: &mut Painter| {
         overlay::draw(p, view, 1.5, None);
-        std::thread::sleep(std::time::Duration::from_millis(2200));
+        overlay::pass(std::time::Duration::from_millis(2200));
         let (pix, _) = overlay::draw(p, view, 1.5, Some((&back, centre, bottom)));
         save(dir, name, &desk, &pix, centre - pix.width() as i32 / 2, bottom - pix.height() as i32);
     };
     for i in 0..56 {
         view.level = (i as f32 * 0.7).sin().abs() * (i as f32 * 0.17).cos().abs();
         overlay::draw(&mut p, &view, 1.5, None);
-        std::thread::sleep(std::time::Duration::from_millis(46));
+        overlay::pass(std::time::Duration::from_millis(46));
     }
     view.level = 0.5;
     panel("panel.png", &view, &mut p);
@@ -98,7 +98,7 @@ pub fn render(dir: &Path) {
         let shown = dictagram::asr::live(&words, false, &spoken);
         (view.words, view.made, view.commands) = (shown.words, shown.made, shown.commands);
         overlay::draw(p, &view, 1.5, None);
-        std::thread::sleep(std::time::Duration::from_millis(if name.is_empty() { 2500 } else { 260 }));
+        overlay::pass(std::time::Duration::from_millis(if name.is_empty() { 2500 } else { 260 }));
         let (pix, _) = overlay::draw(p, &view, 1.5, Some((&back, centre, bottom)));
         if !name.is_empty() {
             save(dir, name, &desk, &pix, centre - pix.width() as i32 / 2, bottom - pix.height() as i32);
