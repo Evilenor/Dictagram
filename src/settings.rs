@@ -31,7 +31,7 @@ pub enum Tab { Dictation, Files, Languages, Models, History, About, Agents, Tran
 pub static NEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, LiveCommands, SayIn(&'static str), SayOpen, SayBack, SayPick,
+pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, LiveCommands, LangKind(bool), TrFetch(&'static str), TrPause(&'static str), TrStop(&'static str), TrUse(&'static str), TrMore, SayIn(&'static str), SayOpen, SayBack, SayPick,
     Tab(Tab), Subs(Style), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
@@ -330,7 +330,7 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
         Item::Commands => Icon::Mic, Item::LiveCommands => Icon::Transcribe, Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
         Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::Motion => Icon::Swap, Item::News => Icon::Lines,
-        Item::LiveInto | Item::FileInto => Icon::Translate, Item::TrLive => Icon::Transcribe, Item::FileBoth => Icon::Lines,
+        Item::LiveInto | Item::FileInto => Icon::Translate, Item::TrLive => Icon::Transcribe, Item::FileBoth => Icon::Lines, Item::TrMore => Icon::Sound, Item::LangKind(_) => Icon::Globe,
         _ => return None,
     })
 }
@@ -609,7 +609,7 @@ impl Page<'_> {
                 Right::Progress(pc) => {
                     let a = [x + w - 108.0 * s, y + h / 2.0 - 15.0 * s, 92.0 * s, 30.0 * s];
                     fill(&mut self.pix, a, 15.0 * s, [255, 255, 255, 36]);
-                    fill(&mut self.pix, [a[0], a[1], (a[2] * *pc as f32 / 100.0).max(30.0 * s), a[3]], 15.0 * s, [255, 255, 255, 100]);
+                    fill(&mut self.pix, [a[0], a[1], (a[2] * *pc as f32 / 100.0).max(30.0 * s), a[3]], 15.0 * s, [65, 156, 255, 190]);
                     self.text(&format!("{pc}%"), a[0], a[1] + 5.0 * s, a[2], 13.0, [255, 255, 255, 255], true, Some(Align::Center));
                 }
                 Right::Nothing => if matches!(r.item, Some(Item::Words | Item::SayOpen)) { self.p.glyph(&mut self.pix, '\u{E76C}', x + w - 24.0 * s, y + h / 2.0, 10.0 * s, GREY); }
@@ -627,7 +627,7 @@ impl Page<'_> {
                 (None, Some(badge)) if badge != "sub" => Some(badge),
                 _ => None,
             };
-            if let Some(code) = language {
+            if let Some(code) = language.filter(|_| !translate_ui::TRANSLATION.load(std::sync::atomic::Ordering::Relaxed)) {
                 let item = Item::Archive(code);
                 let parked = matches!(r.right, Right::Parked(_));
                 let hot = self.hover == Some(item);
@@ -648,7 +648,13 @@ impl Page<'_> {
                 }
                 self.hits.push((a, item));
             }
-            if let Some((_, item @ Item::Remove(model))) = r.extra {
+            // what can be deleted shows its bin, on both kinds of language
+            let doomed = match r.extra {
+                Some((_, item @ Item::Remove(model))) => Some((item, model)),
+                Some((_, item @ Item::TrRemove(_, row))) => Some((item, translate_ui::ARM_LANG - row)),
+                _ => None,
+            };
+            if let Some((item, model)) = doomed {
                 use std::sync::atomic::Ordering::Relaxed;
                 let hot = self.hover == Some(item);
                 if !hot {
@@ -688,7 +694,13 @@ impl Page<'_> {
     }
 
     fn languages(&mut self, m: &Model) {
+        let translation = translate_ui::TRANSLATION.load(std::sync::atomic::Ordering::Relaxed);
+        self.kind_switch(translation);
         self.search(&m.query, "Type to search languages");
+        if translation {
+            m.tr.iter().for_each(|v| self.translation_list(&m.query, v));
+            return;
+        }
         let row_of = |l: &Lang| {
             let mut note = if l.native == l.name { String::new() } else { format!("{}\u{200e}  \u{b7}  ", l.native) };
             note += &match &l.state {
@@ -1887,7 +1899,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         Tab::Translate => m.tr.iter().for_each(|v| g.translate_page(v)),
         Tab::Languages | Tab::Models => {
             g.languages(m);
-            if m.query.is_empty() {
+            if m.query.is_empty() && !translate_ui::TRANSLATION.load(std::sync::atomic::Ordering::Relaxed) {
                 g.storage(m);
             }
         }

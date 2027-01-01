@@ -11,6 +11,21 @@ pub static EDITING: AtomicBool = AtomicBool::new(false);
 pub const ARM_LANG: usize = usize::MAX - 5000;
 
 /// What the page is working on; it stays while you visit other pages.
+/// Languages shows the translation models, not the speech ones.
+pub static TRANSLATION: AtomicBool = AtomicBool::new(false);
+/// Voice and tone is open.
+pub static MORE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone)]
+pub struct TrLang {
+    pub code: &'static str,
+    pub name: String,
+    pub bytes: u64,
+    pub mine: bool,
+    pub used: bool,
+    pub state: State,
+}
+
 #[derive(Clone, Default)]
 pub struct Desk {
     pub text: String,
@@ -48,6 +63,8 @@ pub struct View {
     pub need: Option<(String, u64, Option<u32>, String)>,
     /// Downloaded languages: code, name, bytes.
     pub installed: Vec<(&'static str, String, u64)>,
+    /// All of them, filled while Languages shows translation.
+    pub list: Vec<TrLang>,
 }
 
 const INK: Rgba = [190, 220, 255, 255];
@@ -61,6 +78,11 @@ impl Page<'_> {
         }
         self.source_card(v);
         self.result_card(v);
+        let more = MORE.load(Relaxed);
+        let plain = v.tone.is_empty() && v.speaker.is_empty() && v.listener.is_empty();
+        let about = if plain { "Automatic. Formal or informal, and who is speaking to whom" } else { "Adjusted to your choices" };
+        self.group(vec![row("Voice and tone", about, Right::Value(if more { "Hide" } else { "Change" }.into()), Item::TrMore)]);
+        if more {
         let pick = |name: &'static str, value: &'static str, current: &str, item: Item| (name, current == value, item);
         let tones = [("Automatic", ""), ("Informal", "informal"), ("Formal", "formal")].map(|(n, t)| pick(n, t, &v.tone, Item::Tone(t)));
         self.chips("Tone", "How the translation addresses people", &tones);
@@ -74,6 +96,7 @@ impl Page<'_> {
             let list: Vec<(&str, bool, Item)> = forms.iter().map(|&(code, name)| (name, chosen == code, Item::Variant(code))).collect();
             self.chips("Written form", "Which way of writing to translate into", &list);
         }
+        }
         self.title("While you dictate");
         let live_note = if v.live_into == "Off" { "Speak one language, paste another" } else { "The words are translated before they are pasted" };
         self.group(vec![
@@ -86,15 +109,72 @@ impl Page<'_> {
         let keys = [("Right Ctrl + \u{2192}", standard, Item::ClipKey(crate::sys::CLIP_ARROW)), (other, waiting || (!v.clip.is_empty() && !standard), Item::ClipCapture), ("Off", !waiting && v.clip.is_empty(), Item::ClipKey(0))];
         let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc leaves it as it was" } else { "Copy any text, press it, then paste the translation" };
         self.chips("Translate the clipboard", about, &keys);
-        if !v.installed.is_empty() {
-            self.title("Downloaded languages");
-            let armed = ARMED.load(Relaxed);
-            let rows = v.installed.iter().enumerate().map(|(i, (code, name, bytes))| {
-                let asking = armed == ARM_LANG - i;
-                let button = if asking { "Delete?" } else { "Delete" };
-                row(name, &format!("{}  \u{b7}  both ways", mb(*bytes)), Right::Pill(button), Item::TrRemove(code, i))
-            }).collect();
-            self.group(rows);
+        let here = format!("{} on this PC. Add or remove them in Languages", v.installed.len());
+        self.group(vec![row("Translation languages", &here, Right::Value("Manage".into()), Item::LangKind(true))]);
+    }
+
+    /// Speech models and translation models, one switch apart.
+    pub(super) fn kind_switch(&mut self, translation: bool) {
+        let (s, x, w, y) = (self.s, self.x, self.w, self.y);
+        fill(&mut self.pix, [x, y, w, 46.0 * s], 23.0 * s, CARD);
+        let half = (w - 8.0 * s) / 2.0;
+        for (i, name) in ["Speech to text", "Translation"].into_iter().enumerate() {
+            let a = [x + 4.0 * s + half * i as f32, y + 4.0 * s, half, 38.0 * s];
+            let item = Item::LangKind(i == 1);
+            if (i == 1) == translation {
+                crate::canvas::face(&mut self.pix, a, 19.0 * s, s, 1.0);
+            } else if self.hover == Some(item) {
+                fill(&mut self.pix, a, 19.0 * s, [255, 255, 255, 20]);
+            }
+            self.text(name, a[0], a[1] + 9.0 * s, half, 14.0, WHITE, true, Some(Align::Center));
+            self.hits.push((a, item));
+        }
+        self.y += 58.0 * s;
+    }
+
+    /// Every translation language: on this PC first, then the keyboards', then the rest.
+    pub(super) fn translation_list(&mut self, query: &str, v: &View) {
+        let q = query.to_lowercase();
+        let row_of = |(i, l): (usize, &TrLang)| {
+            let size = mb(l.bytes);
+            let note = match &l.state {
+                State::Installed if l.used => format!("Your dictation is translated into this  \u{b7}  {size}"),
+                State::Installed => format!("Ready offline  \u{b7}  {size}"),
+                State::Partial(have) => format!("{} of {size} kept", mb(*have)),
+                State::Failed(e) => e.clone(),
+                State::Missing => size,
+                loading => progress_note(loading),
+            };
+            // the same buttons as the speech models: pause, resume, cancel, and the bin
+            let bin = Some(("Delete", Item::TrRemove(l.code, i)));
+            let drop = Some(("Discard", Item::TrStop(l.code)));
+            let (right, item, extra) = match &l.state {
+                State::Installed if l.used => (Right::Chosen, Item::TrUse(l.code), bin),
+                State::Installed => (Right::Pill("Translate to"), Item::TrUse(l.code), bin),
+                State::Loading { done, total, .. } => (Right::Progress((done * 100 / (*total).max(1)).min(99) as u32), Item::TrPause(l.code), Some(("Cancel", Item::TrStop(l.code)))),
+                State::Partial(_) => (Right::Pill("Resume"), Item::TrFetch(l.code), drop),
+                State::Failed(_) => (Right::Pill("Retry"), Item::TrFetch(l.code), drop),
+                State::Missing => (Right::Pill("Download"), Item::TrFetch(l.code), None),
+            };
+            Row { label: l.name.clone(), note, right, item: Some(item), extra, badge: Some(l.code) }
+        };
+        let all = || v.list.iter().enumerate();
+        let here = |l: &TrLang| matches!(l.state, State::Installed);
+        let groups: [(&str, Vec<Row>); 3] = if q.is_empty() {
+            [("On this PC", all().filter(|(_, l)| here(l)).map(row_of).collect()),
+             ("For your keyboards", all().filter(|(_, l)| !here(l) && l.mine).map(row_of).collect()),
+             ("All languages", all().filter(|(_, l)| !here(l) && !l.mine).map(row_of).collect())]
+        } else {
+            [("Results", all().filter(|(_, l)| l.name.to_lowercase().contains(&q) || l.code == q).map(row_of).collect()), ("", Vec::new()), ("", Vec::new())]
+        };
+        if groups.iter().all(|g| g.1.is_empty()) {
+            self.title("No language by that name");
+        }
+        for (title, rows) in groups {
+            if !rows.is_empty() {
+                self.title(title);
+                self.group(rows);
+            }
         }
     }
 

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use dictagram::{models_dir, translate};
 
 use crate::download::{self, News, Pack};
+use crate::settings::State;
 
 #[derive(Clone, PartialEq)]
 pub enum Phase {
@@ -29,6 +30,26 @@ pub struct Transfer {
     stop: Arc<AtomicBool>,
     /// Delete the half-finished file once stopped.
     drop: bool,
+}
+
+impl Transfer {
+    /// What a row says about it.
+    pub fn state(&self) -> State {
+        match &self.phase {
+            Phase::Failed(e) => State::Failed(e.clone()),
+            phase => State::Loading {
+                done: self.done,
+                total: self.total,
+                speed: self.speed,
+                core: self.core,
+                waiting: match phase {
+                    Phase::Waiting(s) => Some(*s),
+                    _ => None,
+                },
+                queued: *phase == Phase::Queued,
+            },
+        }
+    }
 }
 
 pub type Board = Arc<Mutex<HashMap<&'static str, Transfer>>>;
@@ -172,7 +193,7 @@ fn discard(key: &str) {
     match key.strip_suffix("_out.ttpack") {
         Some(code) => {
             let dir = translate::dir();
-            translate::lacking(&dir, code).iter().for_each(|f| download::discard(&dir, f.0));
+            translate::lacking(&dir, code).iter().filter(|f| f.0 != translate::ENGINE).for_each(|f| download::discard(&dir, f.0));
         }
         None => download::discard(&models_dir(), key),
     }

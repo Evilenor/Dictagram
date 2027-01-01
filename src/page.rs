@@ -99,20 +99,7 @@ impl App {
 
     fn state_of(&self, dir: &std::path::Path, file: &str) -> State {
         if let Some(t) = self.board.lock().unwrap().get(file) {
-            return match &t.phase {
-                downloads::Phase::Failed(e) => State::Failed(e.clone()),
-                phase => State::Loading {
-                    done: t.done,
-                    total: t.total,
-                    speed: t.speed,
-                    core: t.core,
-                    waiting: match phase {
-                        downloads::Phase::Waiting(s) => Some(*s),
-                        _ => None,
-                    },
-                    queued: *phase == downloads::Phase::Queued,
-                },
-            };
+            return t.state();
         }
         if dir.join(file).exists() {
             return State::Installed;
@@ -234,7 +221,7 @@ impl App {
                 query: self.query.clone(),
                 list: crate::fonts::listed(),
             }),
-            tr: (self.tab == Tab::Translate).then(|| self.desk_view()),
+            tr: (self.tab == Tab::Translate || (self.tab == Tab::Languages && settings::translate_ui::TRANSLATION.load(std::sync::atomic::Ordering::Relaxed))).then(|| self.desk_view()),
             file_into: if self.cfg.file_into.is_empty() { "Off".into() } else { language_name(&self.cfg.file_into).to_string() },
             file_both: self.cfg.file_both,
             live_into: if self.cfg.translate_to.is_empty() { "Off".into() } else { language_name(&self.cfg.translate_to).to_string() },
@@ -471,7 +458,7 @@ impl App {
                 }
             }
             Item::Mixed | Item::Paragraphs | Item::Paste | Item::Enter | Item::Autostart | Item::KeepHistory | Item::Sounds | Item::NoPeriod | Item::Commands | Item::LiveCommands | Item::AgentServer | Item::Digits | Item::FindBox | Item::PasteNote | Item::Mute | Item::KeepClipboard | Item::TrLive | Item::FileBoth => self.toggle(item),
-            Item::TrFrom | Item::TrTo | Item::TrSwap | Item::TrInput | Item::TrPaste | Item::TrClear | Item::TrCopy | Item::TrFile | Item::TrGet | Item::TrRemove(..) | Item::Tone(_) | Item::Speaker(_) | Item::Listener(_) | Item::Variant(_) | Item::LiveInto | Item::ClipKey(_) | Item::ClipCapture | Item::FileInto => {
+            Item::TrFrom | Item::TrTo | Item::TrSwap | Item::TrInput | Item::TrPaste | Item::TrClear | Item::TrCopy | Item::TrFile | Item::TrGet | Item::TrRemove(..) | Item::Tone(_) | Item::Speaker(_) | Item::Listener(_) | Item::Variant(_) | Item::LiveInto | Item::ClipKey(_) | Item::ClipCapture | Item::FileInto | Item::TrFetch(_) | Item::TrPause(_) | Item::TrStop(_) | Item::TrUse(_) | Item::TrMore | Item::LangKind(_) => {
                 if let Some(after) = self.desk_click(item) {
                     self.cfg.save();
                     return Some(after);
@@ -622,6 +609,7 @@ impl App {
                 if self.fonts_open {
                     self.fonts_show(false);
                 }
+                settings::translate_ui::TRANSLATION.store(false, std::sync::atomic::Ordering::Relaxed);
                 (self.tab, self.scroll, self.entered) = (t, 0.0, Instant::now());
                 self.query.clear();
                 (self.say_open, self.say_picking) = (false, false);
@@ -825,6 +813,7 @@ impl App {
             // done, or put off: the window becomes Settings
             _ => {
                 self.onboard = None;
+                settings::translate_ui::TRANSLATION.store(false, std::sync::atomic::Ordering::Relaxed);
                 (self.tab, self.entered) = (Tab::Languages, Instant::now());
                 self.listed.replace(None);
             }

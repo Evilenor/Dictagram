@@ -1184,8 +1184,10 @@ impl App {
         let spoken = self.spoken();
         list.push(popup::header("Translate to"));
         list.push(popup::entry(400, "Off", self.cfg.translate_to.is_empty()));
-        for (i, code) in tr::languages().enumerate() {
-            let ready = tr::has(&dir, code);
+        // what is on this PC comes first, as in the lists on the Translate page
+        let mut all: Vec<(usize, &str, bool)> = tr::languages().enumerate().map(|(i, code)| (i, code, tr::has(&dir, code))).collect();
+        all.sort_by_key(|l| !l.2);
+        for (i, code, ready) in all {
             if !every && !ready && code != self.cfg.translate_to && !COMMON.contains(&code) {
                 continue;
             }
@@ -1369,6 +1371,7 @@ impl App {
                 }
             }
             5 => {
+                settings::translate_ui::TRANSLATION.store(false, std::sync::atomic::Ordering::Relaxed);
                 (self.tab, self.scroll) = (Tab::Languages, 0.0);
                 self.leave();
                 self.show_page();

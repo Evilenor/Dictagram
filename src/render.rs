@@ -283,9 +283,18 @@ pub fn render(dir: &Path) {
         use settings::translate_ui::{Desk, View};
         (model.tab, model.entered, model.hover) = (Tab::Translate, 2.4, None);
         let desk = Desk { text: fa.to_string(), out: "Hello, today I want to take a look at speech recognition.".into(), ..Default::default() };
-        let mut shown = View { from_name: "Auto: Persian".into(), to: "en", to_name: "English".into(), desk, tone: String::new(), speaker: String::new(), listener: String::new(), variant: String::new(), live_into: "English".into(), live: true, clip: crate::sys::clip_name(0, crate::sys::CLIP_ARROW), capturing_clip: false, need: None, installed: vec![("en", "English".into(), 41_000_000), ("fa", "Persian".into(), 17_000_000)] };
+        let mut shown = View { from_name: "Auto: Persian".into(), to: "en", to_name: "English".into(), desk, tone: String::new(), speaker: String::new(), listener: String::new(), variant: String::new(), live_into: "English".into(), live: true, clip: crate::sys::clip_name(0, crate::sys::CLIP_ARROW), capturing_clip: false, need: None, list: {
+            use settings::State::{Installed, Loading, Missing, Partial};
+            [("en", "English", Installed, false), ("fa", "Persian", Installed, true), ("de", "German", Loading { done: 16_000_000, total: 38_000_000, speed: 310_000.0, waiting: None, core: false, queued: false }, false), ("fr", "French", Partial(9_000_000), false), ("tr", "Turkish", Missing, false)]
+                .into_iter().map(|(code, name, state, used)| settings::translate_ui::TrLang { code, name: name.into(), bytes: 38_000_000, used, mine: code == "de" || code == "fr", state }).collect()
+        }, installed: vec![("en", "English".into(), 41_000_000), ("fa", "Persian".into(), 17_000_000)] };
         model.tr = Some(shown.clone());
         page("translate.png", &model, &mut p, 0.0);
+        settings::translate_ui::TRANSLATION.store(true, std::sync::atomic::Ordering::Relaxed);
+        model.tab = Tab::Languages;
+        page("languages_translate.png", &model, &mut p, 0.0);
+        settings::translate_ui::TRANSLATION.store(false, std::sync::atomic::Ordering::Relaxed);
+        model.tab = Tab::Translate;
         let _ = settings::draw(&mut p, &model, 885, 1900, 1.5, 0.0, false).0.save_png(dir.join("translate_tall.png"));
         (shown.desk, shown.from_name, shown.installed) = (Desk::default(), "Auto-Detect".into(), Vec::new());
         shown.need = Some(("Persian \u{2192} English".into(), 46_000_000, Some(37), String::new()));

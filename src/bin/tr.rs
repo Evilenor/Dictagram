@@ -44,8 +44,8 @@ pub fn languages() -> (Vec<&'static str>, Vec<&'static str>) {
     (translate::installed(&translate::dir()), translate::languages().collect())
 }
 
-/// Downloads what `codes` still lack, telling `step` the part done of the whole.
-pub fn get(codes: &[String], step: &mut dyn FnMut(f32)) -> Result<(), Fail> {
+/// Downloads what `codes` still lack, telling `step` the part done of the whole; false stops it.
+pub fn get(codes: &[String], step: &mut dyn FnMut(f32) -> bool) -> Result<(), Fail> {
     let dir = translate::dir();
     let codes = codes.iter().map(|c| code(c)).collect::<Result<Vec<_>, _>>()?;
     let mut files: Vec<translate::Pack> = Vec::new();
@@ -60,7 +60,9 @@ pub fn get(codes: &[String], step: &mut dyn FnMut(f32)) -> Result<(), Fail> {
     for f in files {
         download::fetch_from(&download::TRANSLATE_SOURCES, &dir, f, &stop, &|news| {
             if let download::News::Have(done) = news {
-                (step.borrow_mut())((before + done as f32) / total);
+                if !(step.borrow_mut())((before + done as f32) / total) {
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             }
         })?;
         before += f.1 as f32;

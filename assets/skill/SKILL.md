@@ -7,7 +7,7 @@ description: Transcribe audio or video, make subtitles (SRT, VTT, TXT, LRC, JSON
 
 Speech to text and translation that run on this PC. Nothing is uploaded.
 
-If you have the `dictagram` MCP tools (`transcribe`, `make_subtitles`, `read_draft`, `finish_subtitles`, `translate`, `list_languages`), use them instead of the command line.
+If you have the `dictagram` MCP tools (`transcribe`, `make_subtitles`, `read_draft`, `finish_subtitles`, `translate`, `download_translation`, `list_languages`), use them instead of the command line.
 
 ## Subtitles are a draft until you have read them
 
@@ -31,7 +31,7 @@ Subtitles in another language: finish the subtitles in the spoken language first
 & "{CLI}" translate --text "See you tomorrow" --to de
 ```
 
-`talk.srt` becomes `talk.fa.srt` with the same timing; `--dual` keeps the original under each line. The translation is a first draft: open the new file, read it against the original and fix idioms, names and lines that read wrong before you call it done. If a language is not downloaded, ask the person, then `translate --get fa,en`.
+`talk.srt` becomes `talk.fa.srt` with the same timing; `--dual` keeps the original under each line. The translation is a first draft: open the new file, read it against the original and fix idioms, names and lines that read wrong before you call it done. If a language is not downloaded, ask the person, then `download_translation` (or `translate --get fa,en`). Both the source and the target language are needed, English included.
 
 ## Command line
 

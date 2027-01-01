@@ -10,8 +10,8 @@ use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, KillTimer, SetTimer};
 
 use crate::edit;
-use crate::settings::translate_ui::{ARM_LANG, EDITING, View};
-use crate::settings::{self, Item, Tab};
+use crate::settings::translate_ui::{ARM_LANG, EDITING, TrLang, View};
+use crate::settings::{self, Item, State, Tab};
 use crate::{After, App, COMMON, EVERY, Menu, downloads, popup, sys, translator};
 
 /// The page's timer: it watches the box being typed in.
@@ -50,6 +50,34 @@ impl App {
             return Vec::new();
         }
         [from, to].into_iter().filter(|c| !tr::has(&dir, c)).collect()
+    }
+
+    fn translation_rows(&self) -> Vec<TrLang> {
+        let here: Vec<&str> = self.installed_translations().iter().map(|l| l.0).collect();
+        let keys = sys::keyboard_languages();
+        // one look at the folder: a file kept half done shows as Resume
+        let files: std::collections::HashMap<String, u64> = std::fs::read_dir(tr::dir())
+            .map(|d| d.filter_map(|e| e.ok()).filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().ok()?.len()))).collect())
+            .unwrap_or_default();
+        let board = self.board.lock().unwrap();
+        let mut list: Vec<TrLang> = tr::languages().map(|code| {
+            let parts = tr::parts(code);
+            let own = || parts.iter().filter(|p| p.0 != tr::ENGINE);
+            let running = downloads::translation_key(code).and_then(|k| board.get(k));
+            let state = match running {
+                _ if here.contains(&code) => State::Installed,
+                Some(t) => t.state(),
+                None => match own().filter_map(|p| files.get(p.0).or_else(|| files.get(&format!("{}.gz.part", p.0)))).sum::<u64>() {
+                    0 => State::Missing,
+                    kept => State::Partial(kept),
+                },
+            };
+            let bytes = own().map(|p| p.1 as u64).sum();
+            let used = tr::known(&self.cfg.translate_to) == Some(code);
+            TrLang { code, name: language_name(code).to_string(), bytes, mine: code == "en" || keys.contains(&code), used, state }
+        }).collect();
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        list
     }
 
     fn installed_translations(&self) -> Vec<(&'static str, String, u64)> {
@@ -103,6 +131,7 @@ impl App {
             capturing_clip: self.capturing_clip,
             need,
             installed: self.installed_translations(),
+            list: if self.tab == Tab::Languages { self.translation_rows() } else { Vec::new() },
         }
     }
 
@@ -285,6 +314,26 @@ impl App {
                 if super::confirmed(ARM_LANG - row) {
                     self.remove_translation(code);
                 }
+            }
+            Item::TrFetch(code) => self.fetch_translation(&[code]),
+            Item::TrPause(code) => {
+                if let Some(key) = downloads::translation_key(code) {
+                    downloads::pause(&self.board, key);
+                }
+            }
+            Item::TrStop(code) => {
+                if let Some(key) = downloads::translation_key(code) {
+                    downloads::cancel(&self.board, key);
+                }
+            }
+            Item::TrUse(code) => self.cfg.translate_to = if tr::known(&self.cfg.translate_to) == Some(code) { String::new() } else { code.into() },
+            Item::TrMore => {
+                settings::translate_ui::MORE.fetch_xor(true, Relaxed);
+            }
+            Item::LangKind(on) => {
+                settings::translate_ui::TRANSLATION.store(on, Relaxed);
+                (self.tab, self.scroll) = (Tab::Languages, 0.0);
+                self.query.clear();
             }
             Item::Tone(v) => {
                 self.cfg.translate_tone = v.into();

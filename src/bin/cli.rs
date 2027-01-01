@@ -426,6 +426,7 @@ fn translating(args: &[String]) -> Result<i32, Fail> {
                 told = percent;
                 eprintln!("{percent}%");
             }
+            true
         })?;
         if job.files.is_empty() && job.text.is_none() {
             say("downloaded\n")?;
