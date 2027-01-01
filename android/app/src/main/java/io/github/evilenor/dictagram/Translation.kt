@@ -123,6 +123,17 @@ object Translation {
     /** those of [codes] with a pack of their own still to fetch; the translator they share does not count */
     fun missing(c: Context, codes: List<String>) = codes.filter { code -> parts(code).any { !onPhone(c, it.name) } }
 
+    /** where an interrupted download of [code] stands, in percent; null when none of its own packs was started */
+    fun paused(c: Context, code: String): Int? {
+        // the translator is shared: half of it alone does not make this language a started one
+        if (parts(code).none { onPhone(c, it.name) || Models.kept(dir(c), it) > 0 }) return null
+        val wanted = lacking(c, listOf(code))
+        if (wanted.isEmpty()) return null
+        val done = parts(code).filter { onPhone(c, it.name) }.sumOf { it.size }
+        val here = done + wanted.sumOf { Models.kept(dir(c), it) }
+        return (here * 100 / (done + wanted.sumOf { it.size })).toInt().coerceIn(0, 99)
+    }
+
     /** what is still to fetch for these languages, the translator included */
     fun lacking(c: Context, codes: List<String>): List<Pack> =
         (listOfNotNull(packs[ENGINE]) + codes.flatMap { parts(it) }).distinct().filter { !onPhone(c, it.name) }
@@ -135,8 +146,9 @@ object Translation {
             queue.execute {
                 try {
                     val wanted = lacking(app, listOf(code))
-                    val total = wanted.sumOf { it.size }.coerceAtLeast(1)
-                    var done = 0L
+                    // what of this language is here already counts, so that a resumed download does not start at 0%
+                    var done = parts(code).filter { onPhone(app, it.name) }.sumOf { it.size }
+                    val total = (done + wanted.sumOf { it.size }).coerceAtLeast(1)
                     for (pack in wanted) {
                         Models.fetch(dir(app), pack, listOf(SOURCE)) { percent ->
                             progress[code] = ((done + pack.size * percent / 100) * 100 / total).toInt()

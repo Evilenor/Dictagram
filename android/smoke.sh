@@ -365,6 +365,33 @@ adb logcat -d | grep 'written again: [0-9]* words' || { echo "the recording was 
 sleep 3; adb exec-out screencap -p > shots/history-written.png
 if look "oldwords"; then echo "the card kept its old words"; exit 1; fi
 adb logcat -d > shots/logcat-history.txt
+# downloads: an interrupted one says where it stands and goes on from there, and one without a network says why
+adb shell am force-stop $P
+adb logcat -c
+curl -fsSL --retry 3 $src/en-fa.tzf.gz -o en-fa.gz
+head -c 10000000 en-fa.gz > en-fa.part
+adb push en-fa.part /data/local/tmp/ > /dev/null
+adb shell "cp /data/local/tmp/en-fa.part $files/models/en-fa.tzf.gz.part && chown -R $owner $files && restorecon -R $files"
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page languages
+sleep 5; adb exec-out screencap -p > shots/download-paused.png
+has "Paused at [0-9]*%" || { echo "a half-fetched pack does not say so"; exit 1; }
+tap "Resume" || { echo "a half-fetched pack cannot be resumed"; exit 1; }
+# asked by what it prints: Android 6 hands no status back through adb shell
+there() { [[ $(adb shell "[ -f $files/models/en-fa.tzf ] && echo yes" | tr -d '\r') == yes ]]; }
+for _ in $(seq 40); do there && break; sleep 3; done
+there || { echo "the resumed download did not finish"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
+sleep 2; adb exec-out screencap -p > shots/download-resumed.png
+adb shell am force-stop $P
+adb shell svc wifi disable; adb shell svc data disable
+sleep 5
+adb shell am start -W -f 0x10008000 -n $P/.SettingsActivity --es page languages
+sleep 5
+tap "Download" || { echo "no pack is offered for download"; exit 1; }
+sleep 5; adb exec-out screencap -p > shots/download-offline.png
+has "No internet connection" || { echo "a download without a network does not say why"; adb logcat -d | grep -E "Dictagram|AndroidRuntime" | tail -20; exit 1; }
+has 'text="Retry"' || { echo "a stopped download cannot be retried"; exit 1; }
+adb shell svc wifi enable; adb shell svc data enable
+adb logcat -d > shots/logcat-downloads.txt
 # SSLHandshakeException: an old Android that cannot reach GitHub (see App.kt)
-if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt shots/logcat-scripts.txt shots/logcat-pins.txt shots/logcat-history.txt; then exit 1; fi
+if grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|SSLHandshakeException|extra root certificate" shots/logcat-before.txt shots/logcat.txt shots/logcat-clips.txt shots/logcat-popup.txt shots/logcat-scripts.txt shots/logcat-pins.txt shots/logcat-history.txt shots/logcat-downloads.txt; then exit 1; fi
 adb shell "pidof $P || ps | grep $P"

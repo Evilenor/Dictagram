@@ -276,9 +276,10 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
                 if (now != last) {
                     last = now
                     val size = "${pack.size / 1_000_000} MB"
+                    val stopped = if (percent == null && !has) Models.paused(this, pack) else null
                     card.hint.text = when {
                         has -> "Downloaded  \u00b7  $size"
-                        percent == null -> size
+                        percent == null -> if (stopped == null) size else "Paused at $stopped%  \u00b7  $size"
                         percent < 0 -> Stopped.why("model:${pack.name}")
                         else -> "Downloading  \u00b7  $percent% of $size"
                     }
@@ -286,7 +287,7 @@ private fun SettingsActivity.speechPacks(page: LinearLayout) {
                     bar.visibility = if (percent != null && percent >= 0) View.VISIBLE else View.GONE
                     chip.text = when {
                         has -> "Delete"
-                        percent == null -> "Download"
+                        percent == null -> if (stopped == null) "Download" else "Resume"
                         percent < 0 -> "Retry"
                         else -> "$percent%"
                     }
@@ -358,9 +359,10 @@ private fun SettingsActivity.translationPacks(page: LinearLayout) {
                     val arrived = last >= 0 && has
                     last = now
                     val size = megabytes(Translation.size(code))
+                    val stopped = if (percent == null && !has) Translation.paused(this, code) else null
                     card.hint.text = when {
                         has -> "Downloaded  \u00b7  $size"
-                        percent == null -> size
+                        percent == null -> if (stopped == null) size else "Paused at $stopped%  \u00b7  $size"
                         percent < 0 -> Stopped.why("translate:$code")
                         else -> "Downloading  \u00b7  $percent%"
                     }
@@ -368,7 +370,7 @@ private fun SettingsActivity.translationPacks(page: LinearLayout) {
                     bar.visibility = if (percent != null && percent >= 0) View.VISIBLE else View.GONE
                     chip.text = when {
                         has -> "Delete"
-                        percent == null -> "Download"
+                        percent == null -> if (stopped == null) "Download" else "Resume"
                         percent < 0 -> "Retry"
                         else -> "$percent%"
                     }

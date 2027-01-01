@@ -173,7 +173,9 @@ internal fun SettingsActivity.packStatus(page: LinearLayout, target: String,
         Translation.download(this, pair.filter { !Translation.has(this, it) })
         paint() // at once: a retry that fails straight away is still seen to have tried
     }
-    ui.add(card.body, ui.line().apply { addView(get) }, 8)
+    // hidden as a whole line, so that a ready card keeps no room for a button that is not there
+    val action = ui.line().apply { addView(get) }
+    ui.add(card.body, action, 8)
     var last = ""
     paint = {
         // one language downloads at a time, in the order of the pair
@@ -200,6 +202,7 @@ internal fun SettingsActivity.packStatus(page: LinearLayout, target: String,
             bar.visibility = if (busy != null) View.VISIBLE else View.GONE
             get.text = if (failed != null) "Retry" else "Download"
             get.visibility = if (busy == null && lacking.isNotEmpty()) View.VISIBLE else View.GONE
+            action.visibility = get.visibility
         }
     }
     live.add(paint)

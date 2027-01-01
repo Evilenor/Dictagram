@@ -31,6 +31,11 @@ object Models {
     fun dir(c: Context) = File(c.filesDir, "models").apply { mkdirs() }
     fun has(c: Context, p: Pack) = File(dir(c), p.name).exists()
     fun delete(c: Context, p: Pack) { File(dir(c), p.name).delete() }
+    /** bytes of [p] that an interrupted download left behind */
+    fun kept(dir: File, p: Pack) = File(dir, p.name + ".gz.part").length()
+    /** where an interrupted download of [p] stands, in percent; null when nothing of it is here */
+    fun paused(c: Context, p: Pack): Int? =
+        kept(dir(c), p).let { if (it > 0) (it * 100 / p.size).toInt().coerceAtMost(99) else null }
     fun ready(c: Context) = base.all { has(c, it) } && languagePacks.any { has(c, it) }
     private fun codes(p: Pack) = p.name.removeSuffix(".tzf").split('-')
     fun name(code: String): String =
