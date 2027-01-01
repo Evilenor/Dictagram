@@ -226,7 +226,8 @@ sleep 3
 has "zzfixed" || { echo "the fixed line is not in the list"; exit 1; }
 adb exec-out screencap -p > shots/subtitle-fixed.png
 # Android closes apps to free memory: what was read, and the fix made to it, must still be there afterwards
-pid() { adb shell "for p in /proc/[0-9]*; do grep -q '^$P' \$p/cmdline 2>/dev/null && echo \${p#/proc/}; done" | tr -d '\r' | head -1; }
+# (the loop ends with true: from Android 7 adb hands back its last status, and a process that is not ours is not an error)
+pid() { adb shell "for p in /proc/[0-9]*; do grep -q '^$P' \$p/cmdline 2>/dev/null && echo \${p#/proc/}; done; true" | tr -d '\r' | head -1; }
 was=$(pid)
 [[ -n $was ]] || { echo "the app's process was not found"; exit 1; }
 adb shell kill -9 $was
