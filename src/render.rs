@@ -50,7 +50,7 @@ pub fn render(dir: &Path) {
     words.extend([word("speech", Kind::Final), word("recognition", Kind::Final)]);
     words.push(word("\u{635}\u{62D}\u{628}\u{62A}", Kind::Open));
     words.push(word("\u{6A9}\u{646}\u{645}", Kind::Tail));
-    let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new(), update: false };
+    let mut view = overlay::View { language: "Persian".into(), was: "English".into(), swap: 1.0, age: 0.9, copied: false, words, ms: 14_100, level: 0.5, paused: false, finishing: false, polishing: false, clock: 0.45, message: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
     let panel = |name: &str, view: &overlay::View, p: &mut Painter| {
         overlay::draw(p, view, 1.5, None);
         std::thread::sleep(std::time::Duration::from_millis(2200));
@@ -87,6 +87,27 @@ pub fn render(dir: &Path) {
     (view.language, view.was) = ("Auto".into(), String::new());
     panel("panel-empty.png", &view, &mut p);
 
+    // spoken commands carried out while speaking: a mark landing, then a word taken back
+    (view.language, view.was, view.age) = ("English".into(), String::new(), 0.9);
+    let spoken = dictagram::asr::Spoken::new(&["en".to_string(), "fa".to_string()]);
+    let mut say = |name: &str, heard: &str, p: &mut Painter| {
+        let words: Vec<_> = heard.split(' ').map(|w| word(w, Kind::Open)).collect();
+        let shown = dictagram::asr::live(&words, false, &spoken);
+        (view.words, view.made, view.commands) = (shown.words, shown.made, shown.commands);
+        overlay::draw(p, &view, 1.5, None);
+        std::thread::sleep(std::time::Duration::from_millis(if name.is_empty() { 2500 } else { 260 }));
+        let (pix, _) = overlay::draw(p, &view, 1.5, Some((&back, centre, bottom)));
+        if !name.is_empty() {
+            save(dir, name, &desk, &pix, centre - pix.width() as i32 / 2, bottom - pix.height() as i32);
+        }
+    };
+    say("", "Hello comma are you there", &mut p);
+    say("panel-command.png", "Hello comma are you there question mark", &mut p);
+    say("", "Hello comma are you there question mark see you tomorrow", &mut p);
+    say("panel-delete.png", "Hello comma are you there question mark see you tomorrow delete word", &mut p);
+    say("", "\u{633}\u{644}\u{627}\u{645} \u{648}\u{6CC}\u{631}\u{6AF}\u{648}\u{644} \u{62E}\u{648}\u{628}\u{6CC}", &mut p);
+    say("panel-command-fa.png", "\u{633}\u{644}\u{627}\u{645} \u{648}\u{6CC}\u{631}\u{6AF}\u{648}\u{644} \u{62E}\u{648}\u{628}\u{6CC} \u{639}\u{644}\u{627}\u{645}\u{62A} \u{633}\u{648}\u{627}\u{644}", &mut p);
+
     let list = [popup::entry(100, "Auto-Detect", true), popup::entry(101, "Persian", false), popup::entry(102, "English", false), popup::entry(103, "Turkish", false), popup::header("Archived"), popup::Entry { dim: true, ..popup::entry(104, "Azerbaijani", false) }, popup::separator(), popup::entry(5, "Add languages\u{2026}", false)];
     let menu = popup::draw(&mut p, &list, 2, 1.5, 620.0, Some(&back), |_, _| (380, 200));
     save(dir, "menu.png", &desk, &menu.pix, menu.at.0, menu.at.1);
@@ -104,14 +125,16 @@ pub fn render(dir: &Path) {
     let mut model = settings::Model {
         onboard: None,
         tab: Tab::Dictation, job: None, queue: Vec::new(), staged: Vec::new(), subtitles: Default::default(), file_langs: vec![("az", false), ("en", true), ("fa", true), ("tr", false)], formats: "srt,txt".into(),
-        talk: "rctrl".into(), talk_mode: "tap-hold".into(), capturing_talk: false, panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
+        talk: "rctrl".into(), talk_mode: "tap-hold".into(), capturing_talk: false, panel: "normal".into(), sounds: false, no_period: false, latin_digits: true, voice_commands: true, live_commands: true, say_open: false, say_picking: false, say_in: "fa", say_auto: true, agent_server: true, agents: Vec::new(), keep_ready: 30, out_dir: String::new(), language: "Auto-Detect".into(), language_note: "Auto-Detect picks it sentence by sentence".into(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false,
         languages: vec![
             lang("fa", State::Installed, true, true), lang("en", State::Installed, false, true), lang("tr", State::Installed, false, false),
             lang("ar", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }, false, true), lang("de", State::Missing, false, false), lang("zh", State::Missing, false, false),
         ],
-        query: String::new(), status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
+        query: String::new(),
+        words: Default::default(),
+        status: String::new(), hover: Some(settings::Item::Select("en")), flip: None, entered: 1.0,
         mic: "Windows default".into(), silence: "Off".into(), folder: "C:\\Users\\you\\AppData\\Local\\Dictagram\\models".into(),
-        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
+        space: "Models use 154 MB \u{b7} 27.6 GB free on this drive".into(), keep_history: true, mute: false, keep_clipboard: false, paste_way: "ctrl-v".into(), cancel: "Esc".into(), capturing_cancel: false, again: crate::sys::again_name(0, crate::sys::AGAIN_ARROW), capturing_again: false, keep_audio: 5, update: crate::update::State::Latest, auto_update: true,
         history: vec![("12-27 14:05".into(), "Can you check why the application feels slow when I speak? It should show every word immediately.".into(), Some(8), true, "a.wav".into()), ("12-27 13:58".into(), fa.into(), None, false, "b".into())],
         packs: [("en-fa.tzf", "English + Persian", State::Missing), ("fa.tzf", "Persian", State::Installed), ("tr-az.tzf", "Turkish + Azerbaijani", State::Installed), ("ar.tzf", "Arabic", State::Loading { done: 13_000_000, total: 31_000_000, speed: 240_000.0, waiting: None, core: false, queued: false }), ("fr-de.tzf", "French + German", State::Partial(9_000_000)), ("ja.tzf", "Japanese", State::Failed("network error: the connection was reset".into())), ("zh.tzf", "Chinese", State::Missing)]
             .into_iter().enumerate().map(|(pack, (file, title, state))| settings::Pack { pack, file, title: title.into(), bytes: 31_300_000, state }).collect(),
@@ -193,29 +216,54 @@ pub fn render(dir: &Path) {
     crate::player::open(&model.history[0].4);
     std::thread::sleep(std::time::Duration::from_millis(400));
     page("history-open.png", &model, &mut p, 0.0);
+    model.tab = Tab::Dictation;
+    model.words = crate::words::Sheet { open: true, list: crate::words::examples().to_vec(), ..Default::default() };
+    page("words.png", &model, &mut p, 0.0);
+    model.words = Default::default();
+    (model.tab, model.say_open) = (settings::Tab::Dictation, true);
+    for (name, code) in [("say-fa.png", "fa"), ("say-ja.png", "ja"), ("say-de.png", "de")] {
+        model.say_in = code;
+        let _ = settings::draw(&mut p, &model, 885, 1500, 1.5, 0.0, false).0.save_png(dir.join(name));
+    }
+    model.say_picking = true;
+    page("say-pick.png", &model, &mut p, 0.0);
+    (model.say_open, model.say_picking) = (false, false);
+    model.words.draft = Some(crate::words::Draft { fix: true, part: 1, text: ["\u{0622}\u{067e}\u{062f}\u{06cc}\u{062a}".into(), String::new()], ..Default::default() });
+    page("words-new.png", &model, &mut p, 0.0);
+    model.words = crate::words::Sheet { open: true, ..Default::default() };
+    page("words-empty.png", &model, &mut p, 0.0);
+    model.words = Default::default();
     model.tab = Tab::About;
     model.entered = 2.4;
     model.hover = None;
     page("about.png", &model, &mut p, 0.0);
+    crate::changelog::came_from("0.1.4".into());
     settings::NEWS.store(true, std::sync::atomic::Ordering::SeqCst);
-    page("about_news.png", &model, &mut p, 0.0);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    page("about_news.png", &model, &mut p, 0.0);
+    page("releases.png", &model, &mut p, 0.0);
+    page("releases-scrolled.png", &model, &mut p, 700.0);
     settings::NEWS.store(false, std::sync::atomic::Ordering::SeqCst);
     let _ = settings::draw(&mut p, &model, 885, 1600, 1.5, 0.0, false).0.save_png(dir.join("about_tall.png"));
     model.update = crate::update::State::Ready(crate::update::Release { version: "0.2.0".into(), url: String::new(), sha256: String::new() });
     page("about_ready.png", &model, &mut p, 420.0);
 
+    {
+        use dictagram::agents::{AGENTS, State};
+        (model.tab, model.entered, model.hover) = (Tab::Agents, 2.4, None);
+        model.agents = (0..AGENTS.len() as u8).map(|i| (i, match i { 0 => State::Connected, 1 | 4 | 9 => State::Ready, 8 => State::Moved, _ => State::Missing })).collect();
+        page("agents.png", &model, &mut p, 0.0);
+        let _ = settings::draw(&mut p, &model, 885, 1600, 1.5, 0.0, false).0.save_png(dir.join("agents_tall.png"));
+    }
+
     // what one frame of the settings window costs, at the size and scale of a 125% screen
     let mut times = String::new();
-    for tab in [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::About] {
+    for tab in [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::About, Tab::Agents] {
         (model.tab, model.hover) = (tab, None);
         let start = std::time::Instant::now();
         for i in 0..40 {
             model.entered = i as f32 * 0.04;
             std::hint::black_box(settings::draw(&mut p, &model, 737, 700, 1.25, 0.0, false));
         }
-        times += &format!("{:?}: {:.1} ms\n", ["Dictation", "Files", "Languages", "", "History", "About"][tab as usize], start.elapsed().as_secs_f32() * 1000.0 / 40.0);
+        times += &format!("{:?}: {:.1} ms\n", ["Dictation", "Files", "Languages", "", "History", "About", "Agents"][tab as usize], start.elapsed().as_secs_f32() * 1000.0 / 40.0);
     }
     let _ = std::fs::write(dir.join("timing.txt"), times);
 }
@@ -236,7 +284,7 @@ pub fn promo(dir: &Path) {
         ("Persian", "امروز با تیم یه meeting داریم و بعدش این feature جدید رو push می‌کنیم روی GitHub."),
     ];
     let mut frames = Vec::new();
-    let mut view = overlay::View { language: "Auto".into(), was: String::new(), swap: 1.0, age: 0.0, copied: false, words: Vec::new(), ms: 0, level: 0.0, paused: false, finishing: false, polishing: false, clock: 0.0, message: String::new(), update: false };
+    let mut view = overlay::View { language: "Auto".into(), was: String::new(), swap: 1.0, age: 0.0, copied: false, words: Vec::new(), ms: 0, level: 0.0, paused: false, finishing: false, polishing: false, clock: 0.0, message: String::new(), update: false, made: Vec::new(), commands: Vec::new() };
     let start = std::time::Instant::now();
     let mut tick = 0u32;
     let mut shoot = |view: &mut overlay::View, p: &mut Painter| {

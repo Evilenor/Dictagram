@@ -24,6 +24,29 @@ use tinytranslate::{TranslateOptions, Translator};
 struct Speech {
     live: Option<Dictation>,
     engine: Engine,
+    /// spoken punctuation and edits: none when they are turned off
+    spoken: Option<asr::Spoken>,
+    /// whether they are carried out while the words are still coming
+    shown: bool,
+    latin_digits: bool,
+}
+
+/// The commands of "en,fa,…": the later language wins a phrase two of them share.
+fn spoken_of(codes: &str) -> Option<asr::Spoken> {
+    let langs: Vec<String> = codes.split(',').filter(|c| !c.is_empty()).map(String::from).collect();
+    (!langs.is_empty()).then(|| asr::Spoken::new(&langs))
+}
+
+/// The panel keeps a command's words for good. There are only as many as the command table has.
+fn kept(s: &str) -> &'static str {
+    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(found) = all.iter().find(|k| **k == s) {
+        return found;
+    }
+    let made: &'static str = Box::leak(s.into());
+    all.push(made);
+    made
 }
 
 struct Panel {
@@ -55,38 +78,50 @@ fn at<'a, T>(h: jlong) -> Result<&'a mut T, String> {
     unsafe { (h as *mut T).as_mut() }.ok_or_else(|| "the speech engine is not open".into())
 }
 
-/// What the panel needs, as one string Kotlin only carries: language, then a record per word.
-fn encode(lang: &str, words: &[(String, Kind, bool)]) -> String {
+/// What the panel needs, as one string Kotlin only carries: language, then a record per word, then
+/// one per command carried out ('C'). A small letter marks a word that a command wrote.
+fn encode(lang: &str, live: &asr::Live) -> String {
     let mut out = lang.to_string();
-    for (text, kind, join) in words {
+    for (i, (text, kind, join)) in live.words.iter().enumerate() {
         let k = match kind { Kind::Final => 'F', Kind::Open => 'O', Kind::Tail => 'T' };
         out.push('\u{1f}');
-        out.push(k);
+        out.push(if live.made.get(i) == Some(&true) { k.to_ascii_lowercase() } else { k });
         out.push(if *join { '1' } else { '0' });
         out.push_str(text);
+    }
+    for c in &live.commands {
+        out.push_str(&format!("\u{1f}C{}\u{1e}{}\u{1e}{}", c.got, c.said, c.removed));
     }
     out
 }
 
-fn decode(state: &str) -> (String, Vec<(String, Kind, bool)>) {
+fn decode(state: &str) -> (String, asr::Live) {
     let mut parts = state.split('\u{1f}');
     let lang = parts.next().unwrap_or("").to_string();
-    let words = parts
-        .filter_map(|p| {
-            let mut c = p.chars();
-            let kind = match c.next()? { 'F' => Kind::Final, 'O' => Kind::Open, _ => Kind::Tail };
-            let join = c.next()? == '1';
-            Some((c.as_str().to_string(), kind, join))
-        })
-        .collect();
-    (lang, words)
+    let mut live = asr::Live::default();
+    for p in parts {
+        let mut c = p.chars();
+        let Some(first) = c.next() else { continue };
+        if first == 'C' {
+            let mut said = c.as_str().splitn(3, '\u{1e}');
+            if let (Some(got), Some(said), Some(removed)) = (said.next(), said.next(), said.next()) {
+                live.commands.push(asr::Command { said: kept(said), got: kept(got), removed: removed.into() });
+            }
+            continue;
+        }
+        let kind = match first.to_ascii_uppercase() { 'F' => Kind::Final, 'O' => Kind::Open, _ => Kind::Tail };
+        let Some(join) = c.next() else { continue };
+        live.words.push((c.as_str().to_string(), kind, join == '1'));
+        live.made.push(first.is_ascii_lowercase());
+    }
+    (lang, live)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_open<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, dir: JString<'a>) -> jlong {
     guard(&mut env, 0, |env| {
         let engine = Engine::open(read(env, &dir)?.into())?;
-        Ok(Box::into_raw(Box::new(Speech { live: None, engine })) as jlong)
+        Ok(Box::into_raw(Box::new(Speech { live: None, engine, spoken: None, shown: false, latin_digits: false })) as jlong)
     })
 }
 
@@ -119,7 +154,11 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_feed<'a>(mut env
         live.push(&mut s.engine, &chunk)?;
         let words = live.words();
         let name = if live.sure() || !words.is_empty() { asr::language_name(&live.lang) } else { "" };
-        give(env, &encode(name, &words))
+        let state = match s.spoken.as_ref().filter(|_| s.shown) {
+            Some(spoken) => encode(name, &asr::live(&words, s.latin_digits, spoken)),
+            None => encode(name, &asr::Live { words, ..Default::default() }),
+        };
+        give(env, &state)
     })
 }
 
@@ -155,7 +194,8 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_finish<'a>(
         let s: &mut Speech = at(h)?;
         let live = s.live.take().ok_or("no dictation is running")?;
         let (lang, words) = live.finish(&mut s.engine)?;
-        give(env, &format!("{lang}\u{1f}{}", asr::tidy(&asr::join(&words), no_period != 0, latin_digits != 0)))
+        let text = asr::tidy(&asr::join(&words), no_period != 0, latin_digits != 0, s.spoken.as_ref());
+        give(env, &format!("{lang}\u{1f}{text}"))
     })
 }
 
@@ -172,10 +212,11 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_cancel(_: JNIEnv
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_configure<'a>(
     mut env: JNIEnv<'a>, _: JClass<'a>, h: jlong, words: JString<'a>, paragraphs: jboolean, mixed: jboolean, quick: jboolean,
-    stream: jboolean,
+    stream: jboolean, mine: JString<'a>, commands: JString<'a>, live: jboolean, latin_digits: jboolean,
 ) {
     guard(&mut env, (), |env| {
         let text = read(env, &words)?;
+        let (mine, commands) = (read(env, &mine)?, read(env, &commands)?);
         let s: &mut Speech = at(h)?;
         let (mut phrases, mut rules) = (Vec::new(), Vec::new());
         let lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
@@ -191,6 +232,11 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_configure<'a>(
         s.engine.quick = quick != 0;
         s.engine.stream = stream != 0;
         s.engine.set_paragraphs(paragraphs != 0);
+        // until speech says otherwise, your first language not in Latin letters judges
+        s.engine.prefer(&mine.split(',').filter(|c| !c.is_empty()).collect::<Vec<_>>());
+        s.spoken = spoken_of(&commands);
+        s.shown = live != 0;
+        s.latin_digits = latin_digits != 0;
         Ok(())
     })
 }
@@ -239,11 +285,25 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_transcribe<'a>(
 /// A finished text as dictation types it: the person's choices about the last full stop and digits.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_evilenor_dictagram_Native_tidy<'a>(
-    mut env: JNIEnv<'a>, _: JClass<'a>, text: JString<'a>, no_period: jboolean, latin_digits: jboolean,
+    mut env: JNIEnv<'a>, _: JClass<'a>, text: JString<'a>, no_period: jboolean, latin_digits: jboolean, commands: JString<'a>,
 ) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
-        let text = read(env, &text)?;
-        give(env, &asr::tidy(&text, no_period != 0, latin_digits != 0))
+        let (text, commands) = (read(env, &text)?, read(env, &commands)?);
+        give(env, &asr::tidy(&text, no_period != 0, latin_digits != 0, spoken_of(&commands).as_ref()))
+    })
+}
+
+/// What can be said, for the settings: "gives\tin English\tin `code`" a line, "/" between two ways.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_evilenor_dictagram_Native_commandList<'a>(
+    mut env: JNIEnv<'a>, _: JClass<'a>, code: JString<'a>,
+) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let code = read(env, &code)?;
+        let rows: Vec<String> = dictagram::lexicon::listed(&code).iter()
+            .map(|(gives, english, own)| format!("{gives}\t{english}\t{own}"))
+            .collect();
+        give(env, &rows.join("\n"))
     })
 }
 
@@ -346,14 +406,16 @@ pub extern "system" fn Java_io_github_evilenor_dictagram_Native_panelDraw<'a>(
     lines: jfloat, into: JString<'a>, code: JString<'a>, translated: JString<'a>, bitmap: JObject<'a>,
 ) -> jint {
     guard(&mut env, 0, |env| {
-        let (language, words) = decode(&read(env, &state)?);
+        let (language, said) = decode(&read(env, &state)?);
         let view = overlay::View {
+            made: said.made,
+            commands: said.commands,
             language: if language.is_empty() { "Detecting\u{2026}".into() } else { language },
             was: String::new(),
             swap: 1.0,
             age,
             copied: copied != 0,
-            words,
+            words: said.words,
             ms: ms.max(0) as _,
             level,
             paused: paused != 0,

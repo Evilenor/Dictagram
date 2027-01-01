@@ -24,6 +24,8 @@ fn popup_cost() {
     let words: Vec<(String, Kind, bool)> = "من دارم با کیبورد حرف می‌زنم و this is a long sentence with English words که ببینیم چقدر طول می‌کشه "
         .split_whitespace().cycle().take(60).map(|w| (w.to_string(), Kind::Final, false)).collect();
     let mut view = View {
+        made: Vec::new(),
+        commands: Vec::new(),
         language: "Persian".into(), was: String::new(), swap: 1.0, age: 2.0, copied: false, words,
         ms: 12_000, level: 0.5, paused: false, finishing: false, polishing: false, clock: 2.0,
         message: String::new(), update: false,

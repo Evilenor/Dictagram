@@ -1,4 +1,8 @@
+pub mod agents;
 pub mod asr;
+pub mod draft;
+pub mod json;
+pub mod lexicon;
 pub mod subs;
 pub mod wav;
 
@@ -6,20 +10,59 @@ use std::path::{Path, PathBuf};
 
 pub use tinyasr::Word;
 
-/// Where the folder the user chose for the models is written down.
-pub fn models_choice() -> PathBuf {
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Dictagram").join("models_path.txt")
+/// The folder of a portable copy: the one the program is in, when it holds `portable.txt`.
+/// Such a copy keeps everything it writes in there, so the folder can be carried anywhere.
+pub fn portable() -> Option<&'static Path> {
+    static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        home.join("portable.txt").is_file().then_some(home)
+    })
+    .as_deref()
 }
 
-/// DICTAGRAM_MODELS, else the folder chosen in Settings, else models/ next to the program
-/// (portable), else %LOCALAPPDATA%\Dictagram\models.
+/// Where settings, history, recordings and words are kept.
+pub fn data_dir() -> PathBuf {
+    match portable() {
+        Some(home) => home.join("data"),
+        None => PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Dictagram"),
+    }
+}
+
+/// Where the folder the user chose for the models is written down.
+pub fn models_choice() -> PathBuf {
+    data_dir().join("models_path.txt")
+}
+
+/// A folder inside a portable copy is written down without the way to it, so it moves along.
+pub fn folder_written(chosen: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|h| chosen.strip_prefix(h).ok()) {
+        Some(within) if within.as_os_str().is_empty() => ".".into(),
+        Some(within) => within.display().to_string(),
+        None => chosen.display().to_string(),
+    }
+}
+
+fn folder_read(written: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let written = Path::new(written.trim());
+    if written.as_os_str().is_empty() {
+        return None;
+    }
+    Some(home.map_or_else(|| written.to_path_buf(), |h| h.join(written)))
+}
+
+/// DICTAGRAM_MODELS, else the folder chosen in Settings. Else a portable copy uses its own
+/// models/, and an installed one models/ next to the program or %LOCALAPPDATA%\Dictagram\models.
 pub fn models_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("DICTAGRAM_MODELS") {
         return d.into();
     }
-    let chosen = std::fs::read_to_string(models_choice()).ok().map(|t| PathBuf::from(t.trim()));
+    let chosen = std::fs::read_to_string(models_choice()).ok().and_then(|t| folder_read(&t, portable()));
     if let Some(d) = chosen.filter(|d| d.is_dir()) {
         return d;
+    }
+    if let Some(home) = portable() {
+        return home.join("models");
     }
     let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("models")));
     if let Some(d) = beside.filter(|d| d.is_dir()) {
@@ -77,6 +120,11 @@ pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style, formats:
     if cues.is_empty() {
         return Err("No speech was found in this file".into());
     }
+    write_new(path, &cues, formats, Some(&asr::join(words)))
+}
+
+/// The files of these lines, named after `path`. `plain` is the text for a .txt, else the lines'.
+pub fn write_new(path: &Path, cues: &[subs::Cue], formats: &str, plain: Option<&str>) -> Result<Vec<PathBuf>, String> {
     let mut files: Vec<_> = ["srt", "vtt", "txt", "lrc", "json"].into_iter().filter(|k| formats.split(',').any(|x| x == *k)).collect();
     if files.is_empty() {
         files.push("srt");
@@ -90,7 +138,7 @@ pub fn export(path: &Path, words: &[tinyasr::Word], style: subs::Style, formats:
             out = path.with_extension(if n == 1 { format!("dictagram.{ext}") } else { format!("dictagram{n}.{ext}") });
             n += 1;
         }
-        let text = if ext == "txt" { asr::join(words) } else { dressed(ext, &cues) };
+        let text = match plain { Some(t) if ext == "txt" => t.to_string(), _ => dressed(ext, cues) };
         std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
         written.push(out);
     }
@@ -122,6 +170,24 @@ pub fn rewrite(files: &[PathBuf], cues: &[subs::Cue], copy: bool) -> Result<Vec<
         std::fs::write(p, dressed(&ext(p), cues)).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod moving {
+    use super::{Path, folder_read, folder_written};
+
+    #[test]
+    fn a_folder_inside_a_portable_copy_moves_with_it() {
+        let (old, new) = (Path::new("E:\\usb\\Dictagram"), Path::new("F:\\Dictagram"));
+        let written = folder_written(&old.join("speech"), Some(old));
+        assert_eq!(written, "speech");
+        assert_eq!(folder_read(&written, Some(new)).unwrap(), new.join("speech"));
+        // chosen outside the copy, or in an installed one: the whole way is kept
+        let outside = folder_written(Path::new("D:\\models"), Some(old));
+        assert_eq!(folder_read(&outside, Some(new)).unwrap(), Path::new("D:\\models"));
+        assert_eq!(folder_written(&old.join("speech"), None), "E:\\usb\\Dictagram\\speech");
+        assert_eq!(folder_read("  ", Some(new)), None);
+    }
 }
 
 #[cfg(test)]

@@ -62,6 +62,7 @@ pub fn again(shared: Arc<Mutex<Shared>>, audio: String, forced: Option<String>, 
     std::thread::spawn(move || {
         let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
             let mut e = Engine::open(models_dir()).map_err(|_| "Models are missing. Open Settings and download a language.".to_string())?;
+            e.prefer(&crate::sys::keyboard_languages());
             e.set_paragraphs(paragraphs);
             e.mixed = mixed;
             (e.phrases, e.rules) = words;
@@ -78,7 +79,9 @@ pub fn again(shared: Arc<Mutex<Shared>>, audio: String, forced: Option<String>, 
 
 fn ready(engine: &mut Option<Engine>) -> Result<&mut Engine, String> {
     if engine.is_none() {
-        *engine = Some(Engine::open(models_dir()).map_err(|_| "Models are missing. Open Settings and download a language.")?);
+        let mut new = Engine::open(models_dir()).map_err(|_| "Models are missing. Open Settings and download a language.")?;
+        new.prefer(&crate::sys::keyboard_languages());
+        *engine = Some(new);
     }
     engine.as_mut().ok_or_else(|| "engine".into())
 }
@@ -87,7 +90,7 @@ fn run(rx: Receiver<Cmd>, shared: Arc<Mutex<Shared>>, notify: impl Fn()) {
     let mut engine: Option<Engine> = None;
     let mut dictation: Option<Dictation> = None;
     let mut current = 0u64;
-    let mut last = String::from("fa");
+    let mut last = String::new(); // the language of the last dictation
     let mut waiting: Option<Cmd> = None;
     // the current dictation's sound, for its recording
     let mut heard: Vec<i16> = Vec::new();

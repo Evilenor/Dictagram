@@ -14,9 +14,14 @@ object Native {
     external fun spoken(speech: Long): String
     external fun finish(speech: Long, noPeriod: Boolean, latinDigits: Boolean): String
     /** [quick] and [stream]: how hard the recognizer works, see [Pace] */
-    external fun configure(speech: Long, words: String, paragraphs: Boolean, mixed: Boolean, quick: Boolean, stream: Boolean)
-    /** a finished text as dictation types it: the choices about the last full stop and the digits */
-    external fun tidy(text: String, noPeriod: Boolean, latinDigits: Boolean): String
+    /** [mine]: your languages, best first. [commands]: whose spoken commands are heard ("" for none);
+     *  [live]: they happen while the words are still coming */
+    external fun configure(speech: Long, words: String, paragraphs: Boolean, mixed: Boolean, quick: Boolean, stream: Boolean,
+        mine: String, commands: String, live: Boolean, latinDigits: Boolean)
+    /** a finished text as dictation types it: the choices about the last full stop, the digits and commands */
+    external fun tidy(text: String, noPeriod: Boolean, latinDigits: Boolean, commands: String): String
+    /** what can be said in [code]: see native/src/lib.rs */
+    external fun commandList(code: String): String
     /** one piece of a file at [rate]: see native/src/lib.rs */
     external fun transcribe(speech: Long, pcm: ShortArray, n: Int, rate: Int, forced: String, hint: String): String
     external fun subtitles(words: String, format: String, style: String): String

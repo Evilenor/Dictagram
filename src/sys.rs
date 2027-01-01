@@ -55,6 +55,14 @@ pub struct Config {
     pub no_period: bool,
     /// Write numbers as 0-9 whatever the language.
     pub latin_digits: bool,
+    /// Say "comma" or "new line" and get the mark, not the words.
+    pub voice_commands: bool,
+    /// Carry those out in the panel too, while still speaking.
+    pub live_commands: bool,
+    /// Whose commands "What you can say" lists; empty: picked automatically.
+    pub say_lang: String,
+    /// Off: connected agents are offered no tools and nothing is loaded.
+    pub agent_server: bool,
     /// Seconds the models stay in memory when unused; 0 keeps them.
     pub keep_ready: u32,
     /// Folder for subtitles; empty: next to each file.
@@ -67,6 +75,9 @@ pub struct Config {
     pub motion: bool,
     /// The key that throws a dictation away (0: none), with its modifiers.
     pub cancel_vk: u32,
+    /// Pastes the last dictation again; 0 is off. `AGAIN_ARROW` without modifiers: Right Ctrl + ←.
+    pub again_vk: u32,
+    pub again_mods: u32,
     pub cancel_mods: u32,
     /// The speakers are silent while you speak.
     pub mute: bool,
@@ -78,13 +89,25 @@ pub struct Config {
     pub keep_audio: u32,
 }
 
-pub fn updated_from(now: &str) -> bool {
-    let file = data_dir().join("version.txt");
-    let before = std::fs::read_to_string(&file).unwrap_or_default();
-    if before.trim() != now {
-        let _ = std::fs::write(&file, now);
+/// Whether this launch follows an update, and the version you came from while its news is unread.
+/// Updates nobody looked at add up, so a long jump lists everything in between.
+pub fn versions_seen(now: &str, used_before: bool) -> (bool, String) {
+    let dir = data_dir();
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default().trim().to_string();
+    let (mut before, unread) = (read("version.txt"), read("news.txt"));
+    let _ = std::fs::write(dir.join("version.txt"), now);
+    // before 0.1.5 the version was not written down
+    if before.is_empty() {
+        before = if used_before { "0.1.4" } else { now }.into();
     }
-    crate::update::newer(now, before.trim())
+    let updated = crate::update::newer(now, &before);
+    let since = if unread.is_empty() { before } else { unread };
+    let _ = std::fs::write(dir.join("news.txt"), &since);
+    (updated, since)
+}
+
+pub fn news_read(now: &str) {
+    let _ = std::fs::write(data_dir().join("news.txt"), now);
 }
 
 /// A drawn picture as a Windows icon; the caller destroys it.
@@ -109,7 +132,7 @@ pub fn icon_from(pix: &tiny_skia::Pixmap) -> windows_sys::Win32::UI::WindowsAndM
 }
 
 pub fn data_dir() -> PathBuf {
-    let d = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Dictagram");
+    let d = dictagram::data_dir();
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -117,7 +140,7 @@ pub fn data_dir() -> PathBuf {
 impl Config {
     /// As installed: Right Ctrl.
     pub fn new() -> Config {
-        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5 }
+        Config { lang: String::new(), mixed: true, paragraphs: true, paste: true, enter: false, find_box: true, largest_box: false, paste_note: true, autostart: false, auto_update: true, auto_stop: 0, mic: String::new(), history: true, subtitles: String::new(), file_langs: String::new(), archived: String::new(), formats: "srt".into(), talk_key: "rctrl".into(), talk_mode: "tap-hold".into(), panel: "normal".into(), sounds: false, no_period: false, latin_digits: false, voice_commands: true, live_commands: true, say_lang: String::new(), agent_server: true, keep_ready: 30, out_dir: String::new(), panel_style: "live".into(), panel_top: false, motion: true, cancel_vk: VK_ESCAPE as u32, cancel_mods: 0, mute: true, paste_way: "ctrl-v".into(), keep_clipboard: false, keep_audio: 5, again_vk: AGAIN_ARROW, again_mods: 0 }
     }
 
     pub fn load() -> Config {
@@ -128,6 +151,8 @@ impl Config {
         let mut c = Config::new();
         // 0.1.5 wrote "mute=false" for everyone who never chose it; that is turned on once
         let mut chosen = false;
+        // up to 0.1.7 "voice_commands=false" was written for everyone: both are turned on once
+        let mut voiced = false;
         let mut old = (MOD_CONTROL | MOD_SHIFT, VK_SPACE as u32);
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
@@ -157,15 +182,22 @@ impl Config {
                 "sounds" => c.sounds = v == "true",
                 "no_period" => c.no_period = v == "true",
                 "latin_digits" => c.latin_digits = v == "true",
+                "voice_commands" => c.voice_commands = v == "true",
+                    "live_commands" => c.live_commands = v == "true",
+                "say_lang" => c.say_lang = v.to_string(),
+                "agent_server" => c.agent_server = v != "false",
                 "keep_ready" => c.keep_ready = v.parse().unwrap_or(c.keep_ready),
                 "out_dir" => c.out_dir = v.to_string(),
                 "panel_style" if PANEL_STYLES.contains(&v) => c.panel_style = v.to_string(),
                 "panel_top" => c.panel_top = v == "true",
                 "motion" => c.motion = v == "true",
+                "paste_again_vk" => c.again_vk = v.parse().unwrap_or(c.again_vk),
+                "paste_again_mods" => c.again_mods = v.parse().unwrap_or(c.again_mods),
                 "cancel_vk" => c.cancel_vk = v.parse().unwrap_or(c.cancel_vk),
                 "cancel_mods" => c.cancel_mods = v.parse().unwrap_or(0),
                 "mute" => c.mute = v == "true",
                 "mute_set" => chosen = true,
+                "voice_set" => voiced = true,
                 "paste_way" if PASTE_WAYS.contains(&v) => c.paste_way = v.to_string(),
                 "keep_clipboard" => c.keep_clipboard = v == "true",
                 "keep_audio" => c.keep_audio = v.parse().unwrap_or(c.keep_audio),
@@ -173,6 +205,12 @@ impl Config {
             }
         }
         c.mute |= !chosen;
+        c.voice_commands |= !voiced;
+        c.live_commands |= !voiced;
+        // a damaged file must never turn a plain letter into a shortcut for the whole PC
+        if c.again_vk != 0 && (c.again_mods, c.again_vk) != (0, AGAIN_ARROW) && !shortcut_fits(c.again_mods, c.again_vk) {
+            (c.again_mods, c.again_vk) = (0, AGAIN_ARROW);
+        }
         // up to 0.1.5 a second, press-to-start shortcut existed; with no talk key it was the only way in
         if c.talk_key == "off" {
             let kept = (old.0 < 16 && old.1 < 256).then(|| talk_name(old.1 | old.0 << 16)).flatten();
@@ -187,12 +225,12 @@ impl Config {
     pub fn save(&self) {
         let c = self;
         let text = format!(
-            "lang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\ntalk_mode={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\n",
-            c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
+            "lang={}\nmixed={}\nparagraphs={}\npaste={}\nenter={}\nautostart={}\nauto_update={}\nauto_stop={}\nmic={}\nhistory={}\nsubtitles={}\narchived={}\nfile_langs={}\nformats={}\ntalk_key={}\ntalk_mode={}\npanel={}\nsounds={}\nno_period={}\nlatin_digits={}\nvoice_commands={}\nagent_server={}\nkeep_ready={}\nfind_box={}\nlargest_box={}\npaste_note={}\nout_dir={}\n",
+            c.lang, c.mixed, c.paragraphs, c.paste, c.enter, c.autostart, c.auto_update, c.auto_stop, c.mic, c.history, c.subtitles, c.archived, c.file_langs, c.formats, c.talk_key, c.talk_mode, c.panel, c.sounds, c.no_period, c.latin_digits, c.voice_commands, c.agent_server, c.keep_ready, c.find_box, c.largest_box, c.paste_note, c.out_dir
         );
         let more = format!(
-            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\nmute_set=1\n",
-            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio
+            "panel_style={}\npanel_top={}\nmotion={}\ncancel_vk={}\ncancel_mods={}\nmute={}\npaste_way={}\nkeep_clipboard={}\nkeep_audio={}\npaste_again_vk={}\npaste_again_mods={}\nlive_commands={}\nsay_lang={}\nmute_set=1\nvoice_set=1\n",
+            c.panel_style, c.panel_top, c.motion, c.cancel_vk, c.cancel_mods, c.mute, c.paste_way, c.keep_clipboard, c.keep_audio, c.again_vk, c.again_mods, c.live_commands, c.say_lang
         );
         let _ = std::fs::write(data_dir().join("settings.txt"), text + &more);
     }
@@ -227,6 +265,20 @@ pub fn chord_name(mods: u32, vk: u32) -> String {
         },
     }
     s
+}
+
+/// The Left arrow. With no modifiers it stands for the built-in "paste last again", Right Ctrl + ←:
+/// watched by the keyboard hook, so no program loses a shortcut to it (Left Ctrl + arrows still
+/// jump over words, and Ctrl + . stays the editor's).
+pub const AGAIN_ARROW: u32 = 0x25;
+
+/// What the "paste last again" shortcut is called; empty when it is off.
+pub fn again_name(mods: u32, vk: u32) -> String {
+    match (mods, vk) {
+        (_, 0) => String::new(),
+        (0, AGAIN_ARROW) => "Right Ctrl + \u{2190}".into(),
+        _ => chord_name(mods, vk),
+    }
 }
 
 pub const PANEL_STYLES: [&str; 3] = ["live", "voice", "off"];
@@ -549,14 +601,24 @@ pub fn put(owner: HWND, text: &str, way: &str, keep: bool, enter: bool, landed: 
 /// A moment after a paste, the clipboard gets back what it held, unless the words did not land
 /// or something else has been copied since.
 fn give_back(owner: isize, had: Held, landed: fn() -> u32) {
-    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
-    let (ours, missed) = (unsafe { GetClipboardSequenceNumber() }, landed());
+    let (ours, missed) = (clipboard_turn(), landed());
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(1600));
-        if landed() == missed && unsafe { GetClipboardSequenceNumber() } == ours {
+        if landed() == missed && clipboard_turn() == ours {
             give_back_now(owner as HWND, &had);
         }
     });
+}
+
+/// A number that changes each time anything is copied.
+fn clipboard_turn() -> u32 {
+    // the test build writes no clipboard, so what you copy while it runs must not fail it
+    #[cfg(feature = "uitest")]
+    return 0;
+    #[cfg(not(feature = "uitest"))]
+    unsafe {
+        windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber()
+    }
 }
 
 /// The name this copy goes by. A test build keeps to its own, so it never touches yours.
@@ -642,35 +704,90 @@ fn nudge() {
 
 const APPROVED: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
+/// The portable copy has its own line in the startup list, so it never takes the installed one's.
+fn run_name() -> Vec<u16> {
+    if dictagram::portable().is_some() { wide(&format!("{APP} Portable")) } else { wide(APP) }
+}
+
 /// True when Task Manager's Startup page has switched us off.
 pub fn autostart_blocked() -> bool {
     use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_BINARY};
     let (mut data, mut len) = ([0u8; 12], 12u32);
-    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), wide(APP).as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), data.as_mut_ptr() as _, &mut len) };
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), run_name().as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), data.as_mut_ptr() as _, &mut len) };
     read == 0 && data[0] & 1 == 1
 }
 
-/// Writes the startup entry again when the switch is on: the program may have moved, or the entry been cleared.
-pub fn heal_autostart(wanted: bool) {
-    if wanted && !autostart_blocked() {
+const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/// True when this PC's startup list has our line.
+fn registered() -> bool {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), run_name().as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) == 0 }
+}
+
+/// Writes the startup entry again when the switch is on: the program may have moved, or the entry
+/// been cleared. A portable copy only follows an entry this PC already has, so carrying the
+/// folder to another computer never adds it to that computer's startup.
+pub fn heal_autostart() {
+    let mut cfg = Config::load();
+    if !cfg.autostart || autostart_blocked() {
+        return;
+    }
+    if dictagram::portable().is_some() && !registered() {
+        cfg.autostart = false;
+        cfg.save();
+    } else {
         set_autostart(true);
     }
 }
 
 pub fn set_autostart(on: bool) {
-    let sub = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    let name = wide(APP);
+    let sub = wide(RUN);
+    let name = run_name();
     unsafe {
         if on {
             // switching it on here also lifts a Task Manager block
             RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), name.as_ptr());
             let exe = std::env::current_exe().unwrap_or_default();
-            let cmd = wide(&format!("\"{}\"", exe.display()));
+            let cmd = wide(&format!("\"{}\" --startup", exe.display()));
             RegSetKeyValueW(HKEY_CURRENT_USER, sub.as_ptr(), name.as_ptr(), REG_SZ, cmd.as_ptr() as _, (cmd.len() * 2) as u32);
         } else {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, sub.as_ptr(), name.as_ptr());
         }
     }
+}
+
+/// The program behind `window`, when it is another copy than this one.
+pub fn other_copy(window: HWND) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let (mut pid, mut name, mut len) = (0u32, [0u16; 1024], 1024u32);
+    unsafe {
+        GetWindowThreadProcessId(window, &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let read = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        if read == 0 {
+            return None;
+        }
+    }
+    let other = String::from_utf16_lossy(&name[..len as usize]);
+    let mine = std::env::current_exe().ok()?.to_string_lossy().to_lowercase();
+    (other.to_lowercase() != mine).then_some(other)
+}
+
+/// A plain Windows message, for what has to be said before there is any window of ours.
+pub fn tell(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_SETFOREGROUND, MessageBoxW};
+    #[cfg(feature = "uitest")]
+    if true {
+        return probe("told.txt", text);
+    }
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Dictagram").as_ptr(), MB_ICONINFORMATION | MB_SETFOREGROUND) };
 }
 
 static TARGET: AtomicIsize = AtomicIsize::new(0);
@@ -873,6 +990,31 @@ pub fn talk_label(name: &str) -> Option<String> {
         return Some(chord_name(code >> 16, code & 0xFFFF));
     }
     TALK_KEYS.iter().find(|k| k.0 == code).map(|k| k.1.to_string())
+}
+
+/// Right Ctrl + ← is switched on.
+static ARROW_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// When the ← of that shortcut last came down (its repeats and release are kept); 0: not held.
+static ARROW_TAKEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// A ← that went on to Windows is still down: its release has to follow it.
+static ARROW_PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn arrow_again(on: bool) {
+    ARROW_AGAIN.store(on, Relaxed);
+}
+
+#[cfg(test)]
+thread_local!(static RIGHT_CTRL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Right Ctrl held with no Shift, Alt, Win or Left Ctrl.
+fn right_ctrl_alone() -> bool {
+    #[cfg(test)]
+    return RIGHT_CTRL.with(|c| c.get()) && modifiers() == 0;
+    #[cfg(not(test))]
+    {
+        let down = |k: i32| unsafe { GetAsyncKeyState(k) } < 0;
+        down(0xA3) && ![0x10, 0x12, 0xA2, 0x5B, 0x5C].into_iter().any(down)
+    }
 }
 
 /// What to do to start talking, the way it is set up.
@@ -1085,6 +1227,31 @@ unsafe extern "system" fn right_ctrl(code: i32, wp: usize, lp: isize) -> isize {
                     return 1;
                 }
             }
+            // Right Ctrl + ←: the last words again. The arrow, its repeats and its release are kept
+            if key.vkCode == AGAIN_ARROW {
+                if down {
+                    let before = ARROW_TAKEN.load(Relaxed);
+                    let repeat = before != 0 && key.time.wrapping_sub(before) <= 2500;
+                    if repeat || (!ARROW_PLAIN.load(Relaxed) && ARROW_AGAIN.load(Relaxed) && right_ctrl_alone()) {
+                        ARROW_TAKEN.store(key.time.max(1), Relaxed);
+                        if !repeat {
+                            // what Right Ctrl began to record was this shortcut: drop it first
+                            if talk == 0xA3 && HELD.load(Relaxed) {
+                                send(2);
+                            }
+                            send(7);
+                        }
+                        return 1;
+                    }
+                    ARROW_TAKEN.store(0, Relaxed);
+                    ARROW_PLAIN.store(true, Relaxed);
+                } else {
+                    ARROW_PLAIN.store(false, Relaxed);
+                    if ARROW_TAKEN.swap(0, Relaxed) != 0 {
+                        return 1;
+                    }
+                }
+            }
             // a real key (not a modifier) ends the run of pastes
             let modifier = matches!(key.vkCode, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
             if down && !modifier && key.vkCode != talk {
@@ -1220,6 +1387,16 @@ impl Config {
         if on.is_empty() { all } else { on }
     }
 
+    /// Languages whose spoken commands are heard: the one picked, else the active ones, and always
+    /// English. The one you have a keyboard for comes last, so it wins a phrase two languages share.
+    pub fn command_langs(&self) -> Vec<String> {
+        let mut list = if self.lang.is_empty() { self.active() } else { vec![self.lang.clone()] };
+        list.retain(|l| l != "en");
+        list.push("en".into());
+        list.reverse();
+        list
+    }
+
     /// The active ones, and the one chosen by hand even if it is archived.
     pub fn usable(&self) -> Vec<String> {
         let mut list = self.active();
@@ -1237,6 +1414,14 @@ pub fn languages() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spoken_commands_are_on_until_switched_off() {
+        let old = super::Config::read("voice_commands=false\n");
+        assert!(old.voice_commands && old.live_commands);
+        let chosen = super::Config::read("voice_commands=false\nlive_commands=false\nvoice_set=1\n");
+        assert!(!chosen.voice_commands && !chosen.live_commands);
+    }
+
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -1285,6 +1470,42 @@ mod tests {
         assert_eq!(press_at(0x20, true, 30_000).0, vec![0, 1]);
         press_at(0x20, false, 30_100);
         MODS.with(|m| m.set(0));
+    }
+
+    #[test]
+    fn right_ctrl_and_left_arrow_paste_again() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        ID.store(WM_APP as i32, Relaxed);
+        TARGET.store(0, Relaxed);
+        TALK.store(0xA3, Relaxed);
+        HELD.store(false, Relaxed);
+        arrow_again(true);
+        let ctrl = |down: bool| RIGHT_CTRL.with(|c| c.set(down));
+        // on its own the arrow stays the program's
+        assert_eq!(press(0x25, true), (vec![], false));
+        assert_eq!(press(0x25, false), (vec![], false));
+        // the recording Right Ctrl began is dropped, then the words are pasted
+        ctrl(true);
+        assert_eq!(press(0xA3, true), (vec![1], false));
+        assert_eq!(press_at(0x25, true, 10_000), (vec![2, 7], true));
+        assert_eq!(press_at(0x25, true, 10_030), (vec![], true));
+        assert_eq!(press_at(0x25, false, 10_100), (vec![], true));
+        assert_eq!(press(0xA3, false), (vec![0], false));
+        // an arrow already held when Right Ctrl comes down: its release must reach Windows
+        ctrl(false);
+        press(0x25, true);
+        ctrl(true);
+        assert!(!press(0x25, true).1);
+        assert!(!press(0x25, false).1);
+        // with Shift it selects words, as everywhere
+        MODS.with(|m| m.set(4));
+        assert!(!press(0x25, true).1);
+        press(0x25, false);
+        MODS.with(|m| m.set(0));
+        arrow_again(false);
+        assert!(!press(0x25, true).1);
+        press(0x25, false);
+        ctrl(false);
     }
 
     #[test]

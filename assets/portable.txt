@@ -1,0 +1,16 @@
+Dictagram, portable.
+
+While this file sits beside Dictagram.exe, everything stays in this folder:
+
+  data\      settings, history, recordings and your words
+  models\    the speech models you download
+
+Start:   run Dictagram.exe.
+Move:    quit Dictagram from its tray icon, then move or copy the whole folder.
+Models:  to skip the download, copy the files from another PC's models folder into models\.
+Updates: the same as the installed app; your data and models are left as they are.
+
+Unzip it to a place you can write to (Documents, a USB drive), not into Program Files.
+"Start with Windows" is remembered per computer.
+
+https://github.com/Evilenor/Dictagram

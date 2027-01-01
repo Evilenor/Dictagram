@@ -293,7 +293,9 @@ object Transcriber {
             if (!Models.ready(c)) return fail(Tongue.tr("Download a language first"))
             speech = Native.open(Models.dir(c).path)
             val prefs = Models.prefs(c)
-            Native.configure(speech, Words.read(c), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), prefs.getString("speed", "auto") == "fast", true)
+            // a file is written as it was said: commands belong to dictation
+            Native.configure(speech, Words.read(c), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), prefs.getString("speed", "auto") == "fast", true,
+                Commands.mine(c).joinToString(","), "", false, false)
             val forced = prefs.getString("fileLanguage", "") ?: ""
             read(c, uri) { pcm, n, rate, from, total ->
                 // dictation comes first

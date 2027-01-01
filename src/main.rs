@@ -3,6 +3,8 @@
 //! Dictagram: hold the key, speak, and the text lands where you were typing.
 mod audio;
 mod canvas;
+mod changelog;
+mod appicon;
 mod download;
 mod edit;
 mod downloads;
@@ -20,7 +22,9 @@ mod popup;
 mod render;
 mod settings;
 mod sys;
+mod unpack;
 mod update;
+mod words;
 mod worker;
 
 use std::cell::RefCell;
@@ -81,6 +85,7 @@ const TOGGLE: i32 = 1;
 const ESCAPE: i32 = 2;
 /// The key chosen for throwing a dictation away (Esc unless changed).
 const CANCEL: i32 = 3;
+const AGAIN: i32 = 4;
 /// The talk key is still down from a press that went hands-free with Shift: a letter now means it was a shortcut.
 static FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The top of the screen the panel opened on.
@@ -169,6 +174,12 @@ struct App {
     regrab: Option<Instant>,
     /// The language recognised last (automatic mode).
     heard: String,
+    /// The spoken commands of this dictation's languages.
+    commands: dictagram::asr::Spoken,
+    /// The language whose commands Settings lists.
+    /// "What you can say" is open, and its list of languages.
+    say_open: bool,
+    say_picking: bool,
     /// The language in the pill: (the one before, the one now).
     pill: (String, String),
     swapped: Instant,
@@ -210,9 +221,14 @@ struct App {
     full: f32,
     /// The Languages page's last reading of the disk.
     listed: std::cell::RefCell<Option<(Instant, page::Listing)>>,
+    /// Which AI agents are here and connected, read when their page is opened.
+    agents: Vec<(u8, dictagram::agents::State)>,
     /// "Other key" is waiting for one.
     capturing_talk: bool,
     capturing_cancel: bool,
+    capturing_again: bool,
+    /// The last words dictated, for pasting them again.
+    last: String,
     page_hits: Vec<(Area, Item)>,
     page_hover: Option<Item>,
     /// A switch on its way to the other side.
@@ -220,6 +236,7 @@ struct App {
     entered: Instant,
     onboard: Option<settings::onboard::Onboard>,
     query: String,
+    words: words::Sheet,
     board: downloads::Board,
     history: Vec<history::Entry>,
     /// When something was last heard, and how long the text was then (for stop after silence).
@@ -287,9 +304,46 @@ impl App {
     fn register(&mut self) {
         sys::set_talk_key(&self.cfg.talk_key);
         sys::hook_right_ctrl(self.main, WM_CTRL as i32);
+        self.bind_again();
         overlay::look(&self.cfg.panel_style, self.cfg.panel_top, self.cfg.motion);
         worker::KEEP_READY.store(self.cfg.keep_ready, Ordering::SeqCst);
         worker::RECORD.store(self.cfg.history && self.cfg.keep_audio > 0, Ordering::SeqCst);
+    }
+
+    /// False when another program already holds the combination.
+    fn bind_again(&self) -> bool {
+        // Right Ctrl + ← is the hook's to watch; anything else is a shortcut Windows holds for us
+        let arrow = (self.cfg.again_mods, self.cfg.again_vk) == (0, sys::AGAIN_ARROW);
+        sys::arrow_again(arrow);
+        unsafe {
+            UnregisterHotKey(self.main, AGAIN);
+            arrow || self.cfg.again_vk == 0 || RegisterHotKey(self.main, AGAIN, self.cfg.again_mods | MOD_NOREPEAT, self.cfg.again_vk) != 0
+        }
+    }
+
+    fn again(&mut self) {
+        if self.visible {
+            return;
+        }
+        let kept = || self.history.iter().rev().find(|e| !e.text.is_empty()).map(|e| e.text.clone());
+        let Some(text) = Some(self.last.clone()).filter(|t| !t.is_empty()).or_else(kept) else {
+            return self.toast("Nothing dictated yet.");
+        };
+        let window = unsafe { GetForegroundWindow() };
+        if window == self.page || sys::out_of_reach(window) {
+            if sys::deliver(self.main, &text, false, false) {
+                self.toast("Copied. Press Ctrl + V.");
+            }
+        } else {
+            // a space after the last paste, as between two dictations
+            let spaced = sys::follows_on(window) && text.starts_with(char::is_alphanumeric);
+            let text = if spaced { format!(" {text}") } else { text };
+            if sys::put(self.main, &text, &self.cfg.paste_way, self.cfg.keep_clipboard, false, field::missed) {
+                sys::pasted(window);
+            } else {
+                self.toast("The clipboard is busy, the text was not copied.");
+            }
+        }
     }
 
     /// One repaint of the settings window, after any mouse or key that is waiting.
@@ -319,6 +373,7 @@ impl App {
             s.lang.clear();
             (s.sure, s.polishing, s.words_of) = (false, false, self.utterance);
         }
+        self.commands = dictagram::asr::Spoken::new(&self.cfg.command_langs());
         let _ = self.tx.send(Cmd::Start { id: self.utterance, forced: self.forced(), mixed: self.cfg.mixed, paragraphs: self.cfg.paragraphs, words: sys::phrases(), langs: self.cfg.usable() });
         self.message.clear();
         self.heard_at = (Instant::now(), 0);
@@ -492,6 +547,8 @@ impl App {
                 }
             }
             5 => (self.stopping, self.spoiled) = (false, true),
+            // Right Ctrl + ←
+            7 => self.again(),
             _ if !self.visible || self.finishing => {
                 self.quiet = what == 1 && !self.visible;
                 self.start();
@@ -617,13 +674,21 @@ impl App {
             self.swapped = Instant::now();
         }
         let is_paused = paused(&self.mic);
+        // spoken commands, carried out while you are still talking
+        let live = if self.cfg.voice_commands && self.cfg.live_commands {
+            dictagram::asr::live(&words, self.cfg.latin_digits, &self.commands)
+        } else {
+            dictagram::asr::Live { words, ..Default::default() }
+        };
         let view = overlay::View {
+            made: live.made,
+            commands: live.commands,
             language: self.pill.1.clone(),
             was: self.pill.0.clone(),
             swap: if self.cfg.motion { (self.swapped.elapsed().as_secs_f32() / 0.35).min(1.0) } else { 1.0 },
             age: self.born.elapsed().as_secs_f32(),
             copied: self.copied.is_some_and(|t| t.elapsed() < Duration::from_millis(1400)),
-            words,
+            words: live.words,
             ms: if self.finishing || is_paused { self.spoken.as_millis() } else { (self.spoken + self.since.elapsed()).as_millis() },
             level: f32::from_bits(audio::LEVEL.load(Ordering::Relaxed)),
             paused: is_paused,
@@ -672,6 +737,7 @@ impl App {
         self.cfg.lang = code;
         self.cfg.save();
         if self.visible {
+            self.commands = dictagram::asr::Spoken::new(&self.cfg.command_langs());
             let _ = self.tx.send(Cmd::Language(self.forced()));
             self.paint();
         }
@@ -708,9 +774,14 @@ impl App {
         }
     }
 
+    fn tidy(&self, text: &str) -> String {
+        let commands = self.cfg.voice_commands.then(|| dictagram::asr::Spoken::new(&self.cfg.command_langs()));
+        dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits, commands.as_ref())
+    }
+
     /// Puts a finished dictation where it belongs: typed if something takes text, else copied.
     fn deliver(&mut self, id: u64, target: HWND, text: &str, audio: &str) -> bool {
-        let tidied = dictagram::asr::tidy(text, self.cfg.no_period, self.cfg.latin_digits);
+        let tidied = self.tidy(text);
         let text = tidied.as_str();
         if self.cfg.history && (!text.is_empty() || !audio.is_empty()) {
             history::add(&mut self.history, text, audio, self.cfg.keep_audio as usize);
@@ -720,6 +791,7 @@ impl App {
         if text.is_empty() {
             return false;
         }
+        self.last = text.to_owned();
         unsafe {
             if !target.is_null() && IsWindow(target) != 0 && GetForegroundWindow() != target {
                 SetForegroundWindow(target);
@@ -1181,7 +1253,7 @@ impl App {
             }
             Hit::Copy => {
                 let heard = jobs::plain(&self.shared.lock().unwrap().words);
-                let text = dictagram::asr::tidy(&heard, self.cfg.no_period, self.cfg.latin_digits);
+                let text = self.tidy(&heard);
                 if sys::deliver(self.main, &text, false, false) {
                     self.copied = Some(Instant::now());
                 }
@@ -1207,7 +1279,13 @@ impl App {
     }
 
     fn show_page(&mut self) {
+        if self.tab == Tab::About && settings::NEWS.load(Ordering::SeqCst) {
+            sys::news_read(env!("CARGO_PKG_VERSION"));
+        }
         self.entered = Instant::now();
+        if self.tab == Tab::Agents {
+            self.look_agents();
+        }
         unsafe {
             if IsWindowVisible(self.page) == 0 {
                 self.render_page(); // the first frame is ready before the window appears
@@ -1233,6 +1311,12 @@ impl App {
     /// Queues the whole list, with the options as they are now.
     fn start_files(&mut self) {
         for path in std::mem::take(&mut self.staged) {
+            self.queue_file(path);
+        }
+        self.scroll = 0.0;
+    }
+
+    fn queue_file(&mut self, path: PathBuf) {
             self.shared.lock().unwrap().queue.push(path.clone());
             let style = dictagram::subs::Style::from_name(&self.cfg.subtitles);
             let have = crate::sys::languages();
@@ -1241,8 +1325,6 @@ impl App {
             let forced = (only.len() == 1).then(|| only[0].clone());
             let only = if only.is_empty() { self.cfg.active() } else { only };
             let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir)) });
-        }
-        self.scroll = 0.0;
     }
 }
 
@@ -1455,6 +1537,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 TOGGLE if a.visible && !a.finishing && FRESH.load(Ordering::SeqCst) => {}
                 TOGGLE if a.visible && !a.finishing => a.finish(),
                 TOGGLE => a.start(),
+                AGAIN => a.again(),
                 _ if a.menu_open => a.close_menu(),
                 _ => a.cancel(),
             }
@@ -1471,6 +1554,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_FIELD | WM_ENGINE => {
             if msg == WM_ENGINE {
                 NEWS.store(false, Ordering::SeqCst);
+                // a portable copy has its new files in place and only has to start again
+                if update::restart_wanted() {
+                    unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+                }
             }
             if APP.with(|a| a.try_borrow_mut().is_err()) {
                 unsafe { SetTimer(hwnd, RETRY, 100, None) };
@@ -1610,15 +1697,30 @@ fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let (class, page_class, popup_class) = (wide("DictagramMain"), wide("DictagramSettings"), wide("DictagramMenu"));
-        CreateMutexW(null(), 0, wide(&format!("Local\\{}", sys::APP)).as_ptr());
+        let mutex = CreateMutexW(null(), 0, wide(&format!("Local\\{}", sys::APP)).as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let running = FindWindowW(class.as_ptr(), null());
-            if !running.is_null() {
-                PostMessageW(running, WM_SHOW, 0, 0);
+            // Windows starting a second copy at sign-in opens nothing
+            if !running.is_null() && !std::env::args_os().any(|a| a == "--startup") {
+                match dictagram::portable().and_then(|_| sys::other_copy(running)) {
+                    Some(other) => sys::tell(&format!("Dictagram is already running from\n{other}\n\nQuit it from its tray icon, then start this copy.")),
+                    None => _ = PostMessageW(running, WM_SHOW, 0, 0),
+                }
             }
             return;
         }
-        sys::heal_autostart(Config::load().autostart);
+        if let Some(home) = dictagram::portable() {
+            let trial = sys::data_dir().join("write.test");
+            if std::fs::write(&trial, b"").is_err() {
+                sys::tell(&format!("Dictagram cannot write in\n{}\n\nMove the whole folder to a place you can write to, such as Documents or a USB drive.", home.display()));
+                return;
+            }
+            let _ = std::fs::remove_file(trial);
+            unpack::sweep(home);
+            dictagram::agents::skill_beside(home);
+        }
+        sys::heal_autostart();
+        dictagram::agents::refresh_skills(&dictagram::agents::Roots::here());
         let instance = GetModuleHandleW(null());
         let icon = LoadIconW(instance, 1 as *const u16);
         for (name, proc) in [(&class, main_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (&page_class, page::page_proc), (&popup_class, popup_proc)] {
@@ -1650,15 +1752,18 @@ fn main() {
             main, page, popup, painter: Painter::new(), cfg: Config::load(), shared, tx, files, staged: Vec::new(), status: String::new(),
             mic: None, visible: false, finishing: false, utterance: 0, pending: HashMap::new(), target: null_mut(), since: now, spoken: Duration::ZERO,
             message: String::new(), centre: 0, bottom: 0, ps: s, hits: Vec::new(), born: now, back: None, back_of: null_mut(), regrab: None,
-            heard: String::new(), pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
+            heard: String::new(), commands: Default::default(), say_open: false, say_picking: false, pill: Default::default(), swapped: now, copied: None, down: None, tap: false, latched: false, stopping: false, spoiled: false, quiet: false,
             menu: Vec::new(), menu_kind: Menu::Tray, menu_hits: Vec::new(), menu_back: None, menu_at: (0, 0), menu_born: now, menu_closed: None, menu_open: false, menu_s: s, menu_from: None, hover: 0,
-            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
-            onboard: None, listed: Default::default(), query: String::new(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
+            s, glass, tab: Tab::Dictation, scroll: 0.0, full: 0.0, capturing_talk: false, capturing_cancel: false, capturing_again: false, last: String::new(), page_hits: Vec::new(), page_hover: None, flip: None, entered: now,
+            onboard: None, listed: Default::default(), agents: Vec::new(), query: String::new(), words: Default::default(), board: Default::default(), history: history::load(), heard_at: (now, 0), raised: now,
         };
         app.register();
         mute::heal();
         // the installer works silently, so say that it did
-        if sys::updated_from(env!("CARGO_PKG_VERSION")) {
+        let (updated, since) = sys::versions_seen(env!("CARGO_PKG_VERSION"), dictagram::portable().is_none() && !sys::installed().is_empty());
+        changelog::came_from(since);
+        if updated {
+            app.tab = Tab::About;
             settings::NEWS.store(true, Ordering::SeqCst);
             app.balloon(concat!("Dictagram was updated to version ", env!("CARGO_PKG_VERSION"), ". Click to see what is new."));
             UPDATE_NOTICE.store(true, Ordering::SeqCst);
@@ -1687,5 +1792,10 @@ fn main() {
         }
         mute::back_now(); // never leave the speakers silent behind
         Shell_NotifyIconW(NIM_DELETE, &tray_data(main));
+        // a portable copy that has just been updated comes back as the new one
+        if update::restart_wanted() && let Some(home) = dictagram::portable() {
+            CloseHandle(mutex); // or the new one would find us still here
+            let _ = std::process::Command::new(home.join("Dictagram.exe")).spawn();
+        }
     }
 }

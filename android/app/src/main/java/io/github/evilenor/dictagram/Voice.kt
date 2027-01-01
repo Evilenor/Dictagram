@@ -182,7 +182,8 @@ class Voice(
             val prefs = prefs()
             pace = Pace.level(context)
             Native.configure(speech, Words.read(context), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true),
-                pace != Pace.CAREFUL, pace != Pace.LIGHT)
+                pace != Pace.CAREFUL, pace != Pace.LIGHT, Commands.mine(context).joinToString(","), Commands.heard(context),
+                Commands.live(context), prefs.getBoolean("latinDigits", false))
             // automatic detection leans to the language of the keyboard in use
             Native.start(speech, prefs.getString("speech", "") ?: "", prefs.getString("board", null) ?: Locale.getDefault().language)
         }
@@ -223,7 +224,8 @@ class Voice(
     /** The words on the panel, for Copy. */
     fun text(): String = buildString {
         for (word in state.split('\u001f').drop(1)) {
-            if (word.length < 2) continue
+            // 'C' is a command that was carried out, not a word
+            if (word.length < 2 || word[0] == 'C') continue
             if (isNotEmpty() && word[1] != '1') append(' ')
             append(word.substring(2))
         }

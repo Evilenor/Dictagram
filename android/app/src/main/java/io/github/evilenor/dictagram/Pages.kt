@@ -98,6 +98,7 @@ private fun SettingsActivity.textTab(page: LinearLayout) {
     ui.option(page, "text", "Divide into paragraphs", "Long text is easier to read", "paragraphs", true)
     ui.option(page, "text", "Drop the last full stop", "For chat messages and search boxes", "noPeriod", false)
     ui.option(page, "text", "Numbers as 0-9", "Instead of Persian or Arabic digits", "latinDigits", false)
+    commandRows(page)
     val card = ui.card(page, "words", "My words", "One a line: a name to favour, or  heard = written. Saved as you type.")
     val field = ui.field("Evilenor\n\u06af\u06cc\u062a \u0647\u0627\u0628 = GitHub").apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -117,6 +118,31 @@ private fun SettingsActivity.textTab(page: LinearLayout) {
         }
     })
     ui.add(card.body, field, 10)
+}
+
+private fun SettingsActivity.commandRows(page: LinearLayout) {
+    ui.title(page, "Voice commands")
+    ui.option(page, "words", "Spoken punctuation", "Say marks and edits, in your own languages", "voiceCommands", true) { redraw() }
+    if (!Commands.on(this)) return
+    ui.option(page, "go", "Show it as you speak", "Commands happen while you talk", "liveCommands", true)
+    val inside = ui.fold(page, "text", "What you can say", "The words for every mark and edit, in your languages")
+    val mine = (Commands.mine(this) + "en").distinct()
+    val shown = prefs().getString("sayIn", null)?.takeIf { it in mine } ?: mine.first()
+    if (mine.size > 1) ui.chips(inside, mine.map { it to Models.name(it) }, { shown }, key = "sayIn") {
+        prefs().edit().putString("sayIn", it).apply()
+        redraw()
+    }
+    for (line in Native.commandList(shown).split('\n')) {
+        val (gives, english, own) = line.split('\t').takeIf { it.size == 3 } ?: continue
+        val row = ui.line()
+        row.addView(ui.label(gives, 18f, Palette.LINK, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(ui.dp(40), -2))
+        val say = own.ifEmpty { english }.replace("/", "  ·  ")
+        row.addView(ui.label(say, 14f).apply {
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        ui.add(inside, row, 8)
+    }
 }
 
 // ---- Translate ----

@@ -40,7 +40,8 @@ object Rewriter {
             }
             speech = Native.open(Models.dir(c).path)
             val prefs = Models.prefs(c)
-            Native.configure(speech, Words.read(c), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), prefs.getString("speed", "auto") == "fast", true)
+            Native.configure(speech, Words.read(c), prefs.getBoolean("paragraphs", true), prefs.getBoolean("mixed", true), prefs.getString("speed", "auto") == "fast", true,
+            Commands.mine(c).joinToString(","), "", false, false)
             val forced = prefs.getString("speech", "") ?: ""
             val words = StringBuilder()
             var language = ""
@@ -51,7 +52,7 @@ object Rewriter {
                     Native.transcribe(speech, pcm, n, Tape.RATE, forced, language), from)
             }
             val text = if (words.isEmpty()) "" else Native.tidy(Native.subtitles(words.toString(), "txt", "standard"),
-                prefs.getBoolean("noPeriod", false), prefs.getBoolean("latinDigits", false)).trim()
+                prefs.getBoolean("noPeriod", false), prefs.getBoolean("latinDigits", false), Commands.heard(c)).trim()
             if (text.isEmpty()) error = Tongue.tr("No words were heard in that recording")
             else {
                 History.rewrite(c, entry, language, text)

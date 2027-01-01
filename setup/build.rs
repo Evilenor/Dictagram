@@ -9,8 +9,9 @@ fn main() {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let here = std::env::current_dir().unwrap();
     let app = here.join("..\\target\\release\\Dictagram.exe");
+    let cli = here.join("..\\target\\release\\dictagram-cli.exe");
     let cargo = here.join("..\\Cargo.toml");
-    for file in [&app, &cargo, &here.join("..\\src\\mark.rs")] {
+    for file in [&app, &cli, &cargo, &here.join("..\\src\\mark.rs")] {
         println!("cargo:rerun-if-changed={}", file.display());
     }
     // one version number for both: the app's
@@ -19,6 +20,8 @@ fn main() {
     println!("cargo:rustc-env=APP_VERSION={version}");
     let bytes = std::fs::read(&app).expect("build the app first: cargo build --release");
     std::fs::write(out.join("app.z"), miniz_oxide::deflate::compress_to_vec(&bytes, 9)).unwrap();
+    let bytes = std::fs::read(&cli).expect("build the command line first: cargo build --release");
+    std::fs::write(out.join("cli.z"), miniz_oxide::deflate::compress_to_vec(&bytes, 9)).unwrap();
     let icon = out.join("setup.ico");
     std::fs::write(&icon, mark::ico(&[16, 20, 24, 32, 40, 48, 64, 128, 256])).unwrap();
     let level = if std::env::var_os("CARGO_FEATURE_UITEST").is_some() { "asInvoker" } else { "requireAdministrator" };

@@ -13,33 +13,28 @@ pub mod onboard;
 #[path = "about.rs"]
 mod about;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Dictation, Files, Languages, Models, History, About }
+#[path = "words_ui.rs"]
+mod words_ui;
 
-/// The first line is the version these notes belong to; a test holds it to the build's.
-const NOTES: &str = include_str!("../assets/whatsnew.txt");
-/// The release notes are floating over the window.
+#[path = "say_ui.rs"]
+mod say_ui;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tab { Dictation, Files, Languages, Models, History, About, Agents }
+
+/// About shows every release instead of itself.
 pub static NEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(test)]
-mod news_tests {
-    #[test]
-    fn notes_belong_to_this_version() {
-        let mut lines = super::NOTES.lines();
-        assert_eq!(lines.next(), Some(env!("CARGO_PKG_VERSION")));
-        assert!(lines.all(|l| l.split_once('|').is_some()));
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Item { Win(u8),
+pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, LiveCommands, SayIn(&'static str), SayOpen, SayBack, SayPick,
     Tab(Tab), Subs(Style), Language, Mixed, Paragraphs, Paste, Enter, FindBox, PickBox(bool), PasteNote, Autostart, Words,
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
     TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
-    News, Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
-    Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Sheet, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
+    News, Release(u8), Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, AgainKey(u32), AgainCapture, Redo, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
+    Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
+    WordsBack, WordsOpenFile, WordsFilter(u8), WordAdd(bool), WordEdit(usize, u8), WordBox(u8), WordSave, WordDrop, WordDel(usize), WordsExamples,
 }
 
 /// The part of the Dictation page that is open.
@@ -192,6 +187,15 @@ pub struct Model {
     pub sounds: bool,
     pub no_period: bool,
     pub latin_digits: bool,
+    pub voice_commands: bool,
+    pub live_commands: bool,
+    /// "What you can say": open, choosing a language, the one listed, and whether that was automatic.
+    pub say_open: bool,
+    pub say_picking: bool,
+    pub say_in: &'static str,
+    pub say_auto: bool,
+    pub agent_server: bool,
+    pub agents: Vec<(u8, dictagram::agents::State)>,
     pub keep_ready: u32,
     pub out_dir: String,
     pub language: String,
@@ -216,6 +220,8 @@ pub struct Model {
     /// The cancel key by name; empty when off.
     pub cancel: String,
     pub capturing_cancel: bool,
+    pub again: String,
+    pub capturing_again: bool,
     pub keep_audio: u32,
     pub update: crate::update::State,
     pub auto_update: bool,
@@ -223,6 +229,7 @@ pub struct Model {
     pub history: Vec<(String, String, Option<u32>, bool, String)>,
     pub languages: Vec<Lang>,
     pub query: String,
+    pub words: crate::words::Sheet,
     pub status: String,
     pub hover: Option<Item>,
     /// The switch that is moving, and how far it got (0..1).
@@ -293,16 +300,16 @@ fn actions(state: &State, pack: usize) -> (Right, Option<Item>, Option<(&'static
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap }
+enum Icon { Mic, Transcribe, Globe, Box, Clock, Key, Lines, Check, Enter, Power, Swap, Folder, Pen, Bin, Sound, Number, Stop, Reset, Link, Save, Size, Chip, Info, Field, Pick, Note, Tap, Cross }
 
 fn icon_of(i: Item) -> Option<Icon> {
     Some(match i {
         Item::TalkCapture => Icon::Key, Item::Language | Item::FileLangs => Icon::Globe, Item::Mixed => Icon::Swap,
-        Item::Paragraphs => Icon::Lines, Item::Words => Icon::Pen, Item::Mic | Item::Auto => Icon::Mic,
+        Item::Paragraphs => Icon::Lines, Item::AgainKey(_) | Item::AgainCapture => Icon::Lines, Item::Words => Icon::Pen, Item::SayOpen => Icon::Note, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
         Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
-        Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
+        Item::Commands => Icon::Mic, Item::LiveCommands => Icon::Transcribe, Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
         Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::Motion => Icon::Swap, Item::News => Icon::Lines,
         _ => return None,
     })
@@ -337,6 +344,8 @@ struct Page<'a> {
     terse: bool,
     entered: f32,
     card_no: usize,
+    /// The next group is one card: a setting and what hangs off it.
+    linked: bool,
 }
 
 impl Page<'_> {
@@ -358,13 +367,21 @@ impl Page<'_> {
     fn icon(&mut self, kind: Icon, x: f32, y: f32, c: Rgba) {
         let g = match kind {
             Icon::Transcribe => return self.sheet_wave(x + 14.0 * self.s, y + 14.0 * self.s, c),
-            Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
+            Icon::Cross => '\u{E711}', Icon::Mic => '\u{E720}', Icon::Globe => '\u{E774}', Icon::Box => '\u{E896}',
             Icon::Clock => '\u{E81C}', Icon::Key => '\u{E765}', Icon::Lines => '\u{E8E4}', Icon::Check => '\u{E77F}',
             Icon::Enter => '\u{E751}', Icon::Power => '\u{E7E8}', Icon::Swap => '\u{E8AB}', Icon::Folder => '\u{E8B7}', Icon::Pen => '\u{E70F}', Icon::Bin => '\u{E74D}',
-            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => '\u{E946}', Icon::Field => '\u{E8AC}', Icon::Pick => '\u{E90E}', Icon::Note => '\u{E8BD}', Icon::Tap => '\u{E7C9}',
+            Icon::Sound => '\u{E767}', Icon::Number => '\u{E8EF}', Icon::Stop => '\u{E915}', Icon::Reset => '\u{E72C}', Icon::Link => '\u{E71B}', Icon::Save => '\u{E74E}', Icon::Size => '\u{E740}', Icon::Chip => '\u{E950}', Icon::Info => return self.info_mark(x + 14.0 * self.s, y + 14.0 * self.s, c), Icon::Field => '\u{E8AC}', Icon::Pick => '\u{E90E}', Icon::Note => '\u{E8BD}', Icon::Tap => '\u{E7C9}',
         };
         let s = self.s;
         self.p.glyph(&mut self.pix, g, x + 14.0 * s, y + 14.0 * s, 16.0 * s, c);
+    }
+
+    /// A ringed "i", drawn here so it sits dead centre and weighs as much as its neighbours.
+    fn info_mark(&mut self, cx: f32, cy: f32, c: Rgba) {
+        let s = self.s;
+        crate::canvas::ring(&mut self.pix, cx, cy, 7.3 * s, c, 1.15 * s);
+        disc(&mut self.pix, cx, cy - 3.4 * s, 1.0 * s, c);
+        crate::canvas::line(&mut self.pix, (cx, cy - 0.6 * s), (cx, cy + 3.5 * s), c, 1.45 * s);
     }
 
     /// A sheet with a sound wave on it: a recording that becomes text.
@@ -458,6 +475,14 @@ impl Page<'_> {
         self.y += 34.0 * s;
     }
 
+    /// A setting and what hangs off it, as one card.
+    fn bundle(&mut self, rows: Vec<Row>) {
+        self.linked = true;
+        self.group(rows);
+        self.linked = false;
+        self.y += 6.0 * self.s;
+    }
+
     fn group(&mut self, rows: Vec<Row>) {
         let s = self.s;
         let terse = self.terse;
@@ -468,6 +493,25 @@ impl Page<'_> {
         self.y += rise;
         self.heading();
         let screen = self.pix.height() as f32;
+        // one card for all the rows, with a line from the first icon to each of the others
+        if self.linked {
+            let tall = rows.iter().map(height).sum::<f32>() + 4.0 * s;
+            crate::overlay::slab(&mut self.pix, [self.x, self.y, self.w, tall], 28.0 * s, [12, 12, 15], true, s);
+            self.y += 6.0 * s;
+            let (rail, cx) = ([92, 150, 255, 255], self.x + 31.0 * s);
+            let first = self.y + (height(&rows[0]) - 8.0 * s) / 2.0;
+            let (mut top, mut last) = (self.y, first);
+            for (i, r) in rows.iter().enumerate() {
+                if i > 0 {
+                    last = top + (height(r) - 8.0 * s) / 2.0;
+                    line(&mut self.pix, (cx, last), (cx + 11.0 * s, last), rail, 2.0 * s);
+                }
+                top += height(r);
+            }
+            if rows.len() > 1 {
+                line(&mut self.pix, (cx, first + 19.0 * s), (cx, last), rail, 2.0 * s);
+            }
+        }
         for (_i, r) in rows.iter().enumerate() {
             let (y, h) = (self.y, height(r));
             self.y += h;
@@ -477,7 +521,9 @@ impl Page<'_> {
             if y + h < 0.0 || y > screen {
                 continue;
             }
-            crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [12, 12, 15], true, s);
+            if !self.linked {
+                crate::overlay::slab(&mut self.pix, [x, y, w, h], h / 2.0, [12, 12, 15], true, s);
+            }
             let over = (r.item.is_some() && self.hover == r.item) || r.extra.is_some_and(|e| self.hover == Some(e.1) || matches!((e.1, self.hover), (Item::Forget(i), Some(Item::Again(j) | Item::Play(j) | Item::Star(j))) if i == j));
             if over {
                 fill(&mut self.pix, [x + 4.0 * s, y + 3.0 * s, w - 8.0 * s, h - 6.0 * s], (h - 6.0 * s) / 2.0, [255, 255, 255, (16.0 * self.glow) as u8]);
@@ -545,7 +591,7 @@ impl Page<'_> {
                     fill(&mut self.pix, [a[0], a[1], (a[2] * *pc as f32 / 100.0).max(30.0 * s), a[3]], 15.0 * s, [255, 255, 255, 100]);
                     self.text(&format!("{pc}%"), a[0], a[1] + 5.0 * s, a[2], 13.0, [255, 255, 255, 255], true, Some(Align::Center));
                 }
-                Right::Nothing => if r.item == Some(Item::Words) { self.p.glyph(&mut self.pix, '\u{E76C}', x + w - 24.0 * s, y + h / 2.0, 10.0 * s, GREY); }
+                Right::Nothing => if matches!(r.item, Some(Item::Words | Item::SayOpen)) { self.p.glyph(&mut self.pix, '\u{E76C}', x + w - 24.0 * s, y + h / 2.0, 10.0 * s, GREY); }
             }
             let waits = match r.item { Some(Item::Reset) => Some(ARM_RESET), Some(Item::ClearHistory) => Some(ARM_CLEAR), _ => None };
             if let Some(code) = waits.filter(|_| !over) {
@@ -936,7 +982,7 @@ impl Page<'_> {
     }
 
     /// The pages as icons in one floating dock; a name shows only while the pointer is on its icon.
-    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 5]) {
+    fn sidebar(&mut self, tab: Tab, pill: f32, open: [f32; 6]) {
         use crate::overlay::slab;
         let s = self.s;
         thread_local!(static LOGO: std::cell::RefCell<Option<Pixmap>> = const { std::cell::RefCell::new(None) });
@@ -946,9 +992,9 @@ impl Page<'_> {
             if logo.as_ref().is_none_or(|l| l.width() != side) { *logo = Some(crate::mark::draw(side)); }
             if let Some(l) = logo { self.pix.draw_pixmap(x, y, l.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None); }
         });
-        let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock), (Tab::About, "About", Icon::Info)];
+        let entries = [(Tab::Dictation, "Dictation", Icon::Mic), (Tab::Files, "Transcribe", Icon::Transcribe), (Tab::Languages, "Languages", Icon::Globe), (Tab::History, "History", Icon::Clock), (Tab::Agents, "AI agents", Icon::Chip), (Tab::About, "About", Icon::Info)];
         let (cx, top, step) = (40.0 * s, 78.0 * s, 54.0 * s);
-        let dock = [cx - 28.0 * s, top, 56.0 * s, 5.0 * step + 8.0 * s];
+        let dock = [cx - 28.0 * s, top, 56.0 * s, 6.0 * step + 8.0 * s];
         slab(&mut self.pix, dock, 28.0 * s, [13, 14, 19], true, s);
         crate::canvas::toplight(&mut self.pix, dock, 28.0 * s, 20);
         let first = top + 4.0 * s + step / 2.0;
@@ -982,10 +1028,243 @@ impl Page<'_> {
         }
     }
 
+    /// The AI agents on this PC. On top, who is wired to Dictagram, drawn as the recording
+    /// panel draws a voice: dots of light running into the app. Under it, one piece per agent.
+    fn agents(&mut self, m: &Model) {
+        use dictagram::agents::{AGENTS, State as Link};
+        let (s, x, w) = (self.s, self.x, self.w);
+        let here: Vec<(u8, Link)> = m.agents.iter().copied().filter(|a| a.1 != Link::Missing).collect();
+        self.wiring(&here);
+        let y = self.y;
+        self.card([x, y, w, 62.0 * s], 16.0);
+        self.text("Agent server", x + 18.0 * s, y + 10.0 * s, w - 90.0 * s, 14.0, WHITE, true, None);
+        let note = if m.agent_server { "Connected agents can transcribe on this PC" } else { "Off: no tools are offered, nothing is loaded" };
+        let note = self.fit(note, w - 90.0 * s, 12.0);
+        self.text(&note, x + 18.0 * s, y + 33.0 * s, w - 90.0 * s, 12.0, GREY, false, None);
+        self.switch(x + w - 56.0 * s, y + 20.0 * s, m.agent_server, Some(Item::AgentServer));
+        self.hits.push(([x, y, w, 62.0 * s], Item::AgentServer));
+        self.y += 72.0 * s;
+
+        if here.is_empty() {
+            const MAIN: [(u8, &str); 5] = [(0, "Anthropic's chat app"), (1, "Anthropic's agent in the terminal"), (2, "OpenAI's coding agent"), (3, "An editor built around AI"), (4, "A code editor with an agent mode")];
+            for (i, about) in MAIN {
+                let (id, name) = AGENTS[i as usize];
+                let y = self.y;
+                self.card([x, y, w, 62.0 * s], 14.0);
+                self.agent_mark(id, name, x + 14.0 * s, y + 13.0 * s, 36.0, 1.0);
+                self.text(name, x + 62.0 * s, y + 10.0 * s, w - 76.0 * s, 14.0, WHITE, true, None);
+                self.text(about, x + 62.0 * s, y + 33.0 * s, w - 76.0 * s, 12.0, GREY, false, None);
+                self.y += 72.0 * s;
+            }
+        }
+
+        // compact enough that five agents and the last tile are all in view without scrolling
+        let (gap, th, y0) = (10.0 * s, 68.0 * s, self.y);
+        let tw = (w - gap) / 2.0;
+        for (n, &(i, state)) in here.iter().enumerate() {
+            let (id, name) = AGENTS[i as usize];
+            let (tx, ty) = (x + (n % 2) as f32 * (tw + gap), y0 + (n / 2) as f32 * (th + gap));
+            let item = Item::Agent(i);
+            self.card([tx, ty, tw, th], 14.0);
+            if state == Link::Connected {
+                outline(&mut self.pix, [tx + s, ty + s, tw - 2.0 * s, th - 2.0 * s], 19.0 * s, [72, 160, 255, 140], 1.5 * s);
+            }
+            if self.hover == Some(item) {
+                toplight(&mut self.pix, [tx, ty, tw, th], 20.0 * s, 22);
+            }
+            self.agent_mark(id, name, tx + 14.0 * s, ty + 15.0 * s, 38.0, 1.0);
+            let control = if state == Link::Moved { 70.0 * s } else { 42.0 * s };
+            if state == Link::Moved {
+                self.action([tx + tw - 82.0 * s, ty + 19.0 * s, control, 30.0 * s], "Update", true, item);
+            } else {
+                self.switch(tx + tw - 56.0 * s, ty + 22.0 * s, state == Link::Connected, Some(item));
+                self.hits.push(([tx + tw - 66.0 * s, ty + 12.0 * s, 62.0 * s, 44.0 * s], item));
+            }
+            let room = tw - 62.0 * s - control - 22.0 * s;
+            let shown = self.fit(name, room, 14.0);
+            self.text(&shown, tx + 62.0 * s, ty + 13.0 * s, room, 14.0, WHITE, true, None);
+            let (note, colour) = match state {
+                Link::Connected => ("Connected", GREEN),
+                Link::Moved => ("Out of date", [235, 170, 80, 255]),
+                _ => ("Not connected", GREY),
+            };
+            let note = self.fit(note, room, 12.0);
+            self.text(&note, tx + 62.0 * s, ty + 36.0 * s, room, 12.0, colour, false, None);
+        }
+
+        // the last place in the grid is for an agent that is not on the list
+        let odd = here.len() % 2 == 1;
+        let ty = y0 + (here.len() / 2) as f32 * (th + gap);
+        let (tx, ow) = if odd { (x + tw + gap, tw) } else { (x, w) };
+        self.card([tx, ty, ow, th], 14.0);
+        if self.hover == Some(Item::AgentCopy) {
+            toplight(&mut self.pix, [tx, ty, ow, th], 20.0 * s, 26);
+        }
+        let (cx, cy) = (tx + 33.0 * s, ty + th / 2.0);
+        for k in 0..18 {
+            let a = k as f32 / 18.0 * std::f32::consts::TAU;
+            disc(&mut self.pix, cx + a.cos() * 18.0 * s, cy + a.sin() * 18.0 * s, 1.3 * s, [255, 255, 255, 80]);
+        }
+        line(&mut self.pix, (cx - 6.0 * s, cy), (cx + 6.0 * s, cy), WHITE, 1.6 * s);
+        line(&mut self.pix, (cx, cy - 6.0 * s), (cx, cy + 6.0 * s), WHITE, 1.6 * s);
+        self.text("Another agent", tx + 62.0 * s, ty + 13.0 * s, ow - 72.0 * s, 14.0, WHITE, true, None);
+        self.text("Copy the MCP setup", tx + 62.0 * s, ty + 36.0 * s, ow - 72.0 * s, 12.0, GREY, false, None);
+        self.hits.push(([tx, ty, ow, th], Item::AgentCopy));
+        self.y = ty + th + 18.0 * s;
+    }
+
+    /// The piece on top: how many are connected, and each one's line into Dictagram. A line is
+    /// lit when the agent can use it, and light runs along it as the page arrives.
+    fn wiring(&mut self, here: &[(u8, dictagram::agents::State)]) {
+        use dictagram::agents::{AGENTS, State as Link};
+        thread_local!(static HUB: std::cell::RefCell<Option<Pixmap>> = Default::default());
+        let (s, x, w, y, entered) = (self.s, self.x, self.w, self.y, self.entered);
+        // the connected ones first; past eight, the rest are counted
+        let mut shown = here.to_vec();
+        shown.sort_by_key(|a| a.1 != Link::Connected);
+        shown.truncate(if here.len() > 8 { 7 } else { 8 });
+        let more = here.len() - shown.len();
+        let on = here.iter().filter(|a| a.1 == Link::Connected).count();
+        let all = !here.is_empty() && on == here.len();
+        let tall = if shown.is_empty() { 84.0 * s } else { 196.0 * s };
+        self.card([x, y, w, tall], 18.0);
+        self.halo([x, y, w, tall]);
+
+        let head = match on {
+            _ if all => "All your agents are connected".to_string(),
+            0 => "Let your agents transcribe".to_string(),
+            _ => format!("{on} of {} agents connected", here.len()),
+        };
+        self.text(&head, x + 20.0 * s, y + 16.0 * s, w - 164.0 * s, 18.0, WHITE, true, None);
+        let under = if here.is_empty() { "Install one of these, then connect it here" } else { "Audio and video into text, all on this PC" };
+        self.text(under, x + 20.0 * s, y + 44.0 * s, w - 164.0 * s, 12.0, GREY, false, None);
+        if !here.is_empty() && !all {
+            self.action([x + w - 132.0 * s, y + 22.0 * s, 114.0 * s, 32.0 * s], "Connect all", true, Item::AgentAll);
+        }
+        self.y += tall + 12.0 * s;
+        if shown.is_empty() {
+            return;
+        }
+
+        let (hx, hy) = (x + w / 2.0, y + 166.0 * s);
+        let slots = shown.len() + (more > 0) as usize;
+        let step = (68.0 * s).min((w - 64.0 * s) / slots as f32);
+        let first = hx - step * (slots as f32 - 1.0) / 2.0;
+        if more > 0 {
+            let cx = first + shown.len() as f32 * step;
+            disc(&mut self.pix, cx, y + 92.0 * s, 17.0 * s, [255, 255, 255, 24]);
+            self.text(&format!("+{more}"), cx - 20.0 * s, y + 84.0 * s, 40.0 * s, 12.0, WHITE, true, Some(Align::Center));
+        }
+        for (n, &(i, state)) in shown.iter().enumerate() {
+            let cx = first + n as f32 * step;
+            let live = state == Link::Connected;
+            let from = (cx, y + 114.0 * s);
+            let dots = (((hy - from.1) + (hx - cx).abs()) / (7.5 * s)).max(5.0) as u32;
+            let head = (entered * 0.9 + n as f32 * 0.17).fract();
+            for k in 0..=dots {
+                let u = k as f32 / dots as f32;
+                let (a, b, c) = ((1.0 - u) * (1.0 - u), 2.0 * (1.0 - u) * u, u * u);
+                let (px, py) = (a * from.0 + b * cx + c * hx, a * from.1 + b * hy + c * hy);
+                if (px - hx).hypot(py - hy) < 25.0 * s {
+                    continue;
+                }
+                if !live {
+                    disc(&mut self.pix, px, py, 1.3 * s, [255, 255, 255, 38]);
+                    continue;
+                }
+                let mix = |from: f32, to: f32| (from + (to - from) * u) as u8;
+                disc(&mut self.pix, px, py, 1.7 * s, [mix(70.0, 48.0), mix(225.0, 125.0), 255, 190]);
+                let behind = head - u;
+                if entered < 2.4 && (0.0..0.24).contains(&behind) {
+                    let glow = 1.0 - behind / 0.24;
+                    disc(&mut self.pix, px, py, (1.7 + 1.8 * glow) * s, [215, 245, 255, (255.0 * glow) as u8]);
+                }
+            }
+            let (id, name) = AGENTS[i as usize];
+            self.agent_mark(id, name, cx - 17.0 * s, y + 75.0 * s, 34.0, if live { 1.0 } else { 0.55 });
+        }
+        if on > 0 {
+            disc(&mut self.pix, hx, hy, 31.0 * s, [50, 140, 255, 26]);
+            disc(&mut self.pix, hx, hy, 26.0 * s, [50, 140, 255, 40]);
+        }
+        let side = (42.0 * s).round() as u32;
+        HUB.with_borrow_mut(|hub| {
+            if hub.as_ref().is_none_or(|h| h.width() != side) {
+                *hub = Some(crate::mark::draw(side));
+            }
+            if let Some(h) = hub {
+                let (left, top) = ((hx - side as f32 / 2.0).round() as i32, (hy - side as f32 / 2.0).round() as i32);
+                self.pix.draw_pixmap(left, top, h.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
+            }
+        });
+    }
+
+    /// The recording panel's own light round a piece. It moves only while the page arrives and
+    /// is then copied from a kept picture, so scrolling costs nothing.
+    fn halo(&mut self, a: Area) {
+        thread_local!(static LIT: std::cell::RefCell<Option<((u32, u32), Pixmap)>> = Default::default());
+        let (s, t) = (self.s, self.entered);
+        let pad = (22.0 * s).ceil();
+        let size = ((a[2] + 2.0 * pad) as u32, (a[3] + 2.0 * pad) as u32);
+        LIT.with_borrow_mut(|lit| {
+            if t < 2.4 || lit.as_ref().is_none_or(|l| l.0 != size) {
+                let Some(mut made) = Pixmap::new(size.0, size.1) else { return };
+                crate::glow::draw(&mut made, [pad, pad, a[2], a[3]], 24.0 * s, s, t * 1.6, 0.2, false);
+                *lit = Some((size, made));
+            }
+            if let Some((_, made)) = lit {
+                crate::canvas::lay(&mut self.pix, made, (a[0] - pad).round() as i32, (a[1] - pad).round() as i32);
+            }
+        });
+    }
+
+    /// A pill that does one thing: blue when it sets something up, grey otherwise.
+    fn action(&mut self, a: Area, label: &str, main: bool, item: Item) {
+        let s = self.s;
+        if main {
+            crate::canvas::face(&mut self.pix, a, a[3] / 2.0, s, 1.0);
+        } else {
+            fill(&mut self.pix, a, a[3] / 2.0, [52, 52, 56, 255]);
+        }
+        if self.hover == Some(item) {
+            fill(&mut self.pix, a, a[3] / 2.0, [255, 255, 255, 30]);
+        }
+        self.text(label, a[0], a[1] + 6.0 * s, a[2], 13.0, WHITE, true, Some(Align::Center));
+        self.hits.push((a, item));
+    }
+
+    /// The installed program's own icon; a glass tile with its letters when it has none.
+    fn agent_mark(&mut self, id: &str, name: &str, x: f32, y: f32, size: f32, opacity: f32) {
+        let s = self.s;
+        let side = (size * s).round();
+        let fade = |alpha: f32| (alpha * opacity) as u8;
+        // Claude Code lives in a terminal: Claude's own icon, marked with a prompt
+        let borrowed = (id == "claude-code").then(|| crate::appicon::of("claude", side as u32)).flatten();
+        let prompt = borrowed.is_some();
+        if let Some(icon) = borrowed.or_else(|| crate::appicon::of(id, side as u32)) {
+            let paint = tiny_skia::PixmapPaint { opacity, ..Default::default() };
+            self.pix.draw_pixmap(x.round() as i32, y.round() as i32, icon.as_ref().as_ref(), &paint, tiny_skia::Transform::identity(), None);
+        } else {
+            fill(&mut self.pix, [x, y, side, side], side * 0.28, [32, 36, 52, fade(255.0)]);
+            sheen(&mut self.pix, [x + s / 2.0, y + s / 2.0, side - s, side - s], side * 0.28, [90, 215, 255, fade(230.0)], [130, 100, 255, fade(90.0)], 0.9, 1.2 * s);
+            let letters: String = name.split(' ').filter_map(|w| w.chars().next()).take(2).collect();
+            self.text(&letters, x, y + side / 2.0 - size * 0.25 * s, side, size * 0.38, [255, 255, 255, fade(255.0)], true, Some(Align::Center));
+        }
+        if prompt {
+            let (bx, by, r) = (x + side - 5.0 * s, y + side - 5.0 * s, side * 0.22);
+            disc(&mut self.pix, bx, by, r + 1.5 * s, [12, 12, 15, fade(255.0)]);
+            disc(&mut self.pix, bx, by, r, [52, 56, 72, fade(255.0)]);
+            let white = [255, 255, 255, fade(255.0)];
+            line(&mut self.pix, (bx - r * 0.5, by - r * 0.4), (bx - r * 0.1, by), white, 1.2 * s);
+            line(&mut self.pix, (bx - r * 0.1, by), (bx - r * 0.5, by + r * 0.4), white, 1.2 * s);
+            line(&mut self.pix, (bx + r * 0.05, by + r * 0.4), (bx + r * 0.55, by + r * 0.4), white, 1.2 * s);
+        }
+    }
+
     /// The red dot on About's circle while a new version waits, rippling as a page opens.
     fn update_dot(&mut self, entered: f32) {
         let s = self.s;
-        let (x, y) = (54.0 * s, (78.0 + 4.0 + 27.0 + 4.0 * 54.0 - 14.0) * s);
+        let (x, y) = (54.0 * s, (78.0 + 4.0 + 27.0 + 5.0 * 54.0 - 14.0) * s);
         if entered < 1.5 {
             let t = (entered / 0.75).fract();
             disc(&mut self.pix, x, y, (6.0 + 9.0 * t) * s, [255, 69, 58, (90.0 * (1.0 - t)) as u8]);
@@ -1041,7 +1320,7 @@ impl Page<'_> {
     fn chips(&mut self, title: &str, note: &str, items: &[(&str, bool, Item)]) {
         self.heading();
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
-        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Stop), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Where it appears" => Some(Icon::Size), _ => None };
+        let icon = match title { "Shortcut" => Some(Icon::Key), "How it works" => Some(Icon::Tap), "Panel size" => Some(Icon::Size), "Free memory when unused" => Some(Icon::Chip), "Updates" => Some(Icon::Reset), "Which box to pick" => Some(Icon::Pick), "Cancel key" => Some(Icon::Cross), "Paste last again" => Some(Icon::Check), "How the words get in" => Some(Icon::Check), "What the panel shows" => Some(Icon::Note), "Where it appears" => Some(Icon::Size), _ => None };
         let lead = if icon.is_some() { 60.0 } else { 16.0 } * s;
         let room = w - lead - 16.0 * s;
         let note = self.fit(note, room, 12.0);
@@ -1309,6 +1588,9 @@ impl Page<'_> {
             if j.state == JobState::Done {
                 self.button(x + 142.0 * s, y + 74.0 * s, "Copy text", LINK, Item::Copy);
                 self.button(x + 268.0 * s, y + 74.0 * s, "Open folder", LINK, Item::Folder);
+                self.button(x + 394.0 * s, y + 74.0 * s, "Redo", GREY, Item::Redo);
+            } else {
+                self.button(x + 142.0 * s, y + 74.0 * s, "Redo", LINK, Item::Redo);
             }
         }
         self.y += 128.0 * s;
@@ -1327,7 +1609,7 @@ impl Page<'_> {
     }
 }
 
-struct Motion { last: std::time::Instant, tab: Tab, pill: f32, scroll: f32, hover: Option<Item>, glow: f32, moving: bool, open: [f32; 5], speed: [f32; 5] }
+struct Motion { last: std::time::Instant, tab: Tab, pill: f32, scroll: f32, hover: Option<Item>, glow: f32, moving: bool, open: [f32; 6], speed: [f32; 6] }
 static MOTION: std::sync::Mutex<Option<Motion>> = std::sync::Mutex::new(None);
 
 /// Whether something on the page is still easing into place.
@@ -1336,12 +1618,12 @@ pub fn moving() -> bool {
 }
 
 /// One frame of the sliding selection, the smooth scroll and the hover fade.
-fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 5]) {
-    let index = match m.tab { Tab::Dictation => 0.0, Tab::Files => 1.0, Tab::Languages | Tab::Models => 2.0, Tab::History => 3.0, Tab::About => 4.0 };
-    let wanted = [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::About].map(|t| if m.hover == Some(Item::Tab(t)) { 1.0f32 } else { 0.0 });
+fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 6]) {
+    let index = match m.tab { Tab::Dictation => 0.0, Tab::Files => 1.0, Tab::Languages | Tab::Models => 2.0, Tab::History => 3.0, Tab::Agents => 4.0, Tab::About => 5.0 };
+    let wanted = [Tab::Dictation, Tab::Files, Tab::Languages, Tab::History, Tab::Agents, Tab::About].map(|t| if m.hover == Some(Item::Tab(t)) { 1.0f32 } else { 0.0 });
     let now = std::time::Instant::now();
     let mut lock = MOTION.lock().unwrap();
-    let o = lock.get_or_insert(Motion { last: now, tab: m.tab, pill: index, scroll, hover: m.hover, glow: 1.0, moving: false, open: wanted, speed: [0.0; 5] });
+    let o = lock.get_or_insert(Motion { last: now, tab: m.tab, pill: index, scroll, hover: m.hover, glow: 1.0, moving: false, open: wanted, speed: [0.0; 6] });
     let dt = (now - o.last).as_secs_f32().min(0.03);
     let k = 1.0 - (-18.0 * dt).exp();
     o.last = now;
@@ -1353,10 +1635,10 @@ fn step(m: &Model, scroll: f32) -> (f32, f32, f32, [f32; 5]) {
     o.scroll += (scroll - o.scroll) * k;
     o.glow += (1.0 - o.glow) * k;
     // cards are still rising for the first moment on every tab; only Dictation's header keeps moving longer
-    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || m.entered < 1.6 || (matches!(m.tab, Tab::Dictation | Tab::About) && m.entered < 2.4);
+    o.moving = (index - o.pill).abs() > 0.005 || (scroll - o.scroll).abs() > 0.5 || o.glow < 0.98 || m.entered < 1.6 || (matches!(m.tab, Tab::Dictation | Tab::About | Tab::Agents) && m.entered < 2.4);
     if !o.moving { (o.pill, o.scroll, o.glow) = (index, scroll, 1.0); }
     // a spring with a little overshoot
-    for i in 0..5 {
+    for i in 0..6 {
         o.speed[i] = (o.speed[i] + (wanted[i] - o.open[i]) * 380.0 * dt) * (-24.0 * dt).exp();
         o.open[i] += o.speed[i] * dt;
         if (wanted[i] - o.open[i]).abs() < 0.004 && o.speed[i].abs() < 0.05 {
@@ -1407,7 +1689,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     let column = (w as f32 - 100.0 * s).min(620.0 * s);
     let slide = 0.0;
     let x = 86.0 * s + (w as f32 - 100.0 * s - column) / 2.0;
-    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: false, entered: m.entered, card_no: 0 };
+    let mut g = Page { p, pix, hits: Vec::new(), s, x, y: 78.0 * s + slide - scroll, w: column, glow, hover: m.hover, flip: m.flip, pending: None, terse: false, entered: m.entered, card_no: 0, linked: false };
     if let Some(o) = &m.onboard {
         return onboard::draw(g, m, o, scroll);
     }
@@ -1415,6 +1697,8 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         g.group(vec![Row { label: m.status.clone(), note: String::new(), right: Right::Nothing, item: None, extra: None, badge: None }]);
     }
     match m.tab {
+        Tab::Dictation if m.words.open => g.words_page(&m.words),
+        Tab::Dictation if m.say_open => g.say_page(m),
         Tab::Dictation => {
             g.hero(&crate::sys::how_to(&m.talk, &m.talk_mode), 108.0, Page::paint_hero);
             let section = SECTION.load(std::sync::atomic::Ordering::SeqCst);
@@ -1454,6 +1738,12 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             let cancels = [("Esc", esc, Item::CancelKey(0x1B)), (other, waiting || (!m.cancel.is_empty() && !esc), Item::CancelCapture), ("Off", !waiting && m.cancel.is_empty(), Item::CancelKey(0))];
             let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc chooses Esc" } else { "Throws the dictation away. It works only while the panel is open" };
             g.chips("Cancel key", about, &cancels);
+            let waiting = m.capturing_again;
+            let standard = !waiting && m.again == crate::sys::again_name(0, crate::sys::AGAIN_ARROW);
+            let other = if waiting { "Press\u{2026}" } else if m.again.is_empty() || standard { "Other\u{2026}" } else { m.again.as_str() };
+            let agains = [("Right Ctrl + \u{2190}", standard, Item::AgainKey(crate::sys::AGAIN_ARROW)), (other, waiting || (!m.again.is_empty() && !standard), Item::AgainCapture), ("Off", !waiting && m.again.is_empty(), Item::AgainKey(0))];
+            let about = if waiting { "Ctrl or Alt with a key, or an F key. Esc leaves it as it was" } else { "Puts your last dictation where the cursor is" };
+            g.chips("Paste last again", about, &agains);
             }
             if section == 1 {
             g.title("Speaking");
@@ -1474,9 +1764,19 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
             g.group(vec![
                 row("Divide into paragraphs", "Long text is easier to read", Right::Switch(m.paragraphs), Item::Paragraphs),
                 row("Drop the last full stop", "For chat messages and search boxes", Right::Switch(m.no_period), Item::NoPeriod),
-                row("Numbers as 0-9", "Instead of Persian or Arabic digits", Right::Switch(m.latin_digits), Item::Digits),
+                row("Numbers as 0-9", "Instead of your script's own digits", Right::Switch(m.latin_digits), Item::Digits),
                 row("My words", "Names to favour, and \u{201c}heard = written\u{201d} fixes", Right::Nothing, Item::Words),
             ]);
+            // the switch and everything that only matters while it is on, as one card
+            g.title("Voice commands");
+            let mut rows = vec![row("Spoken punctuation", "Say marks and edits, in your own languages", Right::Switch(m.voice_commands), Item::Commands)];
+            if m.voice_commands {
+                let under = |r: Row| Row { badge: Some("sub"), ..r };
+                rows.push(under(row("Show it as you speak", "Commands happen while you talk", Right::Switch(m.live_commands), Item::LiveCommands)));
+                let say = format!("{}, {}", dictagram::asr::native_name(m.say_in), if m.say_auto { "picked automatically" } else { "picked by you" });
+                rows.push(under(row("What you can say", &say, Right::Nothing, Item::SayOpen)));
+            }
+            g.bundle(rows);
             }
             if section == 3 {
             g.title("After you speak");
@@ -1539,6 +1839,7 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
         }
         Tab::History => g.history(m),
         Tab::About => g.about(m),
+        Tab::Agents => g.agents(m),
     }
     if g.pending.is_some() {
         g.group(Vec::new());
@@ -1560,23 +1861,22 @@ pub fn draw(p: &mut Painter, m: &Model, w: u32, h: u32, s: f32, scroll: f32, gla
     if matches!(m.update, crate::update::State::Found(_) | crate::update::State::Ready(_)) {
         g.update_dot(m.entered);
     }
-    let name = match m.tab { Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About => "About", _ => "Languages" };
-    let a = [g.x, 16.0 * s, (name.len() as f32 * 8.4 + 34.0) * s, 30.0 * s];
+    let name = match m.tab { Tab::Dictation if m.words.open => "My words", Tab::Dictation if m.say_open => "Commands", Tab::Dictation => "Dictation", Tab::Files => "Transcribe", Tab::History => "History", Tab::About if NEWS.load(std::sync::atomic::Ordering::SeqCst) => "What\u{2019}s new", Tab::About => "About", Tab::Agents => "AI agents", _ => "Languages" };
+    let a = [g.x, 16.0 * s, (name.chars().count() as f32 * 8.4 + 34.0) * s, 30.0 * s];
     crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
     g.text(name, a[0], a[1] + 5.0 * s, a[2], 14.0, WHITE, true, Some(Align::Center));
     // the window buttons float together, on the popup's own surface
-    let left = column_right - 106.0 * s;
-    for n in 0..3u8 {
-        let a = [left + 38.0 * n as f32 * s, 16.0 * s, 30.0 * s, 30.0 * s];
+    let left = column_right - 68.0 * s;
+    for (i, (n, win)) in [(0u8, '\u{E921}'), (2, '\u{E8BB}')].into_iter().enumerate() {
+        let a = [left + 38.0 * i as f32 * s, 16.0 * s, 30.0 * s, 30.0 * s];
         let (cx, cy) = (a[0] + 15.0 * s, a[1] + 15.0 * s);
         crate::overlay::slab(&mut g.pix, a, 15.0 * s, [12, 12, 15], true, s);
         if m.hover == Some(Item::Win(n)) {
             disc(&mut g.pix, cx, cy, 14.0 * s, if n == 2 { [229, 78, 70, 255] } else { [255, 255, 255, 28] });
         }
-        g.p.glyph(&mut g.pix, ['\u{E921}', '\u{E922}', '\u{E8BB}'][n as usize], cx, cy, 10.0 * s, WHITE);
+        g.p.glyph(&mut g.pix, win, cx, cy, 10.0 * s, WHITE);
         g.hits.push((a, Item::Win(n)));
     }
-    g.notes_sheet();
     // a backdrop under the pieces, so clicks never fall through to the apps behind
     underlay(&mut g.pix, s);
     onboard::leave(&mut g.pix);

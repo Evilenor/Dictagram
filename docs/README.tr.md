@@ -9,17 +9,28 @@
 
 **Right Ctrl** tuşunu basılı tutun, konuşun, bırakın. Metin yazdığınız yere gelir ve sesiniz bilgisayarınızdan çıkmaz. Telegram kullanıcıları ve gizliliğine önem veren herkes için.
 
+**Aktif olarak geliştiriliyor:** düzeltmeler, iyileştirmeler ve yeni özellikler gelmeye devam ediyor; uygulama kendini günceller.
+
 ## Özellikler
 
 - Tamamen çevrimdışı; hesap ve bulut yok. İnternet yalnızca model indirmek ve güncelleme denetlemek için kullanılır.
 - Konuşurken canlı metin ve otomatik dil algılama.
 - 73 dil; Farsça + İngilizce karışık konuşma desteklenir.
-- Ses ve video dosyalarından metin ve altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`).
+- Ses ve video dosyalarından metin ve altyazı (`srt`, `vtt`, `txt`, `lrc`, `json`). Sonucu beğenmezseniz yeni ayarlarla yeniden çalıştırın.
 - Kendini günceller: yeni sürüm arka planda iner, kırmızı bir nokta haber verir, tıkladığınızda kurulup yeniden başlar. Elle güncelleme de seçilebilir.
 - Hafif; saf Rust ile yazıldı.
 - Yeniden dinlenebilen geçmiş (ses yalnızca bilgisayarınızda kalır, kapatılabilir), konuşurken diğer seslerin kapatılması, iptal tuşu (`Esc`), panel ve yapıştırma seçenekleri.
+- **Right Ctrl + ←** son dikteyi bulunduğunuz yere yeniden yapıştırır.
+- Yapay zekâ ajanları için komut satırı: programla birlikte kurulan `dictagram-cli` ve `SKILL.md`, dosyaları çevrimdışı çözümler ve altyazı yazar.
+- 73 dilin tamamında sesli noktalama (varsayılan olarak açık): kendi dilinizde “virgül”, “soru işareti”, “yeni satır” veya “kelimeyi sil” deyin. **Dictation → Text → Voice commands** altından kapatabilirsiniz. **What you can say** sayfası ifadeleri sizin dilinizde gösterir; **Show it as you speak** (varsayılan olarak açık) ise her komutu siz konuşurken panelde uygular. Bazı dillerde henüz tüm komutlar yok, listede bu belirtilir.
+- Tek tıkla yapay zekâ ajanları: **AI agents** sayfası Dictagram’ı MCP sunucusu olarak Claude, Codex, Cursor, VS Code ve diğerlerine bağlar. Ajanın hazırladığı altyazılar kaydedilmeden önce gözden geçirilip düzeltilir.
+- **My words**: önem verdiğiniz adları ve “duyulan = yazılan” düzeltmelerini uygulamanın içinde ekleyin. **About** sayfası her sürümde neler geldiğini gösterir.
 
 <p align="center"><img src="../assets/screens/settings.png" width="640" alt="Dictagram"></p>
+
+## Aktif geliştirme
+
+Dictagram aktif olarak geliştiriliyor ve ilerlemeye devam edecek: her sürümde düzeltmeler, iyileştirmeler ve yeni özellikler. Güncellemeler uygulamanın içinden gelir.
 
 ## Gelecek özellikler
 
@@ -27,10 +38,13 @@ Sonraki güncellemeler için planlandı, henüz kesin tarih yok:
 
 - **macOS, Linux ve Android** sürümleri.
 - Açık kaynaklı TinyTranslate modelleriyle 82 dil arasında **çevrimdışı çeviri**: dikte, altyazı, dosya ve kopyalanan metin, hepsi cihazınızda.
+- **Dosyalar için daha dikkatli ikinci geçiş:** yeniden çözümle, iki sonucu karşılaştır ve daha doğru olanı al.
 
 ## Kurulum
 
 `Dictagram-Setup.exe` dosyasını indirip çalıştırın. Kurulum dosyası imzasız olduğu için SmartScreen uyarırsa **More info → Run anyway** seçin. İlk açılışta kurulum penceresi klavyelerinize göre dil önerir, modelleri indirir ve nasıl dikte edileceğini gösterir.
+
+**Taşınabilir sürüm, kurulumsuz:** [`Dictagram-Portable.zip`](https://github.com/Evilenor/Dictagram/releases/latest/download/Dictagram-Portable.zip) dosyasını indirin, yazma izniniz olan bir klasöre (Belgeler, USB bellek) çıkarın ve `Dictagram.exe` dosyasını çalıştırın. Ayarlar, geçmiş, ses kayıtları, sözcükleriniz ve modeller o klasörde kalır; modelleri yeniden indirmeden başka bir bilgisayara taşıyabilirsiniz. O da kendini günceller.
 
 ## Kullanım
 
