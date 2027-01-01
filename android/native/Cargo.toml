@@ -1,0 +1,27 @@
+[package]
+name = "dictagram-android"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "dictagram_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+dictagram = { path = "../.." }
+jni = "0.21"
+tiny-skia = "0.12"
+# on-device translation (Apache-2.0, no dependencies of its own); the packs come from the same commit
+tinytranslate = { git = "https://github.com/dkaraush/tinytranslate", rev = "7a5531ca12c0712394664dd7dc9f94d888c9a6c5" }
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

@@ -2,6 +2,7 @@
 //! Speech is handled one sentence at a time, each with its own language. Where you speak a language
 //! not written in Latin letters (Persian), its model also tells languages apart: it writes that
 //! language in its own script and English in Latin letters, far surer than guessing by ear.
+use std::cell::Cell;
 use crate::lexicon::{self, Said};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -140,6 +141,14 @@ pub struct Engine {
     pub rules: Rules,
     /// Second ear for mixed speech.
     pub mixed: bool,
+    /// For a slow processor: one guess at a time instead of four, no second careful reading of a
+    /// sentence whose language is already certain, and fewer looks at the language.
+    pub quick: bool,
+    /// The word-by-word pass of the live text; off, the sentence being said is read again instead.
+    pub stream: bool,
+    /// Seconds of work: speech detector, language ear, streaming pass, re-reads, end of turn, accurate pass
+    /// (the last one holds some of the first two).
+    spent: Cell<[f64; 6]>,
     /// Long text is split into paragraphs.
     paragraphs: bool,
     /// The accurate pass failed somewhere and the live words were kept: worth telling the person.
@@ -188,7 +197,7 @@ impl Engine {
         lid.set_vad(&vad).map_err(|e| format!("silero_vad.onnx: {e}"))?;
         let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 4));
         lid.set_threads(threads);
-        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, missed: false, home: String::new() })
+        Ok(Engine { dir, lid, loaded: HashMap::new(), only: Vec::new(), threads, phrases: Vec::new(), rules: Vec::new(), mixed: true, paragraphs: true, missed: false, home: String::new(), quick: false, stream: true, spent: Cell::default() })
     }
 
     /// Your languages, best first: until speech says otherwise, the first not in Latin letters judges.
@@ -198,6 +207,18 @@ impl Engine {
         {
             self.home = l.to_string();
         }
+    }
+
+    /// How many threads the models run on (by default half the cores, at most 4).
+    pub fn set_threads(&mut self, threads: usize) {
+        self.threads = threads.clamp(1, 8);
+        self.lid.set_threads(self.threads);
+        self.loaded.clear(); // a running dictation keeps its own hold on the old one
+    }
+
+    /// Guesses kept at each step of a reading.
+    fn beam(&self) -> usize {
+        if self.quick { 1 } else { DEFAULT_BEAM }
     }
 
     pub fn set_paragraphs(&mut self, on: bool) {
@@ -259,8 +280,28 @@ impl Engine {
         Ok(m)
     }
 
+    /// The work done since the last call, by kind (see `spent`).
+    pub fn take_spent(&self) -> [f64; 6] {
+        self.spent.take()
+    }
+
+    fn add_spent(&self, kind: usize, secs: f64) {
+        let mut all = self.spent.get();
+        all[kind] += secs;
+        self.spent.set(all);
+    }
+
+    fn count(&self, session: &Session) {
+        for (k, secs) in session.spent().into_iter().enumerate() {
+            self.add_spent(2 + k, secs);
+        }
+    }
+
     fn speech_ms(&self, audio: &[f32]) -> usize {
-        self.lid.speech(&audio[..audio.len().min(RATE * 60)]).map_or(0, |s| s.len() / (RATE / 1000))
+        let t = Instant::now();
+        let ms = self.lid.speech(&audio[..audio.len().min(RATE * 60)]).map_or(0, |s| s.len() / (RATE / 1000));
+        self.add_spent(0, t.elapsed().as_secs_f64());
+        ms
     }
 
     fn allowed(&self) -> Vec<String> {
@@ -281,7 +322,10 @@ impl Engine {
     }
 
     fn detect_among(&self, audio: &[f32], langs: &[&str]) -> Option<(String, f32)> {
-        self.lid.detect(&audio[..audio.len().min(RATE * 60)], langs)
+        let t = Instant::now();
+        let heard = self.lid.detect(&audio[..audio.len().min(RATE * 60)], langs);
+        self.add_spent(1, t.elapsed().as_secs_f64());
+        heard
     }
 
     fn detect(&self, audio: &[f32]) -> Option<(String, f32)> {
@@ -362,7 +406,7 @@ impl Engine {
     /// `read`, with how sure the model was of what it wrote (0: certain).
     fn scored(&mut self, audio: &[f32], lang: &str, pack: PathBuf) -> Result<(Vec<Word>, f32), String> {
         let m = self.load(pack)?;
-        let mut t = Transcription::new(&m, lang, DEFAULT_BEAM)?;
+        let mut t = Transcription::new(&m, lang, self.beam())?;
         let phrases: Vec<&str> = self.phrases.iter().map(String::as_str).collect();
         t.set_context_phrases(&phrases, DEFAULT_CONTEXT_SCORE);
         t.push(audio);
@@ -484,7 +528,7 @@ impl Engine {
         }
         // the helping passes only add words: one that fails must not take the good reading with it
         let _ = self.read_again(audio, &lang, &mut words);
-        if self.mixed {
+        if self.mixed && !self.quick {
             let _ = self.second_ear(audio, &lang, &mut words);
         }
         Ok((lang, replaced_words(words, &self.rules)))
@@ -636,7 +680,7 @@ impl Dictation {
         let m = e.live(lang, self.forced)?;
         let t0 = Instant::now();
         // the live text searches greedily; the final words come from the accurate pass either way
-        let opt = Options { clock: Some(Box::new(move || t0.elapsed().as_secs_f64())), low_cpu: true, ..Options::default() };
+        let opt = Options { clock: Some(Box::new(move || t0.elapsed().as_secs_f64())), low_cpu: true, beam: e.beam(), stream: e.stream, ..Options::default() };
         // SAFETY: `self.model` holds the Rc for as long as `self.session` borrows from it
         let held: &'static Models = unsafe { &*Rc::as_ptr(&m) };
         let mut s = Session::new(held, lang, opt)?;
@@ -647,6 +691,9 @@ impl Dictation {
         self.open.clear();
         self.tail.clear();
         let replay = s.replay(&self.audio);
+        if let Some(old) = &self.session {
+            e.count(old);
+        }
         self.session = Some(s);
         self.model = Some(m);
         self.apply(replay);
@@ -699,7 +746,7 @@ impl Dictation {
             return self.close(e);
         }
         // once the language is confirmed it is looked at less often
-        let every = if self.sure { RATE * 3 / 2 } else { RATE / 2 };
+        let every = (if self.sure { RATE * 3 / 2 } else { RATE / 2 }) * if e.quick { 2 } else { 1 };
         if !self.forced && !self.lost(e)? && !self.moved_on(e)? && self.audio.len() >= self.checked_at + every {
             self.identify(e)?;
         }
@@ -712,7 +759,9 @@ impl Dictation {
             return false;
         }
         self.listened_at = self.audio.len();
-        e.speech_upto(&self.audio, 1600) >= 1600
+        // without the word-by-word pass the words come a phrase later: give them that long before judging
+        let enough = if e.stream { 1600 } else { 2800 };
+        e.speech_upto(&self.audio, enough) >= enough
     }
 
     /// A Latin-script model writing nothing while speech goes on means your own language is
@@ -742,7 +791,8 @@ impl Dictation {
     fn moved_on(&mut self, e: &mut Engine) -> Result<bool, String> {
         const RECENT: usize = RATE * 5 / 2;
         let len = self.audio.len();
-        if len < RATE * 2 || len > RATE * 40 || len < self.recent_at + RATE / 2 {
+        let look = if e.quick { RATE } else { RATE / 2 };
+        if len < RATE * 2 || len > RATE * 40 || len < self.recent_at + look {
             return Ok(false);
         }
         self.recent_at = len;
@@ -843,11 +893,24 @@ impl Dictation {
             return Ok(());
         }
         let head = std::mem::take(&mut self.audio);
+        self.end_session(e);
         let heard = self.heard();
         self.take(e, &head, heard)?;
         self.reset_checks();
         let lang = self.lang.clone();
         self.restart(e, &lang)
+    }
+
+    /// Ends the live session. On a slow processor its own last reading is the result, so it first
+    /// reads the end of the audio.
+    fn end_session(&mut self, e: &Engine) {
+        if let Some(mut session) = self.session.take() {
+            if e.quick {
+                let events = session.finish();
+                self.apply(events);
+            }
+            e.count(&session);
+        }
     }
 
     fn heard(&self) -> Vec<Word> {
@@ -856,7 +919,20 @@ impl Dictation {
 
     /// The accurate pass over `head`, whose words the live pass showed as `heard`.
     fn take(&mut self, e: &mut Engine, head: &[f32], heard: Vec<Word>) -> Result<(), String> {
-        let (lang, mut words) = match e.sentence(head, &self.lang, self.forced, self.sure) {
+        // on a slow processor what is on screen is the result, when its language is certain
+        let on_screen = e.quick && (self.forced || self.sure) && !heard.is_empty() && letters(&heard) * 300 >= e.speech_ms(head);
+        let read = if on_screen {
+            if !latin_script(&self.lang) {
+                e.home = self.lang.clone();
+            }
+            Ok((self.lang.clone(), replaced_words(heard.clone(), &self.rules)))
+        } else {
+            let t = Instant::now();
+            let read = e.sentence(head, &self.lang, self.forced, self.sure);
+            e.add_spent(5, t.elapsed().as_secs_f64());
+            read
+        };
+        let (lang, mut words) = match read {
             Ok(read) => read,
             // the accurate pass failed: what is already on screen is kept, never thrown away
             Err(_) if !heard.is_empty() => {
@@ -921,7 +997,7 @@ impl Dictation {
             self.heard_as_own(e, &lang, ms)
         };
         // your model writes an accented "please call" in your own letters, so ask both models
-        if doubted && lang == "en" && !latin_script(&self.lang) && ms < 6000 && self.audio.len() >= self.asked_at + RATE {
+        if doubted && lang == "en" && !latin_script(&self.lang) && ms < 6000 && self.audio.len() >= self.asked_at + RATE && !e.quick {
             self.asked_at = self.audio.len();
             doubted = !e.english_after_all(&self.audio, &self.lang)?;
         }
@@ -966,8 +1042,8 @@ impl Dictation {
 
     /// Ends the dictation and returns the last language and every word with its time.
     pub fn finish(mut self, e: &mut Engine) -> Result<(String, Vec<Word>), String> {
-        self.session = None;
         let head = std::mem::take(&mut self.audio);
+        self.end_session(e);
         let heard = self.heard();
         if let Err(why) = self.take(e, &head, heard) {
             // nothing came of the last sentence: the finished ones are still worth pasting
@@ -1040,8 +1116,15 @@ fn run_on(c: char) -> bool {
     matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
+/// Off Windows a deleted word goes back to the last space or line.
+#[cfg(not(windows))]
+fn last_word(_: &str) -> Option<usize> {
+    None
+}
+
 /// Where the last word of `text` starts, by the dictionaries of Windows' own ICU, loaded
 /// only when such a word is deleted. None: this Windows has no ICU.
+#[cfg(windows)]
 fn last_word(text: &str) -> Option<usize> {
     use std::ffi::{CStr, c_void};
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};

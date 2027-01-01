@@ -1,0 +1,161 @@
+name: android
+
+on:
+  push:
+    branches: [android]
+    tags: ['android-v*']
+    paths: ['android/**', 'engine/**', 'src/**', 'Cargo.toml', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'engine/**', 'src/**', 'Cargo.toml', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Rust library for every ABI
+        working-directory: android/native
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 21 -o ../app/src/main/jniLibs build --release
+      - name: Release key
+        if: github.event_name != 'pull_request'
+        env:
+          KEY: ${{ secrets.DG_KEYSTORE }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "DG_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::a release needs the DG_KEYSTORE secret"
+            exit 1
+          fi
+      - name: Unit tests and APKs
+        env:
+          DG_KEYSTORE_PASS: ${{ secrets.DG_KEYSTORE_PASS }}
+        run: |
+          version=()
+          if [[ "$GITHUB_REF" == refs/tags/android-v* ]]; then version=(-PappVersion="${GITHUB_REF_NAME#android-v}"); fi
+          built=android/app/build/outputs/apk/release/app-release.apk
+          mkdir out
+          gradle -p android :app:testReleaseUnitTest :app:assembleRelease "${version[@]}"
+          cp $built out/Dictagram-android.apk
+          gradle -p android :app:assembleRelease "${version[@]}" -Pabis=x86_64
+          cp $built out/emulator-x86_64.apk
+          ls -l out
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs out/Dictagram-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: out/*.apk
+
+  smoke:
+    needs: apk
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [23, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: apk
+      - name: A recording for the file test
+        run: |
+          sudo apt-get install -y ffmpeg > /dev/null
+          python3 tools/fetch_samples.py clips 1 fa
+          test -s clips/fa_00.wav
+          ffmpeg -loglevel error -i clips/fa_00.wav -ac 1 -b:a 48k clips/clip.mp3
+          # the same as the app records it: 16 kHz mono, with a plain 44 byte header
+          ffmpeg -loglevel error -i clips/fa_00.wav -ac 1 -ar 16000 -c:a pcm_s16le -bitexact clips/tape.wav
+          ls -l clips
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          # the keyboard's own animations are part of what is tested
+          disable-animations: false
+          # the Galaxy A20's screen, built into the virtual device: smoke.sh taps by position
+          pre-emulator-launch-script: printf 'hw.lcd.width=720\nhw.lcd.height=1560\nhw.lcd.density=280\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 720x1560
+          script: bash android/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-api${{ matrix.api }}
+          path: shots
+
+  # the engine's speed tool for a phone, built only when asked for: [bench] in the commit message
+  bench:
+    if: contains(github.event.head_commit.message, '[bench]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a --platform 21 build --release --example bench
+          # the same, scheduled for the in-order cores of small phones
+          RUSTFLAGS="-C target-cpu=cortex-a53" cargo ndk -t arm64-v8a --platform 21 build --release --example bench --target-dir target-a53
+      - name: Public speech to measure with (FLEURS, CC BY 4.0)
+        run: |
+          python3 tools/fetch_samples.py bench-out 3 fa,en
+          cp target/aarch64-linux-android/release/examples/bench bench-out/
+          cp target-a53/aarch64-linux-android/release/examples/bench bench-out/bench-a53
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-arm64
+          path: bench-out
+
+  windows:
+    # the shared files must still compile for Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo check --locked
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/android-v')
+    needs: [apk, smoke, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: apk
+      # never "latest": the Windows app's updater reads releases/latest
+      - run: gh release create "$GITHUB_REF_NAME" apk/Dictagram-android.apk --repo "$GITHUB_REPOSITORY" --title "Dictagram for Android ${GITHUB_REF_NAME#android-v}" --generate-notes --latest=false
+        env:
+          GH_TOKEN: ${{ github.token }}

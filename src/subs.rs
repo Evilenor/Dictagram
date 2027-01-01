@@ -60,7 +60,13 @@ fn width(text: &str) -> usize {
         .sum()
 }
 
+#[cfg(not(windows))]
+fn boundaries(_: &str) -> Option<Vec<usize>> {
+    None
+}
+
 /// Where words end, from the dictionaries Windows ships (ICU). Byte offsets, without the 0.
+#[cfg(windows)]
 fn boundaries(text: &str) -> Option<Vec<usize>> {
     use std::ffi::c_void;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};

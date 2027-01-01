@@ -11,7 +11,7 @@ use crate::canvas::*;
 use crate::glow;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { Gear, Language, Send, Copy, Pause, Cancel }
+pub enum Hit { Gear, Language, Send, Copy, Pause, Cancel, Translate }
 
 pub struct View {
     pub language: String,
@@ -42,12 +42,24 @@ pub struct View {
 /// What the window will cover: the backdrop, the screen x of its centre and y of its bottom edge.
 pub type Behind<'a> = Option<(&'a Backdrop, i32, i32)>;
 
+/// What only a phone's popup has.
+#[allow(dead_code)]
+pub struct Phone {
+    /// Width of the screen in dp.
+    pub width: f32,
+    /// Most lines the spoken words may take.
+    pub lines: f32,
+    /// The language translated into: its name and two-letter code, both "" when translation is off.
+    pub into: String,
+    pub code: String,
+    pub translated: String,
+}
+
 /// Width of the panel and its height at the tallest, in dp.
 pub const WIDTH: f32 = 476.0;
 pub const TALLEST: f32 = 312.0;
 
 const LEFT: f32 = 28.0; // room for the glow
-const FIELD_WIDE: f32 = 346.0;
 const FIELD_TOP: f32 = 52.0;
 const LINE: f32 = 22.0;
 
@@ -84,6 +96,8 @@ const PILL: [u8; 3] = [12, 12, 15];
 const BAR: [u8; 3] = [12, 12, 15];
 const FIELD: [u8; 3] = [12, 12, 15];
 const NOTE: Glass = Glass { tint: [12, 12, 15], body: 0.95, shadow: 0.2 };
+/// How opaque a surface is. A phone's popup lies over another app's words, which must not read through it.
+const SOLID: u8 = if cfg!(target_os = "android") { 255 } else { 244 };
 
 struct Word { text: String, born: Instant, pops: bool, sparked: bool, draft: bool, settled: Option<Instant> }
 
@@ -140,7 +154,7 @@ fn paint_slab(pix: &mut Pixmap, a: Area, r: f32, tint: [u8; 3], shadow: bool, s:
             fill(pix, [a[0] - g, a[1] - g + 2.0 * s, a[2] + 2.0 * g, a[3] + 2.0 * g], r + g, [0, 0, 0, alpha]);
         }
     }
-    fill(pix, a, r, [tint[0], tint[1], tint[2], 244]);
+    fill(pix, a, r, [tint[0], tint[1], tint[2], SOLID]);
     let w = s.floor().max(1.0);
     outline(pix, [a[0] + w / 2.0, a[1] + w / 2.0, a[2] - w, a[3] - w], r - w / 2.0, [255, 255, 255, 30], w);
 }
@@ -154,9 +168,38 @@ fn bubble(pix: &mut Pixmap, x: f32, y: f32, s: f32) {
     line(pix, (x - k(3.4), y + k(1.8)), (x + k(1.0), y + k(1.8)), WHITE, k(1.4));
 }
 
+/// Two letters of two scripts, in strokes on a 24-unit grid.
+fn translate_icon(pix: &mut Pixmap, x: f32, y: f32, s: f32, ink: Rgba) {
+    let at = |p: (f32, f32)| (x + (p.0 - 12.0) * 0.8 * s, y + (p.1 - 12.0) * 0.8 * s);
+    let strokes: [&[(f32, f32)]; 6] = [
+        &[(3.0, 5.0), (13.0, 5.0)], &[(8.0, 3.0), (8.0, 5.0)], &[(11.0, 5.0), (9.0, 10.0), (4.0, 14.0)],
+        &[(6.0, 9.0), (9.0, 12.0), (12.0, 13.5)], &[(12.0, 21.0), (16.5, 10.5), (21.0, 21.0)], &[(14.0, 17.5), (19.0, 17.5)],
+    ];
+    for path in strokes {
+        for w in path.windows(2) {
+            line(pix, at(w[0]), at(w[1]), ink, 1.5 * s);
+        }
+    }
+}
+
 /// Draws the panel at scale `s` and returns it with the places that can be clicked.
 pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<(Area, Hit)>) {
+    panel(p, v, s, None)
+}
+
+/// The same panel fitted to a phone's width, with a translate button and the translation under the words.
+#[allow(dead_code)]
+pub fn draw_phone(p: &mut Painter, v: &View, s: f32, phone: &Phone) -> (Pixmap, Vec<(Area, Hit)>) {
+    panel(p, v, s, Some(phone))
+}
+
+fn panel(p: &mut Painter, v: &View, s: f32, phone: Option<&Phone>) -> (Pixmap, Vec<(Area, Hit)>) {
     let k = |x: f32| x * s;
+    // the bar's width, where it starts, and how far inside its right end the round buttons sit
+    let (wide, start, inset) = phone.map_or((392.0, LEFT, 18.0), |f| (f.width - 12.0, 6.0, 30.0));
+    let column = wide - inset;
+    let field_wide = column - 28.0;
+    let lines = phone.map_or(6.0, |f| f.lines);
     let now = Instant::now();
     let t = if chosen(STILL) { 0.0 } else { EPOCH.elapsed().as_secs_f32() };
     let voice = chosen(VOICE) && v.message.is_empty();
@@ -256,32 +299,43 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
             looks.push((if on { ACCENT } else { BLANK }, 1.0));
         }
     }
-    let text = p.lines(&spans, k(18.0), k(LINE), k(FIELD_WIDE - 34.0));
+    // an error on the phone carries a badge, and its words make room for it
+    let badge = if phone.is_some() && !v.message.is_empty() { 30.0 } else { 0.0 };
+    let (said, text) = p.lines_kept(&spans, k(18.0), k(LINE), k(field_wide - 34.0 - badge));
+    let other = phone.filter(|f| !f.translated.is_empty() && v.message.is_empty())
+        .map(|f| p.lines_kept(&[(f.translated.clone(), WHITE)], k(16.0), k(LINE), k(field_wide - 34.0)));
+    let other_h = other.as_ref().map_or(0.0, |(_, t)| t.height.min(k(LINE * if lines < 3.0 { 1.0 } else { lines - 1.0 })));
+    let below = if other_h > 0.0 { other_h + k(13.0) } else { 0.0 };
 
     // the field grows and shrinks smoothly
-    let target = (text.height + k(22.0)).clamp(k(44.0), k(22.0 + 6.0 * LINE));
+    let target = (text.height.min(k(lines * LINE)) + below + k(22.0)).max(k(44.0));
     if m.height <= 0.0 || v.age < 0.05 { m.height = target; }
     m.height += (target - m.height) * (1.0 - (-dt / 0.06).exp());
     let box_h = m.height.round();
     let box_y = k(FIELD_TOP);
     let mid = box_y + box_h + k(30.0);
     let height = mid + k(74.0);
-    let mut pix = Pixmap::new(k(WIDTH) as u32, height.ceil() as u32).expect("panel size");
+    let mut pix = Pixmap::new(k(phone.map_or(WIDTH, |f| f.width)) as u32, height.ceil() as u32).expect("panel size");
     let mut hits = Vec::new();
-    let left = k(LEFT);
+    let left = k(start);
     let cy = box_y - k(26.0);
 
     // the field and its light
-    let field = [left.round(), box_y.round(), k(FIELD_WIDE).round(), box_h];
+    let field = [left.round(), box_y.round(), k(field_wide).round(), box_h];
     slab(&mut pix, field, k(22.0), FIELD, false, s);
-    glow::draw(&mut pix, field, k(22.0), s, t, level, busy);
+    // a phone's popup takes the cheaper ways of drawing the same things: its recognizer needs the cores
+    if phone.is_some() {
+        glow::draw_kept(&mut pix, field, k(22.0), s, t, level, busy);
+    } else {
+        glow::draw(&mut pix, field, k(22.0), s, t, level, busy);
+    }
 
     if voice {
         pix.fill(tiny_skia::Color::TRANSPARENT); // the field and its light stay away
     }
 
     // bottom bar: cancel, the red dot, the time, then the voice as a trail of dots
-    slab(&mut pix, [left, mid - k(22.0), k(392.0), k(44.0)], k(22.0), BAR, true, s);
+    slab(&mut pix, [left, mid - k(22.0), k(wide), k(44.0)], k(22.0), BAR, true, s);
     let cx = left + k(23.0);
     disc(&mut pix, cx, mid, k(15.0), [255, 255, 255, 20]);
     for side in [-1.0f32, 1.0] {
@@ -294,23 +348,24 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     p.text(&mut pix, &timer, left + k(64.0), mid - k(12.0), k(70.0), k(16.0), WHITE, true, None);
 
     // Dictator's dot scope: the newest sound enters on the right and drifts left
-    const DOTS: usize = 54;
+    let dots = ((column - 191.0) / 3.45).max(7.0) as usize + 1;
     if v.age < 0.05 { m.trail.clear(); }
     if !v.paused && !busy && now.duration_since(m.stepped).as_secs_f32() >= 0.045 {
         m.stepped = now;
         m.trail.push(v.level.clamp(0.0, 1.0).sqrt());
-        if m.trail.len() > DOTS { m.trail.remove(0); }
+        while m.trail.len() > dots { m.trail.remove(0); }
     }
-    for i in 0..DOTS {
-        let heard = (i + m.trail.len()).checked_sub(DOTS).map_or(0.0, |j| m.trail[j]);
-        let n = i as f32 / (DOTS - 1) as f32;
+    for i in 0..dots {
+        let heard = (i + m.trail.len()).checked_sub(dots).and_then(|j| m.trail.get(j).copied()).unwrap_or(0.0);
+        let n = i as f32 / (dots - 1) as f32;
         let hue = if n < 0.5 { blend([84, 214, 236, 255], [88, 168, 243, 255], n * 2.0) } else { blend([88, 168, 243, 255], [162, 124, 255, 255], n * 2.0 - 1.0) };
         for j in -4i32..=4 {
             let lit = j == 0 || j.abs() as f32 <= heard * 4.4;
             // the voice steps back while the note about a command is up
             let dim = 1.0 - 0.95 * noting;
             let c = if lit { [hue[0], hue[1], hue[2], ((90.0 + 165.0 * n) * dim) as u8] } else { [255, 255, 255, (14.0 * dim) as u8] };
-            disc(&mut pix, left + k(134.0 + 3.45 * i as f32), mid + k(3.2 * j as f32), k(1.15), c);
+            let mark = if phone.is_some() { dot } else { disc };
+            mark(&mut pix, left + k(134.0 + 3.45 * i as f32), mid + k(3.2 * j as f32), k(1.15), c);
         }
     }
 
@@ -320,7 +375,8 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
 
     if !voice {
     // the words, with a few sparks where each one starts to form
-    let (text_x, text_y) = (left + k(17.0), box_y + box_h - k(11.0) - text.height);
+    let said_bottom = box_y + box_h - k(11.0) - below;
+    let (text_x, text_y) = (left + k(17.0 + badge), said_bottom - text.height);
     if !v.words.is_empty() {
         for (i, w) in m.words.iter_mut().enumerate() {
             if w.sparked || now < w.born { continue; }
@@ -350,7 +406,20 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         c[3] = colour[3];
         c
     };
-    p.put_fx(&mut pix, &text, text_x, text_y, box_y + k(3.0), box_y + box_h - k(3.0), &paint, &|i| looks[i].1);
+    p.put_fx(&mut pix, &text, text_x, text_y, box_y + k(3.0), said_bottom + k(if below > 0.0 { 3.0 } else { 8.0 }), &paint, &|i| looks[i].1);
+    if let Some((_, t)) = &other {
+        fill(&mut pix, [left + k(17.0), said_bottom + k(6.0), k(field_wide - 34.0), s.max(1.0)], 0.0, [255, 255, 255, 34]);
+        let bottom = box_y + box_h - k(11.0);
+        let pending = phone.is_some_and(|f| f.translated.ends_with('\u{2026}'));
+        let ink: Rgba = if pending { GREY } else { [125, 190, 255, 255] };
+        p.put_fx(&mut pix, t, left + k(17.0), bottom - t.height, bottom - other_h, bottom + k(8.0), &|_, _| ink, &|_| 1.0);
+    }
+    if badge > 0.0 {
+        let (x, y) = (left + k(27.0), box_y + box_h / 2.0);
+        disc(&mut pix, x, y, k(10.0), [255, 159, 67, 255]);
+        line(&mut pix, (x, y - k(5.0)), (x, y + k(1.0)), [20, 20, 24, 255], k(2.4));
+        disc(&mut pix, x, y + k(5.0), k(1.5), [20, 20, 24, 255]);
+    }
 
     // only the last words can be taken back by a command, so only theirs are remembered
     m.places.clear();
@@ -367,7 +436,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         let age = at.elapsed().as_secs_f32() / 0.8;
         let red = [255, 112, 102, (255.0 * (1.0 - ease_in_out(age))) as u8];
         let (x, y) = (text_x + x, box_y + box_h + y - k(16.0) * ease_out(age));
-        let block = p.lines(&[(word.clone(), WHITE)], k(18.0), k(LINE), k(FIELD_WIDE - 34.0));
+        let block = p.lines(&[(word.clone(), WHITE)], k(18.0), k(LINE), k(field_wide - 34.0));
         // right-to-left words sit against the far side of their block
         let own = Painter::place(&block, 0).map_or(0.0, |a| a[0]);
         p.put_fx(&mut pix, &block, x - own, y, box_y + k(3.0), box_y + box_h - k(3.0), &|_, _| red, &|_| 1.0);
@@ -396,7 +465,23 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     let new = p.rich(&[(v.language.clone(), shade(&v.language, swap))], k(15.0), k(220.0), true, None);
     let old = p.rich(&[(v.was.clone(), shade(&v.was, 1.0 - swap))], k(15.0), k(220.0), true, None);
     let label_w = if v.was.is_empty() { new.width } else { old.width + (new.width - old.width) * swap };
-    let pill = [left + k(46.0), cy - k(18.0), label_w + k(65.0), k(36.0)];
+    // what a narrow screen gives up, in this order, so that everything stays on one row
+    let (mut chevron, mut compact, mut into, mut into_w) = (true, false, String::new(), 0.0f32);
+    if let Some(f) = phone {
+        let full = if f.into.is_empty() { "Translate".to_string() } else { f.into.clone() };
+        let short = if f.into.is_empty() { String::new() } else { f.code.clone() };
+        let full_w = p.rich(&[(full.clone(), WHITE)], k(15.0), k(220.0), true, None).width;
+        let short_w = if short.is_empty() { 0.0 } else { p.rich(&[(short.clone(), WHITE)], k(15.0), k(220.0), true, None).width };
+        for (name, small, arrow) in [(true, false, true), (true, true, true), (true, true, false), (false, false, true), (false, true, true), (false, true, false)] {
+            (chevron, compact) = (arrow, small);
+            (into, into_w) = if name { (full.clone(), full_w) } else { (short.clone(), short_w) };
+            let translate = if into.is_empty() { k(36.0) } else { into_w + k(48.0) };
+            // send and copy are counted before they appear, so nothing jumps when the first word arrives
+            let row = k(46.0) + new.width + k(if arrow { 65.0 } else { 50.0 }) + translate + k(if small { 36.0 } else { 92.0 }) + k(36.0 + 24.0);
+            if row <= k(wide) { break; }
+        }
+    }
+    let pill = [left + k(46.0), cy - k(18.0), label_w + k(if chevron { 65.0 } else { 50.0 }), k(36.0)];
     slab(&mut pix, pill, k(18.0), PILL, true, s);
     stamp(&mut pix, include_bytes!("../assets/telegram/globe.png"), pill[0] + k(21.0), cy, k(19.0), WHITE);
     let (clip_top, clip_bottom) = (pill[1] + k(4.0), pill[1] + pill[3] - k(4.0));
@@ -408,10 +493,24 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         // never above the resting line, so the scrolled-text fade stays out of it
         p.put_fx(&mut pix, &old, pill[0] + k(36.0), label_y - k(11.0) * swap, clip_top.min(label_y - k(11.0)), clip_bottom, &|_, _| fade_out, &|_| 1.0);
     }
-    let ax = pill[0] + pill[2] - k(18.0);
-    line(&mut pix, (ax - k(4.5), cy + k(2.0)), (ax, cy - k(2.5)), WHITE, k(1.7));
-    line(&mut pix, (ax, cy - k(2.5)), (ax + k(4.5), cy + k(2.0)), WHITE, k(1.7));
+    if chevron {
+        let ax = pill[0] + pill[2] - k(18.0);
+        line(&mut pix, (ax - k(4.5), cy + k(2.0)), (ax, cy - k(2.5)), WHITE, k(1.7));
+        line(&mut pix, (ax, cy - k(2.5)), (ax + k(4.5), cy + k(2.0)), WHITE, k(1.7));
+    }
     hits.push((pill, Hit::Language));
+    let mut next = pill[0] + pill[2] + k(8.0);
+    if let Some(f) = phone {
+        let r = [next, cy - k(18.0), if into.is_empty() { k(36.0) } else { into_w + k(48.0) }, k(36.0)];
+        slab(&mut pix, r, k(18.0), PILL, true, s);
+        let ink: Rgba = if f.into.is_empty() { WHITE } else { [125, 190, 255, 255] };
+        translate_icon(&mut pix, r[0] + k(if into.is_empty() { 18.0 } else { 20.0 }), cy, s, ink);
+        if !into.is_empty() {
+            p.text(&mut pix, &into, r[0] + k(34.0), cy - k(11.5), into_w + k(8.0), k(15.0), ink, true, None);
+        }
+        hits.push((r, Hit::Translate));
+        next = r[0] + r[2] + k(8.0);
+    }
 
     // "Send" as text springs in with the first words, with our copy button beside it
     if v.words.is_empty() || v.finishing {
@@ -421,14 +520,16 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         let at = born.elapsed().as_secs_f32();
         let grow = 0.6 + 0.4 * ease_back(at / 0.28);
         let margin = k(10.0);
-        let send = [pill[0] + pill[2] + k(8.0), cy - k(18.0), k(92.0), k(36.0)];
+        let send = [next, cy - k(18.0), k(if compact { 36.0 } else { 92.0 }), k(36.0)];
         let copy = [send[0] + send[2] + k(8.0), cy - k(18.0), k(36.0), k(36.0)];
         let whole = copy[0] + copy[2] - send[0];
         let mut row = Pixmap::new((whole + 2.0 * margin) as u32, (k(36.0) + 2.0 * margin) as u32).expect("pill row");
         let (mx, my) = (margin, margin + k(18.0));
         slab(&mut row, [mx, margin, send[2], send[3]], k(18.0), PILL, true, s);
-        bubble(&mut row, mx + k(22.0), my, s);
-        p.text(&mut row, "Send", mx + k(38.0), my - k(11.5), k(60.0), k(15.0), WHITE, true, None);
+        bubble(&mut row, mx + k(if compact { 18.0 } else { 22.0 }), my, s);
+        if !compact {
+            p.text(&mut row, "Send", mx + k(38.0), my - k(11.5), k(60.0), k(15.0), WHITE, true, None);
+        }
         let cx = mx + copy[0] - send[0] + k(18.0);
         slab(&mut row, [cx - k(18.0), margin, k(36.0), k(36.0)], k(18.0), PILL, true, s);
         if v.copied {
@@ -447,7 +548,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     }
 
     // pause sits a fixed step above the field's bottom
-    let (px, py) = (left + k(374.0), box_y + box_h - k(48.0));
+    let (px, py) = (left + k(column), box_y + box_h - k(48.0));
     let pause = [px - k(18.0), py - k(18.0), k(36.0), k(36.0)];
     slab(&mut pix, pause, k(18.0), PILL, true, s);
     let dim = [205, 208, 214, 255];
@@ -462,7 +563,7 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
     }
 
     // the send button: two soft blobs ripple round it, wider and wilder the louder the voice
-    let bx = left + k(374.0);
+    let bx = left + k(column);
     for (base, grow, wave, turn, alpha) in [(37.0, 10.0, 6.0, 1.0f32, 42), (34.5, 5.0, 3.5, -1.4, 84)] {
         let rim: Vec<(f32, f32)> = (0..90).map(|i| {
             let a = i as f32 / 90.0 * std::f32::consts::TAU;
@@ -472,12 +573,41 @@ pub fn draw(p: &mut Painter, v: &View, s: f32, _behind: Behind) -> (Pixmap, Vec<
         }).collect();
         polygon(&mut pix, &rim, [ACCENT[0], ACCENT[1], ACCENT[2], alpha]);
     }
-    crate::mark::button(&mut pix, bx, mid, k(32.0 + 3.0 * level), level, t);
+    if phone.is_some() {
+        if let Some((sprite, x, y)) = crate::mark::button_sprite(bx, mid, k(32.0 + 3.0 * level), level, t) {
+            lay(&mut pix, &sprite, x, y);
+        }
+    } else {
+        crate::mark::button(&mut pix, bx, mid, k(32.0 + 3.0 * level), level, t);
+    }
     hits.push(([bx - k(36.0), mid - k(36.0), k(72.0), k(72.0)], Hit::Send));
 
     let open = if chosen(STILL) { 1.0 } else { (0.2 + v.age / 0.18).min(1.0) }; // the panel fades in
     if open < 1.0 { for b in pix.data_mut() { *b = (*b as f32 * open) as u8; } }
+    p.keep_lines(said, text);
+    if let Some((key, block)) = other {
+        p.keep_lines(key, block);
+    }
     (pix, hits)
+}
+
+/// A dot of the voice's trail on a phone, drawn once for each colour and then copied: there are some 470 a frame.
+fn dot(pix: &mut Pixmap, x: f32, y: f32, r: f32, c: Rgba) {
+    type Dots = std::collections::HashMap<(Rgba, u32), Pixmap>;
+    thread_local!(static DOTS: std::cell::RefCell<Dots> = Default::default());
+    let side = (r * 2.0).ceil() as u32 + 2;
+    let half = side as f32 / 2.0;
+    DOTS.with_borrow_mut(|dots| {
+        if dots.len() > 256 {
+            dots.clear();
+        }
+        let sprite = dots.entry((c, r.to_bits())).or_insert_with(|| {
+            let mut made = Pixmap::new(side, side).expect("dot size");
+            disc(&mut made, half, half, r, c);
+            made
+        });
+        lay(pix, sprite, (x - half).round() as i32, (y - half).round() as i32);
+    });
 }
 
 /// What a spoken command just did: its mark, the words that asked for it, and what it removed.
@@ -532,3 +662,7 @@ pub fn toast(p: &mut Painter, message: &str, s: f32, behind: Behind) -> Pixmap {
     p.put(&mut pix, &mut text, x, y, 0.0, bottom);
     pix
 }
+
+#[cfg(test)]
+#[path = "overlay_cost.rs"]
+mod cost;

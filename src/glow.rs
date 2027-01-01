@@ -29,27 +29,33 @@ struct Cell { at: u32, d: f32, ang: f32, ux: f32, uy: f32, halo: f32, rim: f32, 
 
 static CACHE: Mutex<([i32; 6], Vec<Cell>)> = Mutex::new(([0; 6], Vec::new()));
 
-fn cells(pw: u32, ph: u32, a: Area, r: f32, s: f32) -> Vec<Cell> {
+fn cell(at: u32, fx: f32, fy: f32, d: f32, a: Area, s: f32) -> Cell {
     let [x, y, w, h] = a;
     let reach = 28.0 * s;
     let (hx, hy) = (w / 2.0, h / 2.0);
+    let (out, within) = (d.max(0.0), d.min(0.0));
+    Cell {
+        at,
+        d,
+        ang: ((fy - y - hy) / hy.max(1.0)).atan2((fx - x - hx) / hx.max(1.0)),
+        ux: (fx - x) / h.max(1.0),
+        uy: (fy - y) / h.max(1.0),
+        halo: (-out / (reach * 0.36)).exp() * (1.0 - smooth(reach * 0.7, reach, out)),
+        rim: (within / (1.4 * s)).exp(),
+        band: (within / (11.0 * s)).exp() + (-(h + within) / (11.0 * s)).exp(),
+    }
+}
+
+fn cells(pw: u32, ph: u32, a: Area, r: f32, s: f32) -> Vec<Cell> {
+    let [x, y, w, h] = a;
+    let reach = 28.0 * s;
     let mut v = Vec::new();
     for py in ((y - reach).max(0.0) as u32)..((y + h + reach).ceil() as u32).min(ph) {
         for px in ((x - reach).max(0.0) as u32)..((x + w + reach).ceil() as u32).min(pw) {
             let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
             let d = distance(a, r, fx, fy);
             if d > reach { continue; }
-            let (out, within) = (d.max(0.0), d.min(0.0));
-            v.push(Cell {
-                at: (py * pw + px) * 4,
-                d,
-                ang: ((fy - y - hy) / hy.max(1.0)).atan2((fx - x - hx) / hx.max(1.0)),
-                ux: (fx - x) / h.max(1.0),
-                uy: (fy - y) / h.max(1.0),
-                halo: (-out / (reach * 0.36)).exp() * (1.0 - smooth(reach * 0.7, reach, out)),
-                rim: (within / (1.4 * s)).exp(),
-                band: (within / (11.0 * s)).exp() + (-(h + within) / (11.0 * s)).exp(),
-            });
+            v.push(cell((py * pw + px) * 4, fx, fy, d, a, s));
         }
     }
     v
@@ -62,15 +68,34 @@ pub fn draw(pix: &mut Pixmap, a: Area, r: f32, s: f32, t: f32, level: f32, sweep
     if cache.0 != key {
         *cache = (key, cells(pix.width(), pix.height(), a, r, s));
     }
-    let table = &*SINE;
-    let sine = |v: f32| table[((v * (4096.0 / TAU)) as i32 & 4095) as usize];
-    let (blue, cyan, indigo) = ([0.12, 0.40, 1.0], [0.22, 0.86, 1.0], [0.43, 0.33, 1.0]);
-    let thin = 1.0 - 0.45 * (1.0 - smooth(52.0 * s, 70.0 * s, a[3]));
-    let sweep_at = a[0] + (-0.35 + 1.7 * (t / 1.3).fract()) * a[2];
-    let (mid, half) = (a[1] + a[3] / 2.0, 0.7 * s);
-    let width = pix.width();
+    let frame = Frame::new(a, s, t, level, sweeping, pix.width());
     let data = pix.data_mut();
     for c in &cache.1 {
+        let Some(add) = shine(c, &frame) else { continue };
+        let d = &mut data[c.at as usize..c.at as usize + 4];
+        for k in 0..4 {
+            d[k] = (d[k] as f32 + add[k]).min(255.0) as u8;
+        }
+    }
+}
+
+/// What one frame shines with.
+struct Frame { t: f32, level: f32, sweeping: bool, s: f32, thin: f32, sweep_at: f32, mid: f32, half: f32, width: u32 }
+
+impl Frame {
+    fn new(a: Area, s: f32, t: f32, level: f32, sweeping: bool, width: u32) -> Frame {
+        let thin = 1.0 - 0.45 * (1.0 - smooth(52.0 * s, 70.0 * s, a[3]));
+        let sweep_at = a[0] + (-0.35 + 1.7 * (t / 1.3).fract()) * a[2];
+        Frame { t, level, sweeping, s, thin, sweep_at, mid: a[1] + a[3] / 2.0, half: 0.7 * s, width }
+    }
+}
+
+/// The light at one cell, as what is added to its pixel (premultiplied), or None where there is none to speak of.
+fn shine(c: &Cell, f: &Frame) -> Option<[f32; 4]> {
+        let Frame { t, level, sweeping, s, thin, sweep_at, mid, half, width } = *f;
+        let table = &*SINE;
+        let sine = |v: f32| table[((v * (4096.0 / TAU)) as i32 & 4095) as usize];
+        let (blue, cyan, indigo) = ([0.12, 0.40, 1.0], [0.22, 0.86, 1.0], [0.43, 0.33, 1.0]);
         let hot = 0.5 + 0.5 * sine(c.ang * 2.0 + t * 1.15) * sine(c.ang * 3.0 - t * 0.73 + 1.7);
         let hot = (smooth(0.15, 1.0, hot) * (0.75 + 0.6 * level) + 0.12 * level).clamp(0.0, 1.0);
         let one = 0.5 + 0.5 * sine(c.ang + t * 0.9);
@@ -92,7 +117,7 @@ pub fn draw(pix: &mut Pixmap, a: Area, r: f32, s: f32, t: f32, level: f32, sweep
         }
         let outer = (c.halo * (0.22 + 0.78 * hot) * (0.85 + 0.25 * level)).clamp(0.0, 1.0);
         let mut alpha = inner * (1.0 - outside) + outer * outside;
-        if alpha <= 0.004 { continue; }
+        if alpha <= 0.004 { return None; }
         for k in 0..3 {
             colour[k] = (light[k] * inner * (1.0 - outside) + colour[k] * outer * outside) / alpha;
         }
@@ -102,11 +127,83 @@ pub fn draw(pix: &mut Pixmap, a: Area, r: f32, s: f32, t: f32, level: f32, sweep
             alpha += (-far * far).exp() * 0.16;
         }
         let alpha = alpha.min(1.0);
-        let d = &mut data[c.at as usize..c.at as usize + 4];
-        for k in 0..3 {
-            d[k] = (d[k] as f32 + colour[k] * alpha * 255.0).min(255.0) as u8;
+        Some([colour[0] * alpha * 255.0, colour[1] * alpha * 255.0, colour[2] * alpha * 255.0, alpha * 255.0])
+}
+
+/// Pixels that share one value: two by two away from the rim, where the light changes slowly.
+struct Patch { cell: Cell, into: [u32; 4], n: u8 }
+
+/// The light of the last time it was worked out, ready to be added to a picture.
+struct Kept { key: [i32; 6], patches: Vec<Patch>, layer: Vec<u8>, area: [usize; 4], t: f32, level: f32, sweeping: bool }
+
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+fn patches(pw: u32, ph: u32, a: Area, r: f32, s: f32, key: [i32; 6]) -> Kept {
+    let [x, y, w, h] = a;
+    let reach = 28.0 * s;
+    let (x0, x1) = ((x - reach).max(0.0) as u32, ((x + w + reach).ceil() as u32).min(pw));
+    let (y0, y1) = ((y - reach).max(0.0) as u32, ((y + h + reach).ceil() as u32).min(ph));
+    let (wide, tall) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
+    let mut patches = Vec::new();
+    for by in (y0..y1).step_by(2) {
+        for bx in (x0..x1).step_by(2) {
+            let mut four = [(0u32, 0u32, 0.0f32); 4];
+            let mut n = 0;
+            for (px, py) in [(bx, by), (bx + 1, by), (bx, by + 1), (bx + 1, by + 1)] {
+                if px >= x1 || py >= y1 { continue; }
+                let d = distance(a, r, px as f32 + 0.5, py as f32 + 0.5);
+                if d > reach { continue; }
+                four[n] = (px, py, d);
+                n += 1;
+            }
+            let into = |px: u32, py: u32| ((py - y0) * wide + (px - x0)) * 4;
+            if n == 4 && (four.iter().all(|p| p.2 > 3.0 * s) || four.iter().all(|p| p.2 < -3.0 * s)) {
+                let (fx, fy) = (bx as f32 + 1.0, by as f32 + 1.0);
+                let cell = cell((by * pw + bx) * 4, fx, fy, distance(a, r, fx, fy), a, s);
+                patches.push(Patch { cell, into: four.map(|p| into(p.0, p.1)), n: 4 });
+            } else {
+                for &(px, py, d) in &four[..n] {
+                    let cell = cell((py * pw + px) * 4, px as f32 + 0.5, py as f32 + 0.5, d, a, s);
+                    patches.push(Patch { cell, into: [into(px, py); 4], n: 1 });
+                }
+            }
         }
-        d[3] = (d[3] as f32 + alpha * 255.0).min(255.0) as u8;
+    }
+    let layer = vec![0; (wide * tall * 4) as usize];
+    let area = [x0, y0, wide, tall].map(|v| v as usize);
+    Kept { key, patches, layer, area, t: 0.0, level: 0.0, sweeping: false }
+}
+
+/// [`draw`] for a phone's popup, where working the light out afresh for every pixel of every frame is half the
+/// frame: it is worked out two by two away from the rim and some 25 times a second, and added to the frames between.
+#[allow(dead_code)]
+pub fn draw_kept(pix: &mut Pixmap, a: Area, r: f32, s: f32, t: f32, level: f32, sweeping: bool) {
+    let key = [a[0] as i32, a[1] as i32, a[2] as i32, a[3] as i32, pix.width() as i32, pix.height() as i32];
+    let mut held = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let new = held.as_ref().is_none_or(|k| k.key != key);
+    if new {
+        *held = Some(patches(pix.width(), pix.height(), a, r, s, key));
+    }
+    let Some(kept) = held.as_mut() else { return };
+    if new || sweeping || kept.sweeping || (t - kept.t).abs() >= 0.04 || (level - kept.level).abs() > 0.08 {
+        (kept.t, kept.level, kept.sweeping) = (t, level, sweeping);
+        let frame = Frame::new(a, s, t, level, sweeping, pix.width());
+        for p in &kept.patches {
+            let add = shine(&p.cell, &frame).map_or([0; 4], |v| v.map(|v| v as u8));
+            for &at in &p.into[..p.n as usize] {
+                kept.layer[at as usize..at as usize + 4].copy_from_slice(&add);
+            }
+        }
+    }
+    let [x, y, wide, _] = kept.area;
+    if wide == 0 { return; }
+    let stride = pix.width() as usize * 4;
+    let data = pix.data_mut();
+    for (row, light) in kept.layer.chunks_exact(wide * 4).enumerate() {
+        let at = (y + row) * stride + x * 4;
+        for (d, l) in data[at..at + wide * 4].iter_mut().zip(light) {
+            *d = d.saturating_add(*l);
+        }
     }
 }
 

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_translate_about">Translates what is on the screen into your language when you tap the translate key on the Dictagram keyboard with nothing typed. The words are read only at that moment, translated on this phone, and never kept or sent anywhere.</string>
+</resources>

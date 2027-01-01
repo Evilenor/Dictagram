@@ -8,7 +8,7 @@ use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error
 
 use crate::asr::RATE;
 
-fn to_16k(mono: Vec<f32>, rate: u32) -> Result<Vec<f32>, String> {
+pub fn to_16k(mono: Vec<f32>, rate: u32) -> Result<Vec<f32>, String> {
     if rate as usize == RATE {
         return Ok(mono);
     }

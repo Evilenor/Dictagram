@@ -85,6 +85,8 @@ pub struct Session<'m> {
     catching_up: bool, // inside `replay`
     stream_secs: f64,  // cumulative wall time spent in stream.accept()
     stream_aud: i64,   // cumulative samples passed to stream.accept()
+    redecode_secs: f64, // and in the re-decodes
+    eou_secs: f64,      // and in the end-of-turn head
     open_ends: Vec<(f64, String)>, // sentence ends the last re-decode wrote (end s, word)
     prev_ends: Vec<(f64, String)>, // and the one before it
     last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
@@ -98,6 +100,7 @@ impl<'m> Session<'m> {
     /// error: to choose among several, run [`crate::lid::Model::detect`] first and pass its answer.
     pub fn new(m: &'m Models, lang: &str, opt: Options) -> Result<Session<'m>, String> {
         let lang = m.one_lang(lang)?;
+        let skip_stream = !opt.stream;
         Ok(Session {
             m,
             #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
@@ -134,10 +137,12 @@ impl<'m> Session<'m> {
             finished: false,
             ev: Vec::new(),
             unfinished: false,
-            skip_stream: false,
+            skip_stream,
             catching_up: false,
             stream_secs: 0.0,
             stream_aud: 0,
+            redecode_secs: 0.0,
+            eou_secs: 0.0,
             open_ends: Vec::new(),
             prev_ends: Vec::new(),
             last_frozen: Vec::new(),
@@ -163,6 +168,18 @@ impl<'m> Session<'m> {
             return;
         }
         self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
+    }
+
+    /// Seconds of work so far: the streaming pass, the re-decodes, the end-of-turn head.
+    pub fn spent(&self) -> [f64; 3] {
+        [self.stream_secs, self.redecode_secs, self.eou_secs]
+    }
+
+    /// Counts an end-of-turn run begun at `t0`; its time, when there is a clock.
+    fn spend_eou(&mut self, t0: Option<f64>) -> Option<f64> {
+        let secs = self.now()? - t0?;
+        self.eou_secs += secs;
+        Some(secs)
     }
 
     /// The session's language: the model's own code for the one given.
@@ -380,6 +397,7 @@ impl<'m> Session<'m> {
             (Some(a), Some(b)) => b - a,
             _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
         };
+        self.redecode_secs += secs;
         if !self.skip_stream && x.len() >= SR as usize {
             let rtf = secs / (x.len() as f64 / SR as f64);
             if rtf > 0.45 {
@@ -387,7 +405,14 @@ impl<'m> Session<'m> {
                 self.stoks.clear();
             }
         }
-        let mult = if self.skip_stream { 1.5 } else if self.opt.low_cpu { 3.0 } else { 2.0 };
+        // without the streaming pass the re-decodes are all the live text there is, so they come closer together;
+        // one left out by choice (a slow phone) leaves more room than one that could not keep up
+        let mult = match (self.skip_stream, self.opt.stream) {
+            (true, true) => 1.5,
+            (true, false) => 2.0,
+            _ if self.opt.low_cpu => 3.0,
+            _ => 2.0,
+        };
         self.gap = mult * secs * SR as f64;
         // output frames are 40 ms = one input frame: back to the original timeline
         let tk: Vec<Token> = tk.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
@@ -520,7 +545,10 @@ impl<'m> Session<'m> {
         let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
         let mut turn = self.audio(from, self.pos).to_vec();
         turn.resize(turn.len() + (PAD - self.quiet.min(PAD)) as usize * FR as usize, 0.0);
-        let Some(p) = self.m.eou(&turn, self.lang) else { return };
+        let t0 = self.now();
+        let p = self.m.eou(&turn, self.lang);
+        self.spend_eou(t0);
+        let Some(p) = p else { return };
         self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });
         if let Some(last) = self.open.last_mut() {
             last.w = close(&last.w, p > 0.5, &self.m.asr.langs[self.lang]);
@@ -572,7 +600,10 @@ impl<'m> Session<'m> {
             let eou_win = if self.opt.low_cpu { 10 * SR } else { 30 * SR };
             if head && !self.opt.low_cpu && q == 6 {
                 let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
-                if let Some(p) = self.m.eou(self.audio(from, self.pos), self.lang) {
+                let t0 = self.now();
+                let p = self.m.eou(self.audio(from, self.pos), self.lang);
+                self.spend_eou(t0);
+                if let Some(p) = p {
                     self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });
                     if p > 0.5 {
                         self.eou = true;
@@ -586,14 +617,12 @@ impl<'m> Session<'m> {
                 let mut end = self.eou;
                 if !end {
                     let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
-                    let t0 = if self.opt.low_cpu { self.now() } else { None };
+                    let t0 = self.now();
                     let x = self.audio(from, self.pos);
-                    if let Some(p) = self.m.eou(x, self.lang) {
+                    let (len, p) = (x.len(), self.m.eou(x, self.lang));
+                    let secs = self.spend_eou(t0).unwrap_or(len as f64 / SR as f64 * self.opt.decode_rtf as f64);
+                    if let Some(p) = p {
                         if self.opt.low_cpu {
-                            let secs = match (t0, self.now()) {
-                                (Some(a), Some(b)) => b - a,
-                                _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
-                            };
                             self.gap += 3.0 * secs * SR as f64;
                         }
                         self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });

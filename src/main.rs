@@ -1272,6 +1272,8 @@ impl App {
                 }
                 self.paint();
             }
+            // only the phone's popup has this button
+            Hit::Translate => {}
         }
         None
     }

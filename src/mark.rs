@@ -59,14 +59,57 @@ pub fn button(dst: &mut Pixmap, cx: f32, cy: f32, r: f32, level: f32, t: f32) {
     let Some(mut pix) = Pixmap::new(side, side) else { return };
     let (x, y) = ((cx - r - 1.0).floor(), (cy - r - 1.0).floor());
     let view = Transform::from_row(r / 256.0, 0.0, 0.0, r / 256.0, cx - r - x, cy - r - y);
-    let Some(disc) = PathBuilder::from_circle(256.0, 256.0, 256.0) else { return };
+    if under_dart(&mut pix, view, side).is_none() { return; }
+    plane(&mut pix, view, leaving(), NOTCH, Some(swells(level, t)), &HIGH);
+    dst.draw_pixmap(x as i32, y as i32, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+}
+
+/// The button's disc and cursor: what lies under the dart.
+fn under_dart(pix: &mut Pixmap, view: Transform, side: u32) -> Option<()> {
+    let disc = PathBuilder::from_circle(256.0, 256.0, 256.0)?;
     pix.fill_path(&disc, &blue(), FillRule::Winding, view, None);
+    lit(pix, view, 256.0);
+    cursor(pix, view, side.max(48));
+    Some(())
+}
+
+/// How far the wave in the dart swells with this voice, crest and trough.
+fn swells(level: f32, t: f32) -> (f32, f32) {
     let level = level.clamp(0.0, 1.0);
     let swell = |phase: f32| 1.0 + 0.6 * level * (0.5 + 0.5 * (t * 9.0 + phase).sin());
-    lit(&mut pix, view, 256.0);
-    cursor(&mut pix, view, side.max(48));
-    plane(&mut pix, view, leaving(), NOTCH, Some((swell(0.0), swell(2.2))), &HIGH);
-    dst.draw_pixmap(x as i32, y as i32, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    (swell(0.0), swell(2.2))
+}
+
+/// [`button`] as a picture of its own, and where it goes, for a phone's popup: all of it but the wave is the same
+/// from frame to frame, and its soft shadows cost far more than the wave, so that part is drawn once for each size
+/// and copied. The size steps by whole pixels.
+#[allow(dead_code)]
+pub fn button_sprite(cx: f32, cy: f32, r: f32, level: f32, t: f32) -> Option<(Pixmap, i32, i32)> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local!(static UNDER: RefCell<HashMap<[u32; 3], (Pixmap, Path)>> = Default::default());
+    let r = r.round();
+    let side = (r * 2.0).ceil() as u32 + 2;
+    let (x, y) = ((cx - r - 1.0).floor(), (cy - r - 1.0).floor());
+    let (ox, oy) = (cx - r - x, cy - r - y);
+    let view = Transform::from_row(r / 256.0, 0.0, 0.0, r / 256.0, ox, oy);
+    UNDER.with_borrow_mut(|kept| {
+        if kept.len() > 16 {
+            kept.clear();
+        }
+        let key = [r.to_bits(), ox.to_bits(), oy.to_bits()];
+        if let std::collections::hash_map::Entry::Vacant(slot) = kept.entry(key) {
+            let mut pix = Pixmap::new(side, side)?;
+            under_dart(&mut pix, view, side)?;
+            let dart = plane(&mut pix, view, leaving(), NOTCH, None, &HIGH)?;
+            slot.insert((pix, dart));
+        }
+        let (base, dart) = kept.get(&key)?;
+        let mut pix = base.clone();
+        let (crest, trough) = swells(level, t);
+        folded(&mut pix, view, leaving(), dart, crest, trough);
+        Some((pix, x as i32, y as i32))
+    })
 }
 
 const NOTCH: f32 = 162.2;
@@ -164,8 +207,8 @@ fn rounded(corners: &[(f32, f32, f32)]) -> Option<Path> {
 
 /// The dart with its soft shadow and the wave folded into it, crest and trough scaled as
 /// given.
-fn plane(pix: &mut Pixmap, view: Transform, place: Transform, notch: f32, fold: Option<(f32, f32)>, casts: &[Cast]) {
-    let Some(dart) = dart(notch).transform(place) else { return };
+fn plane(pix: &mut Pixmap, view: Transform, place: Transform, notch: f32, fold: Option<(f32, f32)>, casts: &[Cast]) -> Option<Path> {
+    let dart = dart(notch).transform(place)?;
     for &cast in casts {
         shadow(pix, &dart, view, cast);
     }
@@ -173,10 +216,17 @@ fn plane(pix: &mut Pixmap, view: Transform, place: Transform, notch: f32, fold: 
         slab(pix, &dart, view, 14, &solid(0x9A, 0xC0, 0xF6));
     }
     pix.fill_path(&dart, &solid(255, 255, 255), FillRule::Winding, view, None);
-    let Some((crest, trough)) = fold else { return };
+    if let Some((crest, trough)) = fold {
+        folded(pix, view, place, &dart, crest, trough);
+    }
+    Some(dart)
+}
+
+/// The sound wave folded into the dart.
+fn folded(pix: &mut Pixmap, view: Transform, place: Transform, dart: &Path, crest: f32, trough: f32) {
     let Some(wave) = wave(crest, trough).transform(place) else { return };
     let Some(mut inside) = Mask::new(pix.width(), pix.height()) else { return };
-    inside.fill_path(&dart, FillRule::Winding, true, view);
+    inside.fill_path(dart, FillRule::Winding, true, view);
     pix.fill_path(&wave, &solid(0xCF, 0xE2, 0xFF), FillRule::Winding, view, Some(&inside));
 }
 
