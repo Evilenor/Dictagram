@@ -124,7 +124,11 @@ class SettingsActivity : Activity() {
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         if (requestCode == PICK_FILE) chosen(uri)
-        if (requestCode == SAVE_FILE) Transcriber.write(this, uri)
+        // empty when Android restarted the app while the save window was open
+        if (requestCode == SAVE_FILE) {
+            if (Transcriber.words.isEmpty()) toast("Not saved: the transcript is gone. Transcribe the file again.")
+            else Transcriber.write(this, uri)
+        }
         if (requestCode == SAVE_AUDIO) saveAudio(uri)
         if (requestCode == SAVE_HISTORY) {
             val text = History.all(this).joinToString("\n\n") { it.text }

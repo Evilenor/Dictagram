@@ -528,6 +528,12 @@ class TranscribeService : Service() {
         super.onDestroy()
     }
 
+    // Android 15 gives such a service six hours a day: what was read is kept, and not stopping would be a crash
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Transcriber.stop()
+        stopSelf()
+    }
+
     private fun note(): Notification {
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             val notes = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
