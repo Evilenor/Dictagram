@@ -33,7 +33,8 @@ class Group(context: Context) : LinearLayout(context) {
         setWillNotDraw(false)
         background = GradientDrawable().apply {
             setColor(Palette.CARD)
-            cornerRadius = 18 * dp
+            cornerRadius = 26 * dp
+            setStroke(maxOf(1, dp.toInt()), Palette.EDGE)
         }
         // a row's ripple and tint stop at the rounded corners
         clipToOutline = true
@@ -68,7 +69,7 @@ class Group(context: Context) : LinearLayout(context) {
 class Segments(ui: Ui, names: List<String>, start: Int, from: Int, tapped: (Int) -> Unit) : LinearLayout(ui.context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
-    private val round = ui.dp(11).toFloat()
+    private val round = ui.dp(19).toFloat()
     private val motion = Motion.on(ui.context)
     private var chosen = start
     private var before = if (from >= 0 && from < names.size) from else start
@@ -76,16 +77,16 @@ class Segments(ui: Ui, names: List<String>, start: Int, from: Int, tapped: (Int)
 
     init {
         setWillNotDraw(false)
-        background = ui.shape(Palette.TRACK, 14)
+        background = ui.shape(Palette.TRACK, 22, Palette.EDGE)
         setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3))
         names.forEachIndexed { i, name ->
             val word = ui.label(name, 13f, Palette.TEXT, true).apply {
                 gravity = Gravity.CENTER
                 // a long name or a large system font takes a second line instead of being cut
                 maxLines = 2
-                minHeight = ui.dp(34)
+                minHeight = ui.dp(38)
                 setPadding(ui.dp(6), ui.dp(3), ui.dp(6), ui.dp(3))
-                background = ui.ripple(ui.shape(0, 11), 11)
+                background = ui.ripple(ui.shape(0, 19), 19)
                 isFocusable = true
                 setOnClickListener {
                     choose(i)

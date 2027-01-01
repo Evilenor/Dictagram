@@ -89,7 +89,7 @@ class SettingsActivity : Activity() {
         saved?.getString("saving")?.let { Transcriber.saving = it }
         wizard = !Models.prefs(this).getBoolean("wizardDone", false) && !trying &&
             !intent.hasExtra("page") && intent.action != Intent.ACTION_SEND
-        window.statusBarColor = Palette.WINDOW
+        window.statusBarColor = Palette.GLOW
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Palette.WINDOW))
         window.navigationBarColor = Palette.WINDOW
         window.setSoftInputMode(
@@ -238,7 +238,7 @@ class SettingsActivity : Activity() {
         wide = resources.configuration.screenWidthDp >= 600
         root = ui.column().apply {
             orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            setBackgroundColor(Palette.WINDOW)
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Palette.GLOW, Palette.WINDOW, Palette.WINDOW, Palette.WINDOW))
             @Suppress("DEPRECATION")
             setOnApplyWindowInsetsListener { view, insets ->
                 view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
@@ -250,16 +250,14 @@ class SettingsActivity : Activity() {
         // on a tablet, or a phone on its side, the rows stop widening: a setting stays one short line to read
         val across = resources.configuration.screenWidthDp - if (wide) 94 else 0
         val side = maxOf(14, (across - 620) / 2)
-        val header = ui.line().apply { setPadding(ui.dp(side + 2), ui.dp(12), ui.dp(side + 2), ui.dp(4)) }
+        val header = ui.line().apply { setPadding(ui.dp(side + 2), ui.dp(16), ui.dp(side + 2), ui.dp(10)) }
         header.addView(ImageView(this).apply {
             setImageResource(R.drawable.icon)
             contentDescription = "Dictagram"
         }, ui.dp(40), ui.dp(40))
-        heading = ui.label("", 15f, Palette.TEXT, true).apply {
-            gravity = Gravity.CENTER
-            minWidth = ui.dp(120)
-            background = ui.shape(Palette.CARD, 20, Palette.EDGE)
-            setPadding(ui.dp(20), ui.dp(9), ui.dp(20), ui.dp(9))
+        heading = ui.label("", 28f, Palette.TEXT).apply {
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            maxLines = 1
         }
         header.addView(heading, LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(14) })
         main.addView(header, -1, -2)
@@ -277,8 +275,8 @@ class SettingsActivity : Activity() {
         main.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         nav = ui.column().apply {
             orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            background = ui.shape(Palette.CARD, 30, Palette.EDGE)
-            setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6))
+            background = ui.shape(Palette.CARD, 34, Palette.EDGE)
+            setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6))
             gravity = Gravity.CENTER
         }
         if (wide) {
@@ -309,23 +307,19 @@ class SettingsActivity : Activity() {
             val cell = ui.column().apply {
                 gravity = Gravity.CENTER
                 contentDescription = item.name
-                setPadding(0, ui.dp(2), 0, ui.dp(2))
+                setPadding(ui.dp(2), 0, ui.dp(2), 0)
                 setOnClickListener { go(item.id, tabs[item.id] ?: 0) }
             }
-            val mark = IconView(this, item.icon, if (on) -1 else Palette.GREY, 21).apply {
-                background = if (on) ui.blue(18) else null
+            val mark = IconView(this, item.icon, if (on) -1 else Palette.GREY, 22).apply {
+                background = if (on) ui.blue(24) else null
             }
             // the pill opens out under the section just chosen
             if (on && moved && Motion.on(this)) {
                 mark.scaleX = 0.55f
                 mark.animate().scaleX(1f).setDuration(260).setInterpolator(OvershootInterpolator(2f)).start()
             }
-            cell.addView(mark, ui.dp(48), ui.dp(36))
-            cell.addView(ui.label(item.short, 10.5f, if (on) Palette.TEXT else Palette.GREY, on).apply {
-                gravity = Gravity.CENTER
-                maxLines = 1
-            }, -1, -2)
-            if (wide) nav.addView(cell, LinearLayout.LayoutParams(-1, ui.dp(64)))
+            cell.addView(mark, -1, ui.dp(48))
+            if (wide) nav.addView(cell, LinearLayout.LayoutParams(-1, ui.dp(52)))
             else nav.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
         }
     }

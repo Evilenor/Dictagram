@@ -54,7 +54,7 @@ internal fun SettingsActivity.historyPage(page: LinearLayout) {
             else DateFormat.getMediumDateFormat(this).format(Date(entry.time))
             if (of != day) {
                 day = of
-                ui.title(list, day)
+                ui.add(list, ui.line().apply { addView(ui.label(day, 12.5f, Palette.LINK, true).apply { background = ui.shape(Palette.CARD, 16, Palette.EDGE); setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6)) }) }, 18)
                 rows = Group(this).also { ui.add(list, it, 8) }
             }
             val card = EntryCard(this, entry) { fill() }

@@ -27,11 +27,13 @@ import kotlin.math.sin
 /** True black with lifted grey surfaces on it, and the blue of the desktop window. */
 object Palette {
     const val WINDOW = 0xFF000000.toInt()
-    const val CARD = 0xFF141418.toInt()
-    const val EDGE = 0xFF23242A.toInt()
-    const val CHIP = 0xFF26272E.toInt()
-    const val TRACK = 0xFF1F2026.toInt()
-    const val SEPARATOR = 0xFF25262C.toInt()
+    const val CARD = 0xFF0C0C0F.toInt()
+    const val EDGE = 0xFF22232B.toInt()
+    const val CHIP = 0xFF202025.toInt()
+    const val TRACK = 0xFF121216.toInt()
+    const val SEPARATOR = 0xFF1C1D23.toInt()
+    /** the blue light at the top of the window */
+    const val GLOW = 0xFF0C1630.toInt()
     const val GREEN = 0xFF30C466.toInt()
     const val BLUE_TOP = 0xFF3B8BF4.toInt()
     const val BLUE_LOW = 0xFF254ECE.toInt()
@@ -74,26 +76,10 @@ class Ui(val context: Context) {
     /** What a pill button wears: drawn lower than it is tall, so it stays easy to hit without looking heavy. */
     fun pill(back: Drawable) = InsetDrawable(ripple(back, 17), 0, dp(3), 0, dp(3))
 
-    /** The colored square a row is known by: found by eye before its name is read. */
-    fun tile(icon: String, side: Int = 30): IconView {
-        val color = tint(icon)
-        return IconView(context, icon, -1, side * 3 / 5).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Motion.mix(color, -1, 0.18f), color)).apply { cornerRadius = dp(side * 4 / 15).toFloat() }
-        }
+    /** The round mark a row is known by: one hue, so a page of rows stays calm. */
+    fun tile(icon: String, side: Int = 36) = IconView(context, icon, 0xFF6FB2FF.toInt(), side / 2).apply {
+        background = shape(0xFF121A2A.toInt(), side / 2)
     }
-
-    private fun tint(icon: String): Int = when (icon) {
-        "globe", "keyboard", "shift", "file", "download" -> 0xFF2F7CF6
-        "mic", "trash", "heart", "pin" -> 0xFFEB5048
-        "sound", "vibrate", "swipe" -> 0xFFE4487A
-        "mute", "palette", "popup" -> 0xFF9555E0
-        "clock", "clipboard", "onehand", "star", "emoji" -> 0xFFE8861A
-        "memory", "height", "shield" -> 0xFF26A05C
-        "go", "float", "signs", "send" -> 0xFF1C98B8
-        "words", "numbers", "arrows", "translate", "code" -> 0xFF5B5CD6
-        else -> 0xFF5E626E
-    }.toInt()
 
     fun label(value: CharSequence, size: Float, color: Int = Palette.TEXT, bold: Boolean = false) =
         TextView(context).apply {
@@ -111,7 +97,7 @@ class Ui(val context: Context) {
     }
 
     fun title(into: LinearLayout, value: String) =
-        add(into, label(value, 13f, Palette.LINK, true).apply { setPadding(dp(14), 0, 0, 0) }, 20)
+        add(into, label(value, 11.5f, Palette.GREY, true).apply { isAllCaps = true; letterSpacing = 0.12f; setPadding(dp(16), 0, 0, 0) }, 24)
 
     fun note(into: LinearLayout, value: String) =
         add(into, label(value, 12.5f, Palette.GREY).apply { setPadding(dp(14), 0, dp(14), 0) }, 8)
@@ -129,7 +115,7 @@ class Ui(val context: Context) {
         click: (() -> Unit)? = null): Card {
         val root = line().apply {
             gravity = Gravity.TOP
-            setPadding(dp(14), dp(11), dp(14), dp(12))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             if (click != null) {
                 background = ripple(shape(0, 0), 0)
                 isFocusable = true
@@ -137,7 +123,7 @@ class Ui(val context: Context) {
             }
         }
         if (icon != null) root.addView(tile(icon),
-            LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(12); topMargin = dp(2) })
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(14) })
         val body = column()
         root.addView(body, LinearLayout.LayoutParams(0, -2, 1f))
         val head = line().apply { minimumHeight = dp(34) }
@@ -154,7 +140,7 @@ class Ui(val context: Context) {
         if (end != null) head.addView(end, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
         body.addView(head, -1, -2)
         val group = into.getChildAt(into.childCount - 1) as? Group ?: Group(context).also { add(into, it, 10) }
-        root.tag = if (icon != null) 56 else 14
+        root.tag = if (icon != null) 66 else 16
         group.addView(root, LinearLayout.LayoutParams(-1, -2))
         return Card(root, body, name, under)
     }
@@ -284,7 +270,7 @@ class Ui(val context: Context) {
         textSize = 15f
         setTextColor(Palette.TEXT)
         setHintTextColor(Palette.GREY)
-        background = shape(Palette.CARD, 16, Palette.EDGE)
+        background = shape(Palette.CARD, 26, Palette.EDGE)
         setPadding(dp(16), dp(12), dp(16), dp(12))
     }
 
