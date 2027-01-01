@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **2027年1月2日：** 伊朗今天开战了。如果我们没有发布新的更新，很可能是我的网络被切断了，或者我无法上网。项目并没有被放弃。
+
 <p align="center"><img src="../assets/Icon/Dictagram-256.png" width="120" alt="Dictagram icon"></p>
 <h1 align="center">Dictagram</h1>
 <p align="center"><b>Windows 上注重隐私的离线语音输入</b><br>基于 Telegram 开源的语音识别器，语音转文字全部在你的电脑上完成。</p>

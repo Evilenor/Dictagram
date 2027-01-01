@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **2 Ocak 2027:** Bugün İran’da savaş başladı. Yeni güncelleme yayımlamazsak bilin ki büyük olasılıkla internetim kesilmiştir veya internete erişemiyorumdur. Proje terk edilmedi.
+
 <p align="center"><img src="../assets/Icon/Dictagram-256.png" width="120" alt="Dictagram icon"></p>
 <h1 align="center">Dictagram</h1>
 <p align="center"><b>Windows için gizli, çevrimdışı sesle yazma</b><br>Telegram’ın açık kaynak yaptığı tanıyıcıyla, kendi bilgisayarınızda konuşmadan metne.</p>
