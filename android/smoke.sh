@@ -53,7 +53,7 @@ adb exec-out screencap -p > shots/wizard.png
 tap "Skip setup" || { echo "the first run shows no setup"; exit 1; }
 sleep 2
 # every section of the window, one after the other; the last is About, where the updates are
-for section in Keyboard Transcribe Models History About; do
+for section in Keyboard Translate Transcribe Models History About; do
   tap "$section" || { echo "the $section section is not in the bar"; exit 1; }
   sleep 2
   adb exec-out screencap -p > shots/section-$section.png

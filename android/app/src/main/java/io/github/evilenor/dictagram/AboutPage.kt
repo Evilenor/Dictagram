@@ -1,9 +1,15 @@
 package io.github.evilenor.dictagram
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -12,9 +18,12 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 
-// The About page: the mark and where to find its maker, then updates, privacy, news and credits.
+// The About page: the mark and where to find its maker, updates, where Dictagram runs, and what else there is
+// to read, each folded away until it is asked for.
 
 private val NEWS = listOf(
+    "Translate has a section of its own",
+    "See where Dictagram runs; the rest of About opens as you tap",
     "A darker, cleaner design with controls that move",
     "Swipe typing wherever a word list is published",
     "One-handed typing",
@@ -35,6 +44,17 @@ private val LINKS = listOf(
     Triple("GitHub", "code", "https://github.com/Evilenor"),
     Triple("X", "at", "https://x.com/evilenor0"),
     Triple("Telegram", "send", "https://t.me/TheEvilenor"),
+)
+
+/** Where a platform stands: ready, the one in hand, being built, planned, or only thought about. */
+private enum class Stage { READY, HERE, BUILDING, PLANNED, MAYBE }
+
+private val PLATFORMS = listOf(
+    Triple("Windows", "Ready: dictation, translation and files", Stage.READY),
+    Triple("Android", "The one you are using", Stage.HERE),
+    Triple("Linux", "Being built", Stage.BUILDING),
+    Triple("macOS", "Planned, after Linux", Stage.PLANNED),
+    Triple("iPhone and iPad", "Maybe, later", Stage.MAYBE),
 )
 
 private val BUILT_ON = listOf(
@@ -108,14 +128,11 @@ private fun SettingsActivity.brand(page: LinearLayout) {
         gravity = Gravity.CENTER
         minimumHeight = ui.dp(42)
         setPadding(ui.dp(20), 0, ui.dp(22), 0)
-        val red = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(0xFFEB5048.toInt(), 0xFFD9468F.toInt())).apply { cornerRadius = ui.dp(21).toFloat() }
-        background = ui.ripple(red, 21)
+        background = ui.ripple(ui.blue(23), 23)
         isClickable = true
         isFocusable = true
         setOnClickListener { open("https://the-evilenor.vercel.app/support") }
     }
-    give.background = ui.ripple(ui.blue(23), 23)
     Motion.press(give)
     give.addView(IconView(this, "heart", -1, 16, true), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)))
     give.addView(ui.label("Support Dictagram", 13.5f, -1, true),
@@ -126,6 +143,80 @@ private fun SettingsActivity.brand(page: LinearLayout) {
     })
     ui.add(page, ui.label("Free and open source. Donations help it grow.", 12f, Palette.GREY)
         .apply { gravity = Gravity.CENTER }, 8)
+}
+
+/** A platform's place on the way: its dot, and the line that leads on to the next. */
+@SuppressLint("ViewConstructor")
+private class Waypoint(context: Context, private val stage: Stage, private val first: Boolean,
+    private val last: Boolean) : View(context) {
+    private val dp = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val born = SystemClock.uptimeMillis()
+    private val motion = Motion.on(context)
+
+    override fun onDraw(canvas: Canvas) {
+        val x = width / 2f
+        val y = height / 2f
+        val r = 6 * dp
+        paint.pathEffect = null
+        paint.style = Paint.Style.FILL
+        // the way is lit as far as it has been travelled
+        paint.color = if (stage == Stage.READY || stage == Stage.HERE) Palette.BLUE_TOP else Palette.EDGE
+        if (!first) canvas.drawRect(x - dp, 0f, x + dp, y - r - 4 * dp, paint)
+        paint.color = if (stage == Stage.READY) Palette.BLUE_TOP else Palette.EDGE
+        if (!last) canvas.drawRect(x - dp, y + r + 4 * dp, x + dp, height.toFloat(), paint)
+        paint.color = Palette.BLUE_TOP
+        if (stage == Stage.HERE) {
+            // a ring spreads from where you are, a few times, then rests
+            val age = if (motion) SystemClock.uptimeMillis() - born else PULSE
+            if (age < PULSE) {
+                val t = (age % 1200) / 1200f
+                paint.alpha = ((1 - t) * 110).toInt()
+                canvas.drawCircle(x, y, r + 8 * dp * t, paint)
+                paint.alpha = 255
+                postInvalidateOnAnimation()
+            }
+        }
+        if (stage == Stage.READY || stage == Stage.HERE) {
+            canvas.drawCircle(x, y, r, paint)
+            if (stage == Stage.HERE) {
+                paint.color = -1
+                canvas.drawCircle(x, y, r * 0.4f, paint)
+            }
+            return
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.8f * dp
+        paint.color = if (stage == Stage.BUILDING) Palette.LINK else Palette.GREY
+        if (stage == Stage.MAYBE) paint.pathEffect = DashPathEffect(floatArrayOf(3 * dp, 3 * dp), 0f)
+        canvas.drawCircle(x, y, r, paint)
+    }
+
+    private companion object {
+        const val PULSE = 3600L
+    }
+}
+
+private fun SettingsActivity.platforms(page: LinearLayout) {
+    ui.title(page, "Where Dictagram runs")
+    val list = ui.column().apply {
+        background = ui.shape(Palette.CARD, 26, Palette.EDGE)
+        setPadding(ui.dp(12), ui.dp(6), ui.dp(16), ui.dp(6))
+    }
+    PLATFORMS.forEachIndexed { i, (name, status, stage) ->
+        val row = ui.line().apply { minimumHeight = ui.dp(54) }
+        row.addView(Waypoint(this, stage, i == 0, i == PLATFORMS.lastIndex),
+            LinearLayout.LayoutParams(ui.dp(28), -1).apply { marginEnd = ui.dp(12) })
+        val words = ui.column()
+        val reached = stage == Stage.READY || stage == Stage.HERE
+        words.addView(ui.label(name, 15f, if (reached) Palette.TEXT else 0xFFC9CBD4.toInt(), reached))
+        words.addView(ui.label(status, 12.5f, if (stage == Stage.HERE) Palette.LINK else Palette.GREY))
+        row.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
+        if (stage == Stage.READY) row.addView(IconView(this, "done", Palette.GREEN, 15),
+            LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
+        list.addView(row, LinearLayout.LayoutParams(-1, -2))
+    }
+    ui.add(page, list, 10)
 }
 
 /** One line of a list, with what marks it at its start. */
@@ -160,6 +251,7 @@ private fun SettingsActivity.credit(into: LinearLayout, name: String, gives: Str
 internal fun SettingsActivity.aboutPage(page: LinearLayout) {
     brand(page)
 
+    ui.gap(page)
     val updates = ui.card(page, "download", "Updates", "New versions come from GitHub")
     val check = ui.chip("Check now") {
         val app = applicationContext
@@ -183,35 +275,34 @@ internal fun SettingsActivity.aboutPage(page: LinearLayout) {
         }))
     }
 
-    ui.gap(page)
-    val privacy = ui.card(page, "shield", "Private by design")
-    for (line in PRIVACY.split('\n')) marked(privacy.body, IconView(this, "done", Palette.GREEN, 13), 14, 17, 0, line)
-    ui.actions(privacy.body, listOf("Clear recent emoji" to {
+    platforms(page)
+
+    ui.title(page, "More")
+    val privacy = ui.fold(page, "shield", "Private by design", "Your words and voice stay on this phone")
+    for (line in PRIVACY.split('\n')) marked(privacy, IconView(this, "done", Palette.GREEN, 13), 14, 17, 0, line)
+    ui.actions(privacy, listOf("Clear recent emoji" to {
         prefs().edit().remove("emoji_recent").apply()
         toast("Recent emoji cleared")
     }))
 
-    ui.gap(page)
-    val news = ui.card(page, "star", "What's new")
-    for (line in NEWS) marked(news.body, View(this).apply { background = ui.shape(Palette.LINK, 3) }, 5, 5, 7, line)
+    val news = ui.fold(page, "star", "What's new", "In version ${Updater.version(this)}")
+    for (line in NEWS) marked(news, View(this).apply { background = ui.shape(Palette.LINK, 3) }, 5, 5, 7, line)
 
-    ui.gap(page)
-    val built = ui.card(page, "info", "Built on")
+    val built = ui.fold(page, "info", "Built on", "The open projects it stands on")
     // named as on the desktop, each with what it gives
-    for ((name, gives, url) in BUILT_ON) credit(built.body, name, gives, url)
+    for ((name, gives, url) in BUILT_ON) credit(built, name, gives, url)
 
-    ui.gap(page)
-    // the legal notices: the added terms ask every copy to keep this credit line here
-    val legal = ui.card(page, "file", "License", "Free software, GPL-3.0 or later")
-    ui.add(legal.body, ui.label("Based on Dictagram by Evilenor, https://github.com/Evilenor/Dictagram", 13f, Palette.GREY), 8)
-    ui.actions(legal.body, listOf(
+    val legal = ui.fold(page, "file", "License and source", "Free software, GPL-3.0 or later")
+    ui.actions(legal, listOf(
         "GPL-3.0" to { notice("GNU GPL, version 3", "license.txt") },
         "Added terms" to { notice("Added terms", "added-terms.txt") },
         "Apache-2.0" to { notice("Apache License 2.0", "apache-2.0.txt") },
         "Third party" to { notice("Third party", "third-party.txt") },
+        "Source code" to { open("https://github.com/Evilenor/Dictagram") },
     ))
-    val source = ui.card(page, "code", "Source code", "Free to read and build")
-    ui.actions(source.body, listOf("Open on GitHub" to { open("https://github.com/Evilenor/Dictagram") }))
+
+    // the legal notice stays in plain sight: the added terms ask every copy to keep this credit line here
+    ui.note(page, "Based on Dictagram by Evilenor, https://github.com/Evilenor/Dictagram")
     ui.note(page, "An independent project, not made by or affiliated with Telegram.")
 }
 

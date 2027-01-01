@@ -28,11 +28,10 @@ internal fun SettingsActivity.dictationPage(page: LinearLayout) {
         if (Models.ready(this)) "Tap the mic on the keyboard and speak" else "A few steps, then just speak"
     }, 2)
     setupCard(page)
-    ui.tabs(page, listOf("Voice", "Text", "Translate", "Panel"), tab) { openTab(it) }
+    ui.tabs(page, listOf("Voice", "Text", "Panel"), tab) { openTab(it) }
     when (tab) {
         1 -> textTab(page)
-        2 -> translateTab(page)
-        3 -> panelTab(page)
+        2 -> panelTab(page)
         else -> voiceTab(page)
     }
     tryField(page)
@@ -120,12 +119,16 @@ private fun SettingsActivity.textTab(page: LinearLayout) {
     ui.add(card.body, field, 10)
 }
 
-private fun SettingsActivity.translateTab(page: LinearLayout) {
+// ---- Translate ----
+
+internal fun SettingsActivity.translatePage(page: LinearLayout) {
     targetCard(page, true)
+    ui.title(page, "When you dictate")
     ui.option(page, "text", "Type the original too", "The words as spoken, then the translation", "keepOriginal", false)
     ui.option(page, "clock", "Translate while I speak", "Small phones translate when you finish", "livePreview", true)
     sounds(page)
     ui.note(page, "The translate key on the keyboard also translates what you typed or selected.")
+    tryField(page)
 }
 
 /** The translator's own choices: who speaks, to whom, how politely, and which written form. */

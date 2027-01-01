@@ -230,7 +230,7 @@ private fun SettingsActivity.retellCard(page: LinearLayout) {
         live.add { if (spoken.all { Translation.ready(this, it, into) }) redraw() }
     }
     ui.option(page, "text", "Keep the original line", "What was said, with the translation under it", "fileBoth", false)
-    ui.link(page, "Tone, speaker and regional form") { go("dictation", 2) }
+    ui.link(page, "Tone, speaker and regional form") { go("translate") }
 }
 
 // ---- Languages ----

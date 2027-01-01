@@ -38,6 +38,7 @@ class SettingsActivity : Activity() {
         private val SECTIONS = listOf(
             Section("dictation", "Dictation", "Dictate", "mic"),
             Section("keyboard", "Keyboard", "Keyboard", "keyboard"),
+            Section("translate", "Translate", "Translate", "translate"),
             Section("transcribe", "Transcribe", "Files", "file"),
             Section("languages", "Models", "Models", "globe"),
             Section("history", "History", "History", "clock"),
@@ -339,6 +340,7 @@ class SettingsActivity : Activity() {
         when (if (wizard) "wizard" else id) {
             "wizard" -> wizardPage(content)
             "keyboard" -> keyboardPage(content)
+            "translate" -> translatePage(content)
             "transcribe" -> transcribePage(content)
             "languages" -> languagesPage(content)
             "history" -> historyPage(content)

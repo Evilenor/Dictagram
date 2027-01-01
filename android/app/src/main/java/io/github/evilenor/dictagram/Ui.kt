@@ -146,6 +146,30 @@ class Ui(val context: Context) {
         return Card(root, body, name, under)
     }
 
+    /** which folded rows are open: kept while the window lives, so a redraw does not shut them */
+    private val unfolded = HashSet<String>()
+
+    /** A row that shows what it is about until tapped; the rest opens under it. What it gives back takes the rest. */
+    fun fold(into: LinearLayout, icon: String, title: String, hint: String): LinearLayout {
+        val inner = column().apply {
+            // a tap on the text inside is not a tap on the row: it does not shut what is being read
+            isClickable = true
+            visibility = if (title in unfolded) View.VISIBLE else View.GONE
+        }
+        val chevron = IconView(context, "down", Palette.GREY, 13).apply { rotation = if (title in unfolded) 180f else 0f }
+        val card = card(into, icon, title, hint, chevron) {
+            val open = inner.visibility != View.VISIBLE
+            if (open) unfolded.add(title) else unfolded.remove(title)
+            inner.visibility = if (open) View.VISIBLE else View.GONE
+            chevron.animate().rotation(if (open) 180f else 0f).setDuration(if (Motion.on(context)) 240L else 0L).start()
+            if (open) Motion.enter(inner, -dp(8).toFloat())
+        }
+        // a bare view takes all the width offered unless told its size
+        chevron.layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(10) }
+        card.body.addView(inner, -1, -2)
+        return inner
+    }
+
     fun chip(value: String, click: () -> Unit) = label(value, 13f, Palette.TEXT, true).apply {
         gravity = Gravity.CENTER
         minHeight = dp(40)
