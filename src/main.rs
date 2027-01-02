@@ -122,6 +122,7 @@ enum After {
     Import,
     ChooseFolder,
     ChooseOut,
+    ChooseData,
     ExportHistory,
     SaveAudio(String),
 }
@@ -1322,7 +1323,7 @@ impl App {
             // one chosen language is a lock: nothing else is written
             let forced = (only.len() == 1).then(|| only[0].clone());
             let only = if only.is_empty() { self.cfg.active() } else { only };
-            let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir)) });
+            let _ = self.files.send(jobs::Request { path, mixed: self.cfg.mixed && forced.is_none(), forced, style, only, formats: self.cfg.formats.clone(), out: dictagram::data::exports_dir().or_else(|| (!self.cfg.out_dir.is_empty()).then(|| PathBuf::from(&self.cfg.out_dir))) });
     }
 }
 
@@ -1379,6 +1380,10 @@ const MODELS: &str = "Model files\0*.gz;*.tzf\0All files\0*.*\0";
 fn save_as(owner: HWND, name: &str, filter: &str, extension: &str) -> Option<PathBuf> {
     #[cfg(feature = "uitest")]
     return sys::picked().into_iter().next();
+    let initial = dictagram::data::exports_dir().map(|dir| {
+        let _ = std::fs::create_dir_all(&dir);
+        wide(&dir.to_string_lossy())
+    });
     let (filter, extension) = (wide(filter), wide(extension));
     let mut buf = vec![0u16; 1024];
     for (to, from) in buf.iter_mut().zip(name.encode_utf16()) {
@@ -1389,6 +1394,7 @@ fn save_as(owner: HWND, name: &str, filter: &str, extension: &str) -> Option<Pat
     o.hwndOwner = owner;
     o.lpstrFilter = filter.as_ptr();
     o.lpstrDefExt = extension.as_ptr();
+    o.lpstrInitialDir = initial.as_ref().map_or(null(), |dir| dir.as_ptr());
     o.lpstrFile = buf.as_mut_ptr();
     o.nMaxFile = buf.len() as u32;
     o.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
@@ -1438,6 +1444,29 @@ fn after(what: After) {
         None
     });
     match what {
+        After::ChooseData => {
+            let Some(to) = folders::choose(owner, "Choose an empty private folder. The original files will stay in place.") else { return };
+            with(|a| {
+                let busy = {
+                    let s = a.shared.lock().unwrap();
+                    !s.queue.is_empty() || s.job.as_ref().is_some_and(|j| matches!(j.state, jobs::JobState::Running | jobs::JobState::Waiting))
+                };
+                let downloading = a.board.lock().unwrap().values().any(|t| !matches!(t.phase, downloads::Phase::Failed(_)));
+                if busy || downloading || a.visible || a.mic.is_some() || !a.pending.is_empty() {
+                    a.status = "Finish dictation, transcription and downloads first.".into();
+                } else if let Ok(_moving) = folders::MOVING.try_lock() {
+                    a.keep_edits();
+                    a.status = match dictagram::data::relocate(&to) {
+                        Ok(()) => "Folder changed. The previous files are still in place.".into(),
+                        Err(e) => e,
+                    };
+                } else {
+                    a.status = "Wait for the model move to finish.".into();
+                }
+                a.refresh();
+                None
+            });
+        }
         After::ChooseOut => {
             let Some(dir) = folders::choose(owner, "Where should subtitles be saved?") else { return };
             with(|a| {
@@ -1678,7 +1707,19 @@ fn fetch_pack(name: &str) -> Result<(), String> {
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    match args.next().as_ref().and_then(|a| a.to_str()) {
+    let first = args.next();
+    let command = first.as_ref().and_then(|a| a.to_str());
+    if !matches!(command, Some("--render" | "--promo")) {
+        if let Err(e) = dictagram::data::prepare() {
+            if matches!(command, Some("--selftest" | "--download")) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            sys::tell(&e);
+            return;
+        }
+    }
+    match command {
         Some("--render") => return render::render(args.next().unwrap_or_else(|| ".".into()).as_ref()),
         Some("--promo") => return render::promo(args.next().unwrap_or_else(|| ".".into()).as_ref()),
         Some("--selftest") => return jobs::selftest(args.next().unwrap_or_default().into(), args.next().unwrap_or_default().into()),
@@ -1708,12 +1749,6 @@ fn main() {
             return;
         }
         if let Some(home) = dictagram::portable() {
-            let trial = sys::data_dir().join("write.test");
-            if std::fs::write(&trial, b"").is_err() {
-                sys::tell(&format!("Dictagram cannot write in\n{}\n\nMove the whole folder to a place you can write to, such as Documents or a USB drive.", home.display()));
-                return;
-            }
-            let _ = std::fs::remove_file(trial);
             unpack::sweep(home);
             dictagram::agents::skill_beside(home);
         }

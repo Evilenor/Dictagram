@@ -31,7 +31,7 @@ pub enum Item { Win(u8), Agent(u8), AgentAll, AgentCopy, AgentServer, Commands, 
     File, FileLangs, Format(&'static str), Stop, Copy, Folder, Close, Auto, Archive(&'static str), Select(&'static str), Download(usize), Remove(usize),
     Pause(usize), Discard(usize), CopyLink(usize), Row(usize), ModelsOpen, ModelsMove, Import,
     Mic, Silence, KeepHistory, ClearHistory, Entry(usize), CopyEntry(usize), Seek(usize), Expand(&'static str), Use(&'static str, usize),
-    TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
+    TalkKey(&'static str), TalkCapture, TalkMode(&'static str), PanelSize(&'static str), KeepReady(u32), Sounds, NoPeriod, Digits, Reset, Web(&'static str), DataFolder, DataChoose, ExportsOpen, AutoUpdate(bool), UpdateCheck, UpdateGet, UpdateInstall,
     News, Release(u8), Forget(usize), Mute, KeepClipboard, PasteWay(&'static str), CancelKey(u32), CancelCapture, AgainKey(u32), AgainCapture, Redo, KeepAudio(u32), Play(usize), Again(usize), Star(usize), SaveAudio(usize), Recordings, Export, Unqueue(usize), OutHere, OutPick,
     Section(u8), PanelStyle(&'static str), PanelTop(bool), Motion, Cue(usize), SaveCues(bool), Start, Unstage(usize), ClearStaged, Setup, Onboard(u8), Pick(usize),
     WordsBack, WordsOpenFile, WordsFilter(u8), WordAdd(bool), WordEdit(usize, u8), WordBox(u8), WordSave, WordDrop, WordDel(usize), WordsExamples,
@@ -212,6 +212,7 @@ pub struct Model {
     pub silence: String,
     pub packs: Vec<Pack>,
     pub folder: String,
+    pub data_folder: String,
     pub space: String,
     pub keep_history: bool,
     pub mute: bool,
@@ -308,7 +309,7 @@ fn icon_of(i: Item) -> Option<Icon> {
         Item::Paragraphs => Icon::Lines, Item::AgainKey(_) | Item::AgainCapture => Icon::Lines, Item::Words => Icon::Pen, Item::SayOpen => Icon::Note, Item::Mic | Item::Auto => Icon::Mic,
         Item::Silence | Item::KeepHistory => Icon::Clock, Item::ClearHistory => Icon::Bin,
         Item::Paste => Icon::Check, Item::Enter => Icon::Enter, Item::FindBox => Icon::Field, Item::PasteNote => Icon::Note, Item::Autostart => Icon::Power,
-        Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
+        Item::ModelsOpen | Item::ModelsMove | Item::DataFolder | Item::DataChoose | Item::ExportsOpen | Item::Recordings => Icon::Folder, Item::Import => Icon::Box,
         Item::Commands => Icon::Mic, Item::LiveCommands => Icon::Transcribe, Item::Sounds | Item::Mute => Icon::Sound, Item::KeepClipboard => Icon::Note, Item::Digits => Icon::Number, Item::NoPeriod => Icon::Stop,
         Item::Reset => Icon::Reset, Item::Web(_) => Icon::Link, Item::UpdateCheck => Icon::Reset, Item::UpdateGet => Icon::Box, Item::UpdateInstall => Icon::Box, Item::Export => Icon::Save, Item::Motion => Icon::Swap, Item::News => Icon::Lines,
         _ => return None,
@@ -749,11 +750,12 @@ impl Page<'_> {
 
     fn storage(&mut self, m: &Model) {
         self.title("Where models live");
-        self.group(vec![
-            row("Models folder", &m.folder, Right::Value("Open".into()), Item::ModelsOpen),
-            row("Move to another folder", &m.space, Right::Value("Choose\u{2026}".into()), Item::ModelsMove),
-            row("Import a file", "A .gz or .tzf you fetched with a browser or download manager", Right::Value("Browse\u{2026}".into()), Item::Import),
-        ]);
+        let mut rows = vec![row("Models folder", &m.folder, Right::Value("Open".into()), Item::ModelsOpen)];
+        if dictagram::data::root().is_none() {
+            rows.push(row("Move to another folder", &m.space, Right::Value("Choose\u{2026}".into()), Item::ModelsMove));
+        }
+        rows.push(row("Import a file", "A .gz or .tzf you fetched with a browser or download manager", Right::Value("Browse\u{2026}".into()), Item::Import));
+        self.group(rows);
     }
 
     /// One card of controls, a search field, then the dictations as cards under their day.
@@ -1543,11 +1545,15 @@ impl Page<'_> {
         self.group(vec![row("Spoken language", &note, Right::Value(value), Item::FileLangs)]);
         let kinds = [("SRT", "srt"), ("VTT", "vtt"), ("Text", "txt"), ("Lyrics LRC", "lrc"), ("JSON", "json")].map(|(n, k)| (n, formats.split(',').any(|x| x == k), Item::Format(k)));
         self.chips("Save as", "One or several", &kinds);
-        let folder = std::path::Path::new(out_dir).file_name().map_or_else(|| out_dir.to_string(), |n| n.to_string_lossy().into_owned());
-        let folder: String = folder.chars().take(24).collect();
-        let chosen = if out_dir.is_empty() { "Choose a folder\u{2026}".to_string() } else { format!("In {folder}") };
-        let place = if out_dir.is_empty() { "Next to each video or audio file" } else { out_dir };
-        self.chips("Save to", place, &[("Next to the file", out_dir.is_empty(), Item::OutHere), (chosen.as_str(), !out_dir.is_empty(), Item::OutPick)]);
+        if let Some(dir) = dictagram::data::exports_dir() {
+            self.group(vec![row("Save to", &dir.display().to_string(), Right::Value("Open".into()), Item::ExportsOpen)]);
+        } else {
+            let folder = std::path::Path::new(out_dir).file_name().map_or_else(|| out_dir.to_string(), |n| n.to_string_lossy().into_owned());
+            let folder: String = folder.chars().take(24).collect();
+            let chosen = if out_dir.is_empty() { "Choose a folder\u{2026}".to_string() } else { format!("In {folder}") };
+            let place = if out_dir.is_empty() { "Next to each video or audio file" } else { out_dir };
+            self.chips("Save to", place, &[("Next to the file", out_dir.is_empty(), Item::OutHere), (chosen.as_str(), !out_dir.is_empty(), Item::OutPick)]);
+        }
         self.styles(style);
         if let Some(j) = job.as_ref().filter(|j| j.state == JobState::Done) {
             self.title("Subtitles");

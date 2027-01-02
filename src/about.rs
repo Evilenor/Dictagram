@@ -7,6 +7,14 @@ impl Page<'_> {
             return self.releases();
         }
         self.hero("about", 128.0, Self::paint_about);
+        self.title("Your data");
+        let managed = std::env::var_os("DICTAGRAM_DATA").is_some();
+        let label = if managed { "Data folder set by DICTAGRAM_DATA" } else { "Data folder" };
+        let mut rows = vec![row(label, &m.data_folder, Right::Value("Open".into()), Item::DataFolder)];
+        if !managed {
+            rows.push(row("Use one folder for everything", "Copies data and models. New exports go here too.", Right::Value("Choose\u{2026}".into()), Item::DataChoose));
+        }
+        self.group(rows);
         self.update_card(m);
         self.news_card();
         self.support();
@@ -26,7 +34,6 @@ impl Page<'_> {
         ]);
         self.tiles(&[
             ("Source code", "Open source, GPL-3.0", Item::Web("https://github.com/Evilenor/Dictagram")),
-            ("Your data", "Settings and history folder", Item::DataFolder),
         ]);
         let (s, x, w, y) = (self.s, self.x, self.w, self.y);
         self.text("An independent project, not made by or affiliated with Telegram.", x, y, w, 11.5, GREY, false, Some(Align::Center));

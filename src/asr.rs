@@ -181,6 +181,10 @@ pub fn pack_for(dir: &std::path::Path, lang: &str) -> Option<PathBuf> {
 }
 
 impl Engine {
+    pub fn models_path(&self) -> &std::path::Path {
+        &self.dir
+    }
+
     pub fn open(dir: PathBuf) -> Result<Engine, String> {
         let read = |n: &str| std::fs::read(dir.join(n)).map_err(|e| format!("{n}: {e}"));
         let vad = read("silero_vad.onnx")?;
